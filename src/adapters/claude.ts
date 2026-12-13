@@ -1,0 +1,160 @@
+/**
+ * Claude adapter: runs Claude Code through the Agent SDK and translates its
+ * messages into AgentEvents.
+ */
+import { query, type Query, type SDKMessage, type SDKUserMessage, type PermissionResult, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
+import type { AgentAdapter, AgentSession, AgentSink, AgentStartOptions } from '../core/adapter.js';
+import { usageFrom } from '../core/proxy.js';
+import { toPermissionResult, UNANSWERED_CAPABILITY } from './claude-permissions.js';
+import { commandCheckHooks } from './command-hook.js';
+import type { Effort, PermissionMode } from '../core/types.js';
+
+const READ_ONLY_DISALLOWED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'mcp__*'];
+
+/** Async queue that feeds user messages into a long-lived query(). */
+class InputQueue implements AsyncIterable<SDKUserMessage> {
+  private items: SDKUserMessage[] = [];
+  private waiting: ((r: IteratorResult<SDKUserMessage>) => void) | null = null;
+  private closed = false;
+  push(m: SDKUserMessage) {
+    if (this.waiting) { const w = this.waiting; this.waiting = null; w({ value: m, done: false }); } else this.items.push(m);
+  }
+  close() {
+    this.closed = true;
+    if (this.waiting) { const w = this.waiting; this.waiting = null; w({ value: undefined, done: true }); }
+  }
+  [Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
+    return {
+      next: () => {
+        if (this.items.length) return Promise.resolve({ value: this.items.shift()!, done: false });
+        if (this.closed) return Promise.resolve({ value: undefined, done: true });
+        return new Promise((r) => (this.waiting = r));
+      },
+    };
+  }
+}
+
+class ClaudeSession implements AgentSession {
+  private input = new InputQueue();
+  private q: Query;
+  private closed = false;
+  /** Protocol features this Claude Code advertises in its init message. */
+  private capabilities: string[] = [];
+
+  constructor(opts: AgentStartOptions, private sink: AgentSink) {
+    const env = { ...opts.env };
+    if (opts.apiKey) env.ANTHROPIC_API_KEY = opts.apiKey;
+    if (opts.baseUrl) env.ANTHROPIC_BASE_URL = opts.baseUrl;
+    this.q = query({
+      prompt: this.input,
+      options: {
+        cwd: opts.cwd,
+        resume: opts.resume,
+        forkSession: opts.fork,
+        model: opts.model,
+        effort: opts.effort,
+        permissionMode: opts.permissionMode,
+        // allow rules in the user's settings skip canUseTool, so read-only has to remove the tools themselves
+        ...(opts.readOnly ? { disallowedTools: READ_ONLY_DISALLOWED_TOOLS } : {}),
+        includePartialMessages: true,
+        systemPrompt: { type: 'preset', preset: 'claude_code', ...(opts.appendSystemPrompt ? { append: opts.appendSystemPrompt } : {}) },
+        settingSources: ['user', 'project', 'local'],
+        env,
+        pathToClaudeCodeExecutable: opts.executable,
+        canUseTool: (toolName, input, o) => this.ask(toolName, input, o),
+        ...(opts.checkCommand ? { hooks: commandCheckHooks(opts.checkCommand) } : {}),
+        stderr: (d) => sink.emit({ type: 'error', message: d.trim(), where: 'claude-stderr' }),
+      },
+    });
+    void this.consume();
+  }
+
+  send(text: string) {
+    this.input.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null } as SDKUserMessage);
+  }
+  async interrupt() { await this.q.interrupt(); }
+  async setPermissionMode(mode: PermissionMode) { await this.q.setPermissionMode(mode); }
+  async setModel(model?: string) { await this.q.setModel(model); }
+  async setEffort(effort: Effort) { await this.q.applyFlagSettings({ effortLevel: effort } as never); }
+  close() {
+    this.closed = true;
+    this.input.close();
+    this.q.close();
+  }
+
+  private async ask(toolName: string, input: Record<string, unknown>, o: { signal: AbortSignal; suggestions?: PermissionUpdate[]; title?: string }): Promise<PermissionResult> {
+    const response = await this.sink.askPermission({ toolName, input, title: o.title, signal: o.signal });
+    return toPermissionResult(toolName, input, response, { suggestions: o.suggestions, canSayUnanswered: this.capabilities.includes(UNANSWERED_CAPABILITY) });
+  }
+
+  private async consume() {
+    try {
+      for await (const m of this.q) this.translate(m);
+    } catch (e) {
+      if (!this.closed) this.sink.emit({ type: 'error', message: (e as Error).message, where: 'claude' });
+    }
+  }
+
+  private translate(m: SDKMessage) {
+    const emit = this.sink.emit.bind(this.sink);
+    const sub = 'parent_tool_use_id' in m && m.parent_tool_use_id != null;
+    switch (m.type) {
+      case 'system':
+        if (m.subtype === 'init') {
+          this.capabilities = (m as { capabilities?: string[] }).capabilities ?? [];
+          emit({
+            type: 'session.started', sessionId: m.session_id, model: m.model, cwd: m.cwd, tools: m.tools, slashCommands: m.slash_commands,
+            mcpServers: m.mcp_servers.map((s) => ({ name: s.name, status: s.status })), raw: m,
+          });
+        } else emit({ type: 'agent.other', agentType: `system.${(m as { subtype?: string }).subtype}`, raw: m });
+        return;
+      case 'stream_event': {
+        const e = m.event as any;
+        if (e.type !== 'content_block_delta') return;
+        const d = e.delta;
+        const kind = d.type === 'text_delta' ? 'text' : d.type === 'thinking_delta' ? 'thinking' : d.type === 'input_json_delta' ? 'tool_input' : null;
+        if (kind) emit({ type: 'assistant.delta', kind, text: d.text ?? d.thinking ?? d.partial_json ?? '', blockIndex: e.index, subagent: sub });
+        return;
+      }
+      case 'assistant': {
+        const msg = m.message as any;
+        emit({ type: 'assistant.message', messageId: msg.id, model: msg.model, content: msg.content ?? [], usage: usageFrom(msg.usage), subagent: sub, raw: m });
+        for (const b of msg.content ?? []) {
+          if (b.type === 'tool_use' || b.type === 'server_tool_use' || b.type === 'mcp_tool_use') {
+            emit({ type: 'tool.call', toolUseId: b.id, name: b.name, input: b.input, subagent: sub });
+          }
+        }
+        return;
+      }
+      case 'user': {
+        const content = (m.message as any)?.content;
+        if (Array.isArray(content)) for (const b of content) {
+          if (b.type === 'tool_result') emit({ type: 'tool.result', toolUseId: b.tool_use_id, content: b.content, isError: !!b.is_error, subagent: sub });
+        }
+        return;
+      }
+      case 'result': {
+        const r = m as any;
+        emit({
+          type: 'turn.end', ok: !r.is_error, resultText: r.subtype === 'success' ? r.result : (r.errors?.join('\n') ?? r.subtype),
+          usage: usageFrom(r.usage), cumulativeCostUsd: r.total_cost_usd ?? null, durationMs: r.duration_ms, numTurns: r.num_turns, raw: m,
+        });
+        return;
+      }
+      default:
+        emit({ type: 'agent.other', agentType: m.type, raw: m });
+    }
+  }
+}
+
+export const claudeAdapter: AgentAdapter = {
+  id: 'claude',
+  label: 'Claude Code',
+  capabilities: { captureProxy: true, livePermissions: true, fork: true, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  models: () => [
+    { id: 'opus', label: 'Opus', note: 'Most capable' },
+    { id: 'sonnet', label: 'Sonnet', note: 'Fast and capable' },
+    { id: 'haiku', label: 'Haiku', note: 'Fastest' },
+  ],
+  start: (opts, sink) => new ClaudeSession(opts, sink),
+};

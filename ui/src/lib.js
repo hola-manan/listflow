@@ -1,0 +1,85 @@
+// Shared helpers for the UI.
+export { html, render, useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect } from '../vendor/preact-htm.js';
+import { html, useMemo } from '../vendor/preact-htm.js';
+import { marked } from '../vendor/marked.js';
+import hljs from '../vendor/highlight.js';
+
+export { hljs };
+
+/** Material Symbols icon. */
+export const Icon = ({ name, size = 18, class: cls = '', fill = false }) =>
+  html`<span class=${`material-symbols-outlined shrink-0 ${cls}`} style=${`font-size:${size}px;${fill ? "font-variation-settings:'FILL' 1;" : ''}`} aria-hidden="true">${name}</span>`;
+
+export const cx = (...xs) => xs.filter(Boolean).join(' ');
+
+// Markdown: raw HTML from the agent is shown as text, never executed.
+const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+marked.use({
+  gfm: true,
+  breaks: false,
+  renderer: {
+    html({ text }) { return escapeHtml(text); },
+    code({ text, lang }) {
+      const language = lang && hljs.getLanguage(lang) ? lang : null;
+      const out = language ? hljs.highlight(text, { language }).value : escapeHtml(text);
+      return `<pre><code class="hljs">${out}</code></pre>`;
+    },
+  },
+});
+export const mdToHtml = (src) => (src ? marked.parse(src) : '');
+
+/**
+ * Rendered markdown. Links open in your browser, unless `onLink(href)` gets
+ * the link as written first and returns true (it handled it).
+ */
+export const Markdown = ({ text, class: cls = '', onLink }) => {
+  const onClick = (e) => {
+    const a = e.target.closest?.('a');
+    if (!a?.href) return;
+    e.preventDefault();
+    if (!onLink?.(a.getAttribute('href') ?? '')) window.open(a.href, '_blank');
+  };
+  // The whole app re-renders on every streamed token: parse only when the text changes.
+  const rendered = useMemo(() => mdToHtml(text), [text]);
+  return html`<div class=${`md ${cls}`} onClick=${onClick} dangerouslySetInnerHTML=${{ __html: rendered }} />`;
+};
+
+export const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+export const fileIcon = (p) => {
+  const ext = p.split('.').pop()?.toLowerCase();
+  if (['json', 'yml', 'yaml', 'toml', 'lock'].includes(ext)) return { name: 'data_object', cls: 'text-dark-on-surface-variant' };
+  if (['md', 'txt', 'rst'].includes(ext)) return { name: 'article', cls: 'text-dark-on-surface-variant' };
+  if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp'].includes(ext)) return { name: 'image', cls: 'text-dark-primary' };
+  if (['css', 'scss', 'html'].includes(ext)) return { name: 'web', cls: 'text-dark-primary' };
+  return { name: 'description', cls: 'text-accent' };
+};
+
+/** Short human label for a tool call, e.g. "Edit src/auth/jwt.ts". */
+export function toolLabel(name, input = {}, cwd = '') {
+  const rel = (p) => (p && cwd && p.startsWith(cwd) ? p.slice(cwd.length).replace(/^[\\/]/, '') : p);
+  const i = input || {};
+  switch (name) {
+    case 'Read': case 'Write': case 'Edit': case 'MultiEdit': return `${name} ${rel(i.file_path) ?? ''}`;
+    case 'NotebookEdit': return `Edit ${rel(i.notebook_path) ?? ''}`;
+    case 'Bash': return `Run ${String(i.command ?? '').split('\n')[0].slice(0, 60)}`;
+    case 'Glob': return `Find ${i.pattern ?? ''}`;
+    case 'Grep': return `Search "${String(i.pattern ?? '').slice(0, 40)}"`;
+    case 'WebFetch': return `Fetch ${i.url ?? ''}`;
+    case 'WebSearch': return `Search web "${String(i.query ?? '').slice(0, 40)}"`;
+    case 'Task': case 'Agent': return `Subagent: ${i.description ?? ''}`;
+    case 'TodoWrite': return 'Update to-do list';
+    default: return name.replace(/^mcp__/, '').replace(/__/g, ' · ');
+  }
+}
+
+export const toolIcon = (name) => ({
+  Read: 'visibility', Write: 'edit_document', Edit: 'edit', MultiEdit: 'edit', Bash: 'terminal', Glob: 'search', Grep: 'search',
+  WebFetch: 'public', WebSearch: 'travel_explore', Task: 'account_tree', Agent: 'account_tree', TodoWrite: 'checklist',
+}[name] ?? 'build');
+
+/** localStorage that never throws. */
+export const persist = {
+  get(key, fallback) { try { const v = localStorage.getItem(`listflow:${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(`listflow:${key}`, JSON.stringify(value)); } catch { /* ignore */ } },
+};

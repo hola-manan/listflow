@@ -1,0 +1,353 @@
+// App state + actions. All talk to the engine goes through window.claude.
+import { persist } from './lib.js';
+import { defaultImportance, defaultsAt, recordDefaults, replyImportance } from './categories.js';
+
+const api = () => window.claude;
+
+export const S = {
+  ready: false,
+  app: { settings: {}, project: null, recentRepos: [], agents: [], chats: [] },
+  tabs: [],            // { id, kind: 'chat', chatId } | { id, kind: 'file', path }
+  activeTab: null,
+  chats: {},           // chatId -> ChatState (main chats)
+  side: {},            // parentChatId -> ChatState (Side Ask thread)
+  sideOf: {},          // side chatId -> parentChatId
+  files: {},           // path -> { loading, data, error }
+  fileView: {},        // path -> 'preview' | 'source' (Markdown files)
+  tree: { key: null, files: null, loading: false, error: null }, // the connected folder's files for the sidebar tree; key: treeKeyOf(project)
+  treeOpen: {},        // folder path -> bool (expanded in the sidebar tree)
+  drafts: {},          // chatId -> { text, attachments: [] }
+  open: {},            // `${chatId}:${turnId}:${itemId}` -> bool (expanded items and folded groups)
+  importance: loadImportance(),
+  chatView: {},        // chatId -> 'replies' | 'chat'
+  layout: { left: true, right: true, sidebarView: 'chats', ...persist.get('layout', {}) }, // sidebarView: 'chats' | 'files'
+  modal: null,         // 'folder' | 'git' | 'settings' | null
+  toast: null,
+};
+
+// ── re-render scheduling ──
+let renderFn = () => {};
+let queued = false;
+export const onChange = (fn) => { renderFn = fn; };
+export const update = () => {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => { queued = false; renderFn(); });
+};
+
+const newChatState = (info) => ({ info, turns: [], status: 'idle', permissions: [], error: null });
+
+const curTurn = (c) => c.turns.at(-1);
+
+/** Apply one engine event to a chat state. Used live and to replay history. */
+function reduce(c, ev) {
+  switch (ev.type) {
+    case 'turn.start':
+      c.turns.push({ turnId: ev.turnId, prompt: ev.originalText, attachments: ev.attachments ?? [], live: '', texts: [], tools: [], subagentTools: 0, running: true, reply: null, end: null, errors: [] });
+      c.status = 'running';
+      break;
+    case 'assistant.delta': {
+      const t = curTurn(c);
+      if (t && !ev.subagent && ev.kind === 'text') t.live += ev.text;
+      break;
+    }
+    case 'assistant.message': {
+      const t = curTurn(c);
+      if (!t || ev.subagent) break;
+      const text = ev.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+      if (text) { t.texts.push(text); t.live = ''; }
+      break;
+    }
+    case 'tool.call': {
+      const t = curTurn(c);
+      if (!t) break;
+      if (ev.subagent) t.subagentTools++;
+      else t.tools.push({ id: ev.toolUseId, name: ev.name, input: ev.input, status: 'running' });
+      break;
+    }
+    case 'tool.result': {
+      const tool = curTurn(c)?.tools.find((x) => x.id === ev.toolUseId);
+      if (tool) tool.status = ev.isError ? 'error' : 'done';
+      break;
+    }
+    case 'permission.request':
+      c.permissions.push({ requestId: ev.requestId, toolName: ev.toolName, input: ev.input, title: ev.title, plan: ev.plan });
+      break;
+    case 'permission.resolved':
+      c.permissions = c.permissions.filter((p) => p.requestId !== ev.requestId);
+      break;
+    case 'turn.end': {
+      const t = c.turns.find((x) => x.turnId === ev.turnId) ?? curTurn(c);
+      if (t) t.end = { ok: ev.ok, resultText: ev.resultText, files: ev.files, durationMs: ev.durationMs };
+      break;
+    }
+    case 'reply.structured': {
+      const t = c.turns.find((x) => x.turnId === ev.reply.turnId) ?? curTurn(c);
+      // The first reply event is when the reply was first shown: it decides the reply's importance defaults.
+      if (t) { t.reply = ev.reply; t.running = false; t.live = ''; t.shownAt ??= ev.at ?? new Date().toISOString(); }
+      break;
+    }
+    case 'status':
+      c.status = ev.state;
+      if (ev.state !== 'running') for (const t of c.turns) if (t.running && t.end) t.running = false;
+      break;
+    case 'error':
+      if (ev.where === 'claude-stderr') { console.debug('[claude]', ev.message); break; }
+      if (curTurn(c)?.running) curTurn(c).errors.push(ev.message);
+      else c.error = ev.message;
+      break;
+    case 'chat.updated':
+      c.info = ev.chat;
+      break;
+  }
+}
+
+function handleEvent(ev) {
+  if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
+  if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
+  if (ev.type === 'chat.updated') {
+    const info = ev.chat;
+    if (info.kind === 'side') {
+      S.sideOf[info.chatId] = info.parentChatId;
+      S.side[info.parentChatId] ??= newChatState(info);
+      S.side[info.parentChatId].info = info;
+    } else {
+      const i = S.app.chats.findIndex((x) => x.chatId === info.chatId);
+      if (i >= 0) S.app.chats[i] = info; else S.app.chats.unshift(info);
+      S.app.chats.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    }
+  }
+  const parent = S.sideOf[ev.chatId];
+  const c = parent ? S.side[parent] : S.chats[ev.chatId];
+  if (c) reduce(c, ev);
+  update();
+}
+
+// ── actions ──
+
+export async function init() {
+  api().on('*', handleEvent);
+  S.app = await api().getAppState();
+  S.ready = true;
+  if (!S.tabs.length) await newChat();
+  update();
+}
+
+export const activeChatId = () => S.tabs.find((t) => t.id === S.activeTab && t.kind === 'chat')?.chatId ?? null;
+export const activeChat = () => S.chats[activeChatId()] ?? null;
+export const draftOf = (chatId) => (S.drafts[chatId] ??= { text: '', attachments: [] });
+
+export async function newChat(opts = {}) {
+  const last = activeChat()?.info;
+  // Replace an unused empty chat instead of piling up blank tabs.
+  const cur = activeChat();
+  if (cur && cur.turns.length === 0 && !draftOf(cur.info.chatId).text.trim()) {
+    const id = cur.info.chatId;
+    S.tabs = S.tabs.filter((t) => !(t.kind === 'chat' && t.chatId === id));
+    delete S.chats[id];
+    await api().deleteChat(id);
+    S.app.chats = S.app.chats.filter((c) => c.chatId !== id);
+  }
+  const info = await api().createChat({ model: opts.model ?? last?.model, effort: opts.effort ?? last?.effort ?? 'high', ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}) });
+  S.chats[info.chatId] = newChatState(info);
+  const tab = { id: `chat:${info.chatId}`, kind: 'chat', chatId: info.chatId };
+  S.tabs.push(tab);
+  S.activeTab = tab.id;
+  update();
+  return info;
+}
+
+export async function openChat(chatId) {
+  const existing = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
+  if (existing) { S.activeTab = existing.id; return update(); }
+  const { chat, events, sorting = [] } = await api().openChat(chatId);
+  const c = newChatState(chat);
+  for (const ev of events) reduce(c, ev);
+  for (const t of c.turns) if (t.running && !t.reply) { t.running = false; t.interrupted = true; }
+  // `sorting` includes older replies that opening the chat queued for sorting; anything else still marked sorting was cut off.
+  for (const t of c.turns) {
+    if (!t.reply) continue;
+    const { sortError, ...reply } = t.reply;
+    if (sorting.includes(t.turnId)) t.reply = { ...reply, isSorting: true };
+    else if (t.reply.isSorting) t.reply = { ...reply, isSorting: false, sortError: 'Sorting stopped before it finished.' };
+  }
+  c.status = 'idle';
+  c.permissions = [];
+  S.chats[chatId] = c;
+  const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
+  S.tabs.push(tab);
+  S.activeTab = tab.id;
+  update();
+}
+
+export async function closeTab(tabId) {
+  const i = S.tabs.findIndex((t) => t.id === tabId);
+  if (i < 0) return;
+  const tab = S.tabs[i];
+  S.tabs.splice(i, 1);
+  if (S.activeTab === tabId) S.activeTab = (S.tabs[i] ?? S.tabs[i - 1])?.id ?? null;
+  if (tab.kind === 'chat') {
+    await api().closeChat(tab.chatId);
+    delete S.chats[tab.chatId];
+    delete S.side[tab.chatId];
+    // Drop chats that were never used.
+    const info = S.app.chats.find((c) => c.chatId === tab.chatId);
+    if (info && info.title === 'New chat') { await api().deleteChat(tab.chatId); S.app.chats = S.app.chats.filter((c) => c.chatId !== tab.chatId); }
+  }
+  if (!S.tabs.length) await newChat();
+  update();
+}
+
+export async function deleteChat(chatId) {
+  const tab = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
+  if (tab) await closeTab(tab.id);
+  await api().deleteChat(chatId);
+  S.app.chats = S.app.chats.filter((c) => c.chatId !== chatId);
+  forgetReplyImportance(chatId);
+  update();
+}
+
+export async function send() {
+  const chatId = activeChatId();
+  if (!chatId) return;
+  const d = draftOf(chatId);
+  const text = d.text.trim();
+  if (!text) return;
+  const attachments = d.attachments;
+  S.drafts[chatId] = { text: '', attachments: [] };
+  update();
+  try { await api().send(chatId, text, attachments); }
+  catch (e) { S.drafts[chatId] = { text, attachments }; toast(e.message); }
+}
+
+export const stop = (chatId = activeChatId()) => chatId && api().interrupt(chatId);
+
+/** `extra`: { answers, annotations } for a question card, { message } for plan feedback. */
+export async function respondPermission(chatId, requestId, decision, extra) {
+  try { await api().respondPermission(chatId, requestId, decision, extra); } catch (e) { toast(e.message); }
+}
+
+export async function sideAsk(text) {
+  const chatId = activeChatId();
+  if (!chatId || !text.trim()) return;
+  S.side[chatId] ??= newChatState({ chatId: null, kind: 'side' });
+  try { await api().sideAsk(chatId, text.trim()); } catch (e) { toast(e.message); }
+}
+
+export async function resetSideAsk() {
+  const chatId = activeChatId();
+  if (!chatId) return;
+  await api().resetSideAsk(chatId);
+  delete S.side[chatId];
+  update();
+}
+
+export async function setChatOption(key, value) {
+  const c = activeChat();
+  if (!c) return;
+  const before = c.info[key];
+  c.info = { ...c.info, [key]: value };
+  update();
+  const fn = { model: 'setModel', effort: 'setEffort', permissionMode: 'setPermissionMode' }[key];
+  // Refused (e.g. by the organization's policy): show the setting the chat really has.
+  try { await api()[fn](c.info.chatId, value); } catch (e) { c.info = { ...c.info, [key]: before }; update(); toast(e.message); }
+}
+
+// ── importance (forward only: docs/spec.md, Filtering) ──
+
+function loadImportance() {
+  const legacy = persist.get('importance', {}); // the single global value per category from before 2026-12-13
+  const history = persist.get('importanceHistory', null) ?? [{ at: '', values: { ...defaultImportance(), ...legacy } }];
+  return { history, current: defaultsAt(history), byReply: persist.get('importanceByReply', {}) };
+}
+
+const replyKey = (chatId, turnId) => `${chatId}:${turnId}`;
+
+export const importanceOfReply = (chatId, turn, categoryId) =>
+  replyImportance(S.importance.history, S.importance.byReply[replyKey(chatId, turn.turnId)], turn.shownAt, categoryId);
+
+/** While a slider moves: changes the current defaults (the whole-chat view shows them). */
+export function setCurrentImportance(categoryId, value) {
+  S.importance = { ...S.importance, current: { ...S.importance.current, [categoryId]: value } };
+  update();
+}
+
+/** While a reply's slider moves: changes that reply and the current defaults. */
+export function setReplyImportance(chatId, turnId, categoryId, value) {
+  const key = replyKey(chatId, turnId);
+  const byReply = { ...S.importance.byReply, [key]: { ...S.importance.byReply[key], [categoryId]: value } };
+  S.importance = { ...S.importance, byReply };
+  setCurrentImportance(categoryId, value);
+}
+
+/** When a slider is let go: saves the values, and replies shown from now on use the current defaults. */
+export function commitImportance() {
+  const history = recordDefaults(S.importance.history, S.importance.current, new Date().toISOString());
+  S.importance = { ...S.importance, history };
+  persist.set('importanceHistory', history);
+  persist.set('importanceByReply', S.importance.byReply);
+}
+
+function forgetReplyImportance(chatId) {
+  const byReply = Object.fromEntries(Object.entries(S.importance.byReply).filter(([key]) => !key.startsWith(`${chatId}:`)));
+  S.importance = { ...S.importance, byReply };
+  persist.set('importanceByReply', byReply);
+}
+
+/** Expanded unless toggled: Needs you items start open, everything else closed. */
+export const isOpen = (key, openByDefault = false) => S.open[key] ?? openByDefault;
+export function toggleOpen(key, openByDefault = false) {
+  S.open[key] = !isOpen(key, openByDefault);
+  update();
+}
+
+export function setChatView(chatId, view) {
+  S.chatView[chatId] = view;
+  update();
+}
+
+export function setLayout(patch) {
+  S.layout = { ...S.layout, ...patch };
+  persist.set('layout', S.layout);
+  update();
+}
+
+export async function refreshApp() {
+  const before = S.app.project?.path;
+  S.app = { ...S.app, ...(await api().getAppState()) };
+  if (S.app.project?.path !== before) forgetProjectFiles();
+  update();
+}
+
+/** File tabs and cached files belong to the folder they came from. */
+function forgetProjectFiles() {
+  S.tabs = S.tabs.filter((t) => t.kind !== 'file');
+  if (!S.tabs.some((t) => t.id === S.activeTab)) S.activeTab = S.tabs.at(-1)?.id ?? null;
+  S.files = {};
+  S.fileView = {};
+}
+
+/** Saving the API key or traffic setting restarts the engine, which stops sorts: open chats queue theirs again. */
+export async function resortOpenChats() {
+  for (const tab of S.tabs) {
+    const c = tab.kind === 'chat' ? S.chats[tab.chatId] : null;
+    if (!c) continue;
+    try {
+      const { sorting = [] } = await api().openChat(tab.chatId);
+      for (const t of c.turns) {
+        if (!t.reply || !sorting.includes(t.turnId)) continue;
+        const { sortError, ...reply } = t.reply;
+        t.reply = { ...reply, isSorting: true };
+      }
+    } catch (e) { toast(e.message); }
+  }
+  update();
+}
+
+let toastTimer;
+export function toast(message, kind = 'error') {
+  S.toast = { message, kind };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { S.toast = null; update(); }, kind === 'info' ? 3500 : 7000);
+  update();
+}

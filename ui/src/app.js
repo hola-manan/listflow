@@ -1,0 +1,53 @@
+// Root layout: three zones (left rail · tabs + content + composer · Side Ask).
+import { html, render, Icon } from './lib.js';
+import { S, onChange, init, activeChat } from './state.js';
+import { Sidebar } from './components/sidebar.js';
+import { TabBar } from './components/tabs.js';
+import { ChatView } from './components/chat.js';
+import { Composer } from './components/composer.js';
+import { FileView } from './components/file.js';
+import { SidePanel } from './components/side.js';
+import { Modals } from './components/modals.js';
+import { refreshTreeOnTurnEnd } from './workspace.js';
+
+function Toast() {
+  if (!S.toast) return null;
+  const info = S.toast.kind === 'info';
+  return html`
+  <div class="fixed top-14 left-1/2 -translate-x-1/2 z-50 max-w-lg rounded-md border px-4 py-2.5 shadow-lg flex items-center gap-2 animate-enter
+    ${info ? 'bg-dark-surface-container-high border-dark-outline-variant text-dark-on-surface' : 'bg-dark-secondary-container border-dark-secondary-container text-dark-on-secondary-container'}">
+    <${Icon} name=${info ? 'info' : 'error'} size=${16} class=${info ? 'text-dark-primary' : ''} />
+    <span class="font-body text-body-sm">${S.toast.message}</span>
+  </div>`;
+}
+
+function App() {
+  if (!S.ready) return html`<div class="h-full flex items-center justify-center text-dark-on-surface-variant font-body text-body-md">Starting…</div>`;
+  const tab = S.tabs.find((t) => t.id === S.activeTab);
+  const chat = activeChat();
+  const cols = `${S.layout.left ? '248px ' : ''}minmax(0,1fr)${S.layout.right ? ' 340px' : ''}`;
+  return html`
+  <div class="h-full grid" style=${`grid-template-columns:${cols}`}>
+    ${S.layout.left && html`<${Sidebar} />`}
+    <main class="flex flex-col bg-dark-surface min-w-0 min-h-0">
+      <${TabBar} />
+      ${tab?.kind === 'file' ? html`<${FileView} path=${tab.path} />` : chat ? html`<${ChatView} chat=${chat} />` : html`<div class="flex-1"></div>`}
+      ${chat && tab?.kind === 'chat' && html`<${Composer} chat=${chat} />`}
+    </main>
+    ${S.layout.right && html`<${SidePanel} />`}
+  </div>
+  <${Modals} />
+  <${Toast} />`;
+}
+
+const root = document.getElementById('app');
+const draw = () => render(html`<${App} />`, root);
+onChange(draw);
+draw();
+
+if (!window.claude) {
+  // Opened in a plain browser (e.g. while designing): use a fake engine.
+  const { installMock } = await import('./mock.js');
+  installMock();
+}
+init().then(refreshTreeOnTurnEnd).catch((e) => { console.error(e); root.textContent = `Failed to start: ${e.message}`; });

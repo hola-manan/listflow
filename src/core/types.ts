@@ -1,0 +1,182 @@
+/**
+ * THE CONTRACT.
+ *
+ * Everything the UI and your processors see is one of these events. Every
+ * event belongs to a chat (`chatId`, stable from the moment the chat is
+ * created) and, once the agent has started, to an agent session (`sessionId`).
+ */
+
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+export const emptyUsage = (): TokenUsage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+export const addUsage = (a: TokenUsage, b: TokenUsage): TokenUsage => ({
+  input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite,
+});
+
+export interface ContentBlock {
+  type: string;
+  [key: string]: unknown;
+}
+
+/** One HTTP round trip to the model API, captured by the local proxy. */
+export interface ApiExchange {
+  id: string;
+  startedAt: string;
+  durationMs: number;
+  method: string;
+  path: string;
+  status: number;
+  request: unknown;
+  response: unknown;
+  rawStream?: string;
+  usage?: TokenUsage;
+  model?: string;
+}
+
+/** A file the agent changed during a turn, worked out from its edit tool calls. */
+export interface FileChange {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+/** What a reply item is, in the sorted view (see docs/spec.md). */
+export const REPLY_CATEGORIES = ['needs_you', 'built', 'findings', 'next', 'bugs'] as const;
+export type ReplyCategory = (typeof REPLY_CATEGORIES)[number];
+/** findings: answer | discovery. bugs: own | preexisting. */
+export type ItemKind = 'answer' | 'discovery' | 'own' | 'preexisting';
+
+/** One expandable item in a structured reply. Everything but `title` is optional. */
+export interface ListItem {
+  id: string;
+  title: string;
+  /** Markdown. */
+  description?: string;
+  /** File this item is about, shown at the right of the header. */
+  file?: string;
+  diff?: { added: number; removed: number };
+  /** Small fact cells under the description, e.g. { label: 'Test impact', value: '2 fixtures' }. */
+  facts?: { label: string; value: string }[];
+  /** 1–5. Items without a score are always shown. */
+  scores?: { importance?: number };
+  /** Set in a sorted reply. */
+  category?: ReplyCategory;
+  kind?: ItemKind;
+  /** Sorted reply: false when the description is the sorter's words rather than a quote found in the turn. */
+  isVerbatim?: boolean;
+}
+
+/** How a reply is displayed. Produced by a processor's `structure` hook, or the default. */
+export interface StructuredReply {
+  turnId: string;
+  /** One-line summary shown above the list (markdown). */
+  summary: string;
+  items: ListItem[];
+  /** Markdown shown after the list, if any. */
+  footer?: string;
+  /** Which structurer made it. */
+  by: string;
+  /** Items carry categories (the sorted view). */
+  isSorted?: boolean;
+  /** A slower sorter is still working; another reply.structured for this turn will follow. */
+  isSorting?: boolean;
+  /** Why sorting failed, when it did. The plain split stays. */
+  sortError?: string;
+  /** Failed sorts so far (a cut-off by stopping doesn't count); older replies are retried until a limit. */
+  sortAttempts?: number;
+  /** Sorted view: open items from earlier turns that this turn settled, as `${turnId}:${itemId}`. */
+  resolves?: string[];
+}
+
+/** The user's answer to a permission request, a question card or a plan card. */
+export interface PermissionResponse {
+  decision: PermissionDecision;
+  /** AskUserQuestion: question text -> answer (multi-select answers comma-separated). */
+  answers?: Record<string, string>;
+  /** AskUserQuestion: per-question notes and how a question went unanswered. */
+  annotations?: Record<string, { notes?: string; unanswered?: 'skipped' | 'replied_in_chat' | 'dismissed' }>;
+  /** Deny: the reason Claude reads (e.g. plan feedback). */
+  message?: string;
+}
+
+export interface ChatInfo {
+  chatId: string;
+  kind: 'chat' | 'side';
+  /** For Side Ask chats: the chat it branched from. */
+  parentChatId?: string;
+  title: string;
+  agent: string;
+  cwd: string;
+  model?: string;
+  effort?: Effort;
+  permissionMode: PermissionMode;
+  sessionId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface Base {
+  seq: number;
+  at: string;
+  chatId: string;
+  sessionId: string | null;
+}
+
+/** Events an agent adapter produces. The engine adds chatId/sessionId/seq/at. */
+export type AgentEvent =
+  | { type: 'session.started'; sessionId: string; model: string; cwd: string; tools: string[]; slashCommands: string[]; mcpServers: { name: string; status: string }[]; raw: unknown }
+  | { type: 'assistant.delta'; kind: 'text' | 'thinking' | 'tool_input'; text: string; blockIndex: number; subagent: boolean }
+  | { type: 'assistant.message'; messageId: string; model: string; content: ContentBlock[]; usage: TokenUsage | null; subagent: boolean; raw: unknown }
+  | { type: 'tool.call'; toolUseId: string; name: string; input: unknown; subagent: boolean }
+  | { type: 'tool.result'; toolUseId: string; content: unknown; isError: boolean; subagent: boolean }
+  | { type: 'turn.end'; ok: boolean; resultText: string; usage: TokenUsage | null; cumulativeCostUsd: number | null; durationMs: number; numTurns: number; raw: unknown }
+  | { type: 'error'; message: string; where: string }
+  | { type: 'agent.other'; agentType: string; raw: unknown };
+
+export type CoreEvent = Base &
+  (
+    | Exclude<AgentEvent, { type: 'turn.end' }>
+    | { type: 'turn.start'; turnId: string; text: string; originalText: string; attachments: string[] }
+    | { type: 'turn.end'; turnId: string; ok: boolean; resultText: string; usage: TokenUsage; costUsd: number; durationMs: number; numTurns: number; files: FileChange[]; raw: unknown }
+    | { type: 'reply.structured'; reply: StructuredReply }
+    | { type: 'permission.request'; requestId: string; toolName: string; input: unknown; title?: string; /** Plan approval: the plan, found in the turn. */ plan?: string }
+    | { type: 'permission.resolved'; requestId: string; decision: PermissionDecision; by: 'ui' | 'processor' | 'auto'; answers?: Record<string, string>; message?: string }
+    | { type: 'tokens.update'; turn: TokenUsage; session: TokenUsage; sessionCostUsd: number }
+    | { type: 'api.exchange'; exchange: ApiExchange }
+    | { type: 'processor.output'; processor: string; data: unknown }
+    | { type: 'status'; state: 'idle' | 'running' | 'closed' }
+    | { type: 'chat.updated'; chat: ChatInfo }
+  );
+
+export type CoreEventType = CoreEvent['type'];
+export type EventOf<T extends CoreEventType> = Extract<CoreEvent, { type: T }>;
+export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+export type NewEvent = DistributiveOmit<CoreEvent, 'seq' | 'at' | 'chatId' | 'sessionId'>;
+
+export type PermissionDecision = 'allow' | 'allow_always' | 'deny';
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export interface NewChatOptions {
+  cwd: string;
+  agent?: string;
+  model?: string;
+  effort?: Effort;
+  permissionMode?: PermissionMode;
+  title?: string;
+}
+
+export interface EngineSettings {
+  apiKey?: string;
+  upstream?: string;
+  captureTraffic?: boolean;
+  dataDir: string;
+  extraEnv?: Record<string, string>;
+  claudeExecutable?: string;
+  /** Claude Code's plans folder (CLAUDE_CONFIG_DIR/plans when that's set). Defaults to ~/.claude/plans. */
+  plansDir?: string;
+}

@@ -1,0 +1,160 @@
+// The conversation stream: prompts, live work, sorted replies, and the whole-chat view.
+import { html, Icon, Markdown, cx, useRef, useLayoutEffect, toolLabel, toolIcon } from '../lib.js';
+import { S, update, draftOf, stop } from '../state.js';
+import { openFile } from '../workspace.js';
+import { Reply, ErrorNote } from './reply.js';
+import { RequestCard } from './requests.js';
+import { ViewSwitch, ChatSummary } from './chat-summary.js';
+
+function UserBubble({ turn }) {
+  return html`
+  <div class="flex justify-end">
+    <div class="max-w-xl rounded-lg bg-dark-surface-container-high px-4 py-3 border border-dark-outline-variant">
+      <p class="font-body text-body-lg text-dark-on-surface whitespace-pre-wrap break-words">${turn.prompt}</p>
+      ${turn.attachments.length > 0 && html`
+        <div class="mt-2 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          ${turn.attachments.map((a) => html`
+            <button type="button" onClick=${() => openFile(a)} class="inline-flex items-center gap-1 font-mono text-mono-md text-dark-on-surface-variant hover:text-dark-on-surface">
+              <${Icon} name="description" size=${14} />${a.split('/').pop()}
+            </button>`)}
+        </div>`}
+    </div>
+  </div>`;
+}
+
+function Working({ chat, turn }) {
+  const tools = turn.tools.slice(-6);
+  const narration = turn.live || turn.texts.at(-1) || '';
+  return html`
+  <section aria-label="Generating structured list" class="flex flex-col gap-3">
+    <div class="flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-dark-primary text-dark-on-primary shrink-0">
+          <${Icon} name="progress_activity" size=${14} class="animate-spin" />
+        </span>
+        <p class="font-body text-body-md text-dark-on-surface-variant truncate">
+          ${chat.permissions.length ? 'Waiting for you' : turn.end ? 'Structuring reply' : turn.tools.length ? 'Working' : 'Thinking'}
+        </p>
+      </div>
+      <button type="button" onClick=${() => stop(chat.info.chatId)}
+        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-dark-surface-container text-dark-on-surface hover:bg-dark-surface-container-high border border-dark-outline-variant font-body text-label-md shrink-0">
+        <${Icon} name="stop_circle" size=${15} class="text-accent" /><span>Stop</span>
+      </button>
+    </div>
+
+    ${(tools.length > 0 || turn.subagentTools > 0) && html`
+      <div class="flex flex-wrap gap-1.5">
+        ${turn.tools.length > tools.length && html`<span class="font-mono text-mono-md text-dark-on-surface-variant px-1 py-1">+${turn.tools.length - tools.length} earlier</span>`}
+        ${tools.map((t) => html`
+          <span key=${t.id} title=${JSON.stringify(t.input)} class=${cx('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-mono text-mono-md max-w-full',
+            t.status === 'error' ? 'border-dark-secondary-container text-accent' : 'border-dark-outline-variant text-dark-on-surface-variant bg-dark-surface-container-low')}>
+            <${Icon} name=${t.status === 'running' ? 'progress_activity' : toolIcon(t.name)} size=${14} class=${cx(t.status === 'running' && 'animate-spin text-dark-primary')} />
+            <span class="truncate">${toolLabel(t.name, t.input, chat.info.cwd)}</span>
+          </span>`)}
+        ${turn.subagentTools > 0 && html`<span class="font-mono text-mono-md text-dark-on-surface-variant px-1 py-1">+${turn.subagentTools} subagent steps</span>`}
+      </div>`}
+
+    ${chat.permissions.map((p) => html`<${RequestCard} key=${p.requestId} chatId=${chat.info.chatId} p=${p} permissionMode=${chat.info.permissionMode} />`)}
+
+    ${narration && html`<p class="font-body text-body-sm text-dark-on-surface-variant line-clamp-3 whitespace-pre-wrap">${narration.slice(-400)}</p>`}
+
+    <div class="flex flex-col gap-2.5" aria-busy="true">
+      <div class="rounded-md bg-dark-surface-container-lowest border border-dark-outline-variant p-4 flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-4">
+          <div class="flex items-center gap-3 flex-1 min-w-0">
+            <span class="font-mono text-mono-md text-dark-primary bg-dark-surface-container-low px-2 py-0.5 rounded tabular-nums shrink-0">1</span>
+            <div class="h-4 w-3/5 rounded bg-dark-surface-container-highest animate-pulse"></div>
+          </div>
+          <div class="h-3.5 w-20 rounded bg-dark-surface-container-high animate-pulse shrink-0"></div>
+        </div>
+        <div class="pt-3 border-t border-dark-surface-container flex flex-col gap-2">
+          <div class="h-3.5 w-full rounded bg-dark-surface-container-high animate-pulse"></div>
+          <div class="h-3.5 w-5/6 rounded bg-dark-surface-container-high animate-pulse"></div>
+        </div>
+      </div>
+      ${[1, 2].map((i) => html`
+        <div class="rounded-md bg-dark-surface-container-lowest border border-dark-outline-variant px-4 py-3.5 flex items-center justify-between gap-4">
+          <div class="flex items-center gap-3 flex-1 min-w-0">
+            <span class="font-mono text-mono-md text-dark-primary bg-dark-surface-container-low px-2 py-0.5 rounded tabular-nums shrink-0">${i + 1}</span>
+            <div class=${`h-4 rounded bg-dark-surface-container-highest animate-pulse ${i === 1 ? 'w-1/2' : 'w-2/3'}`}></div>
+          </div>
+          <${Icon} name="expand_more" size=${20} class="text-dark-on-surface-variant" />
+        </div>`)}
+    </div>
+    ${turn.errors.map((e) => html`<${ErrorNote} text=${e} />`)}
+  </section>`;
+}
+
+function Interrupted({ turn }) {
+  const text = turn.texts.at(-1);
+  return html`
+  <section class="flex flex-col gap-2">
+    ${text && html`<${Markdown} text=${text} class="font-body text-body-md text-dark-on-surface-variant" />`}
+    <p class="inline-flex items-center gap-1.5 font-body text-body-sm text-dark-on-surface-variant"><${Icon} name="stop_circle" size=${15} class="text-accent" />Stopped before finishing.</p>
+  </section>`;
+}
+
+const STARTERS = [
+  { icon: 'compare_arrows', cls: 'text-dark-primary', title: 'Trace a failing test', sub: 'Inspect stack trace and isolate root cause', prompt: 'Find the failing test in this project, trace it, and isolate the root cause.' },
+  { icon: 'checklist', cls: 'text-dark-primary', title: 'Plan a safe refactor', sub: 'Step-by-step diff plan across modules', prompt: 'Propose a safe, reversible refactor plan for the messiest module in this project.' },
+  { icon: 'folder_open', cls: 'text-accent', title: 'Audit a repository', sub: 'Scan connected folder for security or perf risks', prompt: 'Audit this repository for security and performance risks.' },
+];
+
+function Empty({ chatId }) {
+  const fill = (p) => { draftOf(chatId).text = p; update(); document.querySelector('#composer-input')?.focus(); };
+  return html`
+  <div class="flex-1 px-6 py-12 max-w-3xl w-full mx-auto flex flex-col items-center justify-center text-center gap-6">
+    <div class="flex flex-col items-center gap-3">
+      <span class="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-dark-surface-container text-dark-primary border border-dark-outline-variant">
+        <${Icon} name="format_list_bulleted" size=${24} />
+      </span>
+      <h1 class="font-headline text-headline-lg text-dark-on-surface">See only what’s important</h1>
+      <p class="font-body text-body-md text-dark-on-surface-variant max-w-md">
+        Every reply is sorted into what needs you, what was built, findings, next steps and fixes, each with its own Importance filter.
+      </p>
+      ${!S.app.project && html`
+        <button type="button" onClick=${() => { S.modal = 'folder'; update(); }} class="mt-1 inline-flex items-center gap-1.5 font-body text-label-md text-dark-primary hover:underline">
+          <${Icon} name="folder_open" size=${16} />Connect a folder to work on a project
+        </button>`}
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full text-left">
+      ${STARTERS.map((s) => html`
+        <button type="button" onClick=${() => fill(s.prompt)}
+          class="rounded-md bg-dark-surface-container-lowest hover:bg-dark-surface-container border border-dark-outline-variant p-3.5 flex flex-col gap-1.5 transition-colors duration-state-change">
+          <${Icon} name=${s.icon} class=${s.cls} />
+          <span class="font-headline text-label-lg text-dark-on-surface">${s.title}</span>
+          <span class="font-body text-body-sm text-dark-on-surface-variant">${s.sub}</span>
+        </button>`)}
+    </div>
+  </div>`;
+}
+
+export function ChatView({ chat }) {
+  const ref = useRef(null);
+  const stick = useRef(true);
+  const id = chat.info.chatId;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  });
+  const onScroll = (e) => {
+    const el = e.currentTarget;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+  if (!chat.turns.length) return html`<div class="flex-1 overflow-y-auto flex">${html`<${Empty} chatId=${id} />`}</div>`;
+  const isWholeChat = S.chatView[id] === 'chat' && chat.turns.some((t) => t.reply?.isSorted);
+  return html`
+  <div ref=${ref} onScroll=${onScroll} class="flex-1 overflow-y-auto">
+    <div class="px-6 py-6 max-w-3xl w-full mx-auto flex flex-col gap-6">
+      <${ViewSwitch} chat=${chat} />
+      ${isWholeChat ? html`<${ChatSummary} chat=${chat} />` : chat.turns.map((t) => html`
+        <div key=${t.turnId} class="flex flex-col gap-4">
+          <${UserBubble} turn=${t} />
+          ${t.reply ? html`<${Reply} chatId=${id} turn=${t} />`
+            : t.running ? html`<${Working} chat=${chat} turn=${t} />`
+            : html`<${Interrupted} turn=${t} />`}
+        </div>`)}
+      ${chat.error && html`<${ErrorNote} text=${chat.error} />`}
+    </div>
+  </div>`;
+}

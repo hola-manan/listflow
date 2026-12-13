@@ -1,0 +1,66 @@
+# `window.claude`: the API the screen talks to
+
+The UI is a web page in the Electron window. It never touches the SDK; it calls
+these methods (all return promises) and listens for events. In a plain browser
+(`npm run ui:preview`), `ui/src/mock.js` provides a fake with the same shape.
+
+## Methods
+
+**App & settings**
+| Method | |
+|---|---|
+| `getAppState()` | `{ settings, project, recentRepos, agents, chats, enterprise }`. `enterprise` is `null` when the enterprise layer is off, else `{ serverUrl, isSignedIn, user?, org?, licenseState?, hasStructurer, allowedPermissionModes, signIn?: { userCode, url }, problem? }` |
+| `saveSettings({ apiKey?, userName?, captureTraffic? })` | API key is encrypted with your OS keychain |
+| `enterpriseSignIn()` | Device-flow sign-in to the organization: opens the browser and resolves once approved there (the code arrives in `enterprise.status`). Rejects with `aborted` after `enterpriseCancelSignIn()` |
+| `enterpriseCancelSignIn()`, `enterpriseSignOut()` | |
+
+**Project**
+| Method | |
+|---|---|
+| `pickFolder()` | native folder picker → path or `null` |
+| `previewFolder(path, ignore[])` | `{ total, ignoredCount, truncated, sample: [{path,size}] }` |
+| `connectFolder({ path, ignore?, access? })` | `access`: `'read' \| 'ask' \| 'edit' \| 'full'` (default permission for new chats; default `'full'`) |
+| `listBranches(provider, urlOrSlug)` | remote branches, default first |
+| `connectGit({ provider, input, branch?, access? })` | clones (progress arrives as `git.progress` events) → project. `access` as for `connectFolder` (default `'full'`) |
+| `disconnectProject()` | |
+| `listFiles()` / `readFile(relPath)` | files of the connected project: `[{ path, size }]` with `/`-separated paths (ignore patterns applied, at most 5,000) / `{ path, size, text, language }`, or `text: null` with a `reason` |
+
+**Chats**
+| Method | |
+|---|---|
+| `createChat({ model?, effort?, permissionMode?, agent? })` | → `ChatInfo` (agent starts on first send). `permissionMode` defaults to the project's access, or `'bypassPermissions'` with no folder |
+| `openChat(chatId)` | → `{ chat, events, running, sorting }`. Replay events to redraw. `sorting`: turn ids being sorted, including older unsorted replies (never sorted, failed or cut off) that opening the chat just queued, oldest first. Show those as sorting; any other reply left with `isSorting` was cut off |
+| `send(chatId, text, attachments?)` | attachments are project-relative paths |
+| `sideAsk(chatId, text)` | off-record, read-only question, answered by Antigravity (`agy`, if installed) with the chat's whole transcript as context, otherwise by a fork of the chat's own session; events arrive on a side chat whose `chat.updated` has `kind:'side', parentChatId, agent` |
+| `resetSideAsk(chatId)` | |
+| `interrupt(chatId)` | stop the current turn |
+| `respondPermission(chatId, requestId, 'allow' \| 'allow_always' \| 'deny', extra?)` | `extra` for a question card: `{ answers: { [question]: answer }, annotations?: { [question]: { unanswered: 'skipped' } } }` (skipped answers are `'[No preference]'`); for plan feedback: deny with `{ message }` |
+| `setModel(chatId, id?)`, `setEffort(chatId, 'low'…'max')`, `setPermissionMode(chatId, mode)` | mode: `'default' \| 'acceptEdits' \| 'plan' \| 'bypassPermissions'` |
+| `renameChat`, `closeChat`, `deleteChat`, `listChats`, `getTokens(chatId)`, `getExchanges(chatId)` | |
+
+## Events: `on(type | '*', fn)` → unsubscribe
+
+Every event has `type, seq, at, chatId, sessionId`.
+
+| type | fields |
+|---|---|
+| `chat.updated` | `chat` (ChatInfo) |
+| `turn.start` | `turnId, text` (as sent), `originalText`, `attachments` |
+| `assistant.delta` | `kind: 'text'\|'thinking'\|'tool_input', text, blockIndex, subagent` |
+| `assistant.message` | `messageId, model, content[], usage, subagent` |
+| `tool.call` / `tool.result` | `toolUseId, name, input` / `toolUseId, content, isError` |
+| `permission.request` | `requestId, toolName, input, title?, plan?`. **Answer it**, or the turn waits. `toolName` `AskUserQuestion`: `input.questions`; `ExitPlanMode`: `plan` (found in the turn; Claude Code passes an empty input) |
+| `permission.resolved` | `requestId, decision, by: 'ui'\|'processor'\|'auto', answers?, message?` |
+| `turn.end` | `turnId, ok, resultText, usage, costUsd, durationMs, numTurns, files: [{path,added,removed}]` |
+| `reply.structured` | `reply: { turnId, summary, items: ListItem[], footer?, by, isSorted?, isSorting?, sortError?, resolves? }`. Can arrive twice per turn: first the quick split (`isSorting: true` when a sorter will run), then the sorted list or the same list with `sortError`. The last one wins. `resolves`: earlier open items this turn settled, as `turnId:itemId` |
+| `tokens.update` | `turn, session` (TokenUsage), `sessionCostUsd` |
+| `api.exchange` | `exchange: { request, response, rawStream?, usage, model, … }` |
+| `processor.output` | `processor, data` |
+| `status` | `state: 'idle'\|'running'\|'closed'` |
+| `error` | `message, where` (`claude-stderr` lines are noisy; the UI logs them to the console) |
+| `git.progress` | `line` (no chatId) |
+| `enterprise.status` | `status`, the same shape as `getAppState().enterprise` (no chatId) |
+
+`ListItem` = `{ id, title, description?, file?, diff?: {added, removed}, facts?: [{label, value}], scores?: {importance?}, category?, kind?, isVerbatim? }`
+
+`category`: `'needs_you' | 'built' | 'findings' | 'next' | 'bugs'`. `kind`: findings `'answer' | 'discovery'`, bugs `'own' | 'preexisting'`. `isVerbatim: false` means the description is the sorter's wording, not a quote found in the turn.

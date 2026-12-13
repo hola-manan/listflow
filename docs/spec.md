@@ -1,0 +1,75 @@
+# Listflow: what it shows
+
+Coding agents tell you far more than you need. Listflow keeps Claude Code exactly as it is (same prompt, same tools, same loop) and changes only how its work is shown.
+
+## 1. Questions from Claude
+
+Claude asks in two ways:
+
+- **In its reply text** ("Want me to start on #1?"). The turn ends and you answer in the composer. Nothing special is needed.
+- **With a tool, mid-task.**
+  - **`AskUserQuestion`** (1–4 questions, 2–4 options each, sometimes multi-select): shown as a question card with clickable options and an "Other" box. Claude gets the answers back in the tool's `answers` field. "Skip" sends `[No preference]` (plus the `skipped` annotation when the session supports it), so Claude knows the question went unanswered.
+  - **`ExitPlanMode`** (plan approval): shown as a plan card with the plan as readable text (read from Claude's plan file, since Claude Code passes the request an empty input). **Approve** ends plan mode; the chat moves to "Ask before shell", so Claude still asks before edits and commands. **Keep planning** sends your feedback back as the reason.
+
+These cards appear the moment Claude asks, and the tab shows a dot while one is waiting. Processors never answer them automatically; only you can.
+
+## 2. Sorted replies
+
+When a turn finishes, the reply appears straight away, split as before. Antigravity (`agy`) then reads the **whole turn** and the reply switches to the sorted view (usually 30–40 s later). The whole turn means the prompt, Claude's notes between steps, its tool calls, their results (errors in full, successful output shortened) and the final reply.
+
+Every reply is sorted; there is no switch and no per-reply "sort this" button. A reply that isn't sorted (it finished before sorting existed, or its sort failed or was cut off) is sorted when its chat is opened:
+
+- Up to the 20 newest unsorted replies per open, oldest first; the next open takes the next ones.
+- A sort that fails is tried twice in all, then the reply keeps its note. A sort cut off by quitting or a settings change doesn't count as a try.
+- One sort at a time per chat and two across all chats. The reply you just got goes ahead of older ones waiting in the same chat.
+- An older reply sorted late is shown only the open items of replies before it, so it can't settle questions asked after it.
+- A chat whose folder no longer exists isn't sorted.
+
+### Categories (in display order)
+
+| Category | What goes in it | Shown |
+|---|---|---|
+| **Needs you** | Questions, decisions left to you, assumptions made for you, what wasn't verified or couldn't be done | Items start expanded |
+| **What it built** | Changes you asked for, with evidence (tests passed / not run) | Titles listed |
+| **Findings** | `answer`: what you asked for. `discovery`: learned along the way | Answers listed; discoveries folded behind a toggle |
+| **What's next** | Proposed next steps | Titles listed |
+| **Bugs & fixes** | `own`: its own mistakes, fixed on the way. `preexisting`: bugs that were already in the code, including fixes you didn't ask for | Own folded to a count; preexisting listed |
+
+Listed items show their title; click to see the quote.
+
+Narration ("Let me read X…") is left out. Nothing is lost: **See original reply** at the bottom of every reply shows Claude's text exactly as it came back.
+
+### Rules for Antigravity's output
+
+- Each item carries a **quote copied exactly from the turn**. Listflow checks every quote against the transcript; a quote that isn't found is labelled "Antigravity's wording".
+- Titles are Antigravity's short labels (at most ~10 words).
+- Importance runs 1–5.
+- The output is JSON and is checked before display. If agy is missing, fails or returns something invalid, the reply stays in the plain split view with a short note.
+
+### Two views
+
+- **Replies**: each reply sorted on its own.
+- **Whole chat**: a running roll-up made of:
+  - **Still open**: Needs you and What's next items that a later turn hasn't settled. Antigravity gets the open items with each turn and says which ones the turn resolved.
+  - **Built so far**, Findings, and Bugs & fixes, all across turns.
+
+### Filtering
+
+**Importance** is the only filter, with one slider per category. It applies forward only (decided 2026-12-13):
+
+- Each reply keeps the values it was first shown with. Reopening a chat shows every reply with the values it had.
+- Moving a slider in a reply changes that reply only. The new value becomes the default for replies shown after it. Earlier replies don't change, and neither do later replies that were already shown.
+- The whole-chat view always uses the current defaults. Moving one of its sliders changes the default too.
+
+### Privacy
+
+Sorting sends every finished turn to Google, including file contents and command output Claude saw. It is always on when `agy` is installed (decided 2026-12-13; it used to be opt-in). Opening an older chat sends its unsorted turns too (see the limits above). The sorter connects to Google (signs in and opens a conversation) as each turn begins, so it is ready when the turn ends; nothing from the turn is sent until then, and turns that end up unsorted send nothing. Secrets in the prompt and the tool output are masked only by a simple pattern match. Deleting a chat deletes the sorter's files for it.
+
+## Enterprise layer (optional)
+
+When an organization's server is set, Listflow sends that server session details only: who signed in, each agent session's agent, model, permission level, repository id and outcome, permission and model changes, and tokens, cost and duration. It never sends prompts, replies, commands, file paths or file contents. The organization's policy can refuse a session, a permission level or a shell command, and its license decides whether replies are sorted. Without a server set, none of this happens.
+
+## Out of scope for now
+
+- Choosing what context Claude gets ("send only what matters").
+- Summarized thinking: the API returns empty thinking text, and we won't request summaries.

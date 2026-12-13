@@ -1,0 +1,40 @@
+{
+  "name": "listflow",
+  "version": "0.2.0",
+  "description": "Listflow: a desktop shell around Claude Code. Every reply as a filterable list; every token yours to process.",
+  "private": true,
+  "type": "module",
+  "main": "dist/electron/main.js",
+  "scripts": {
+    "build:ui": "node scripts/build-ui.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build-ui.mjs",
+    "dev": "npm run build && electron .",
+    "ui:preview": "npm run build && node scripts/preview.mjs",
+    "cli": "npm run build && node dist/cli.js",
+    "analyze": "npm run build && node dist/analyze.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node test/side-context.test.mjs && node test/categorize.test.mjs && node test/files.test.mjs && node test/enterprise.test.mjs && node test/e2e.mjs",
+    "test:app": "npm run build && node test/electron-e2e.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.341",
+    "@enterprise-layer/contract": "file:../../enterprise-layer/packages/contract",
+    "@enterprise-layer/sdk": "file:../../enterprise-layer/packages/sdk"
+  },
+  "devDependencies": {
+    "@fontsource/fira-code": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
+    "@fontsource/work-sans": "^5.3.1",
+    "@highlightjs/cdn-assets": "^11.12.0",
+    "@tailwindcss/container-queries": "^0.1.1",
+    "@tailwindcss/forms": "^0.5.11",
+    "@types/node": "^22.0.0",
+    "electron": "^45.7.0",
+    "htm": "^3.1.1",
+    "marked": "^18.4.1",
+    "material-symbols": "^0.50.0",
+    "playwright": "^1.66.0",
+    "tailwindcss": "^3.4.19",
+    "typescript": "5.9.3"
+  }
+}

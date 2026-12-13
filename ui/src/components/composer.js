@@ -1,0 +1,173 @@
+// Bottom composer: attachments, prompt, agent/effort, permissions, send/stop.
+// (Importance sliders live on each category of a sorted reply.)
+import { html, Icon, cx, useState, useEffect, useRef, fileIcon } from '../lib.js';
+import { S, update, draftOf, send, stop, setChatOption, toast } from '../state.js';
+
+export const PERMISSIONS = [
+  { mode: 'acceptEdits', label: 'Read + Edit', sub: 'Modify repo files without prompts' },
+  { mode: 'default', label: 'Ask before shell', sub: 'Confirm before edits and CLI commands' },
+  { mode: 'plan', label: 'Read-only', sub: 'Inspect files & propose diffs only' },
+  { mode: 'bypassPermissions', label: 'Full access', sub: 'Never ask. Use with care' },
+];
+const EFFORTS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']];
+
+function Popover({ open, onClose, children, width = 'w-72' }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e) => { if (!ref.current?.contains(e.target)) onClose(); };
+    const k = (e) => e.key === 'Escape' && onClose();
+    setTimeout(() => document.addEventListener('mousedown', h));
+    document.addEventListener('keydown', k);
+    return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
+  }, [open]);
+  if (!open) return null;
+  return html`<div ref=${ref} role="listbox" class=${`absolute bottom-full left-0 mb-2 ${width} rounded-lg bg-dark-surface-container border border-dark-outline-variant p-1.5 z-30 shadow-lg flex flex-col gap-1 animate-enter`}>${children}</div>`;
+}
+
+const Option = ({ on, title, sub, onClick }) => html`
+  <button type="button" onClick=${onClick}
+    class=${cx('w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md text-left transition-colors duration-state-change', on ? 'bg-dark-surface-container-high hover:bg-dark-surface-container-highest' : 'hover:bg-dark-surface-container-high')}>
+    <div class="flex flex-col">
+      <span class="font-body text-label-md text-dark-on-surface">${title}</span>
+      ${sub && html`<span class="font-body text-body-sm text-dark-on-surface-variant">${sub}</span>`}
+    </div>
+    ${on && html`<${Icon} name="check" size=${16} class="text-dark-primary" />`}
+  </button>`;
+
+const Chip = ({ icon, iconCls, label, onClick }) => html`
+  <button type="button" onClick=${onClick}
+    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant hover:bg-dark-surface-container transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
+    <${Icon} name=${icon} size=${16} class=${iconCls} />
+    <span class="font-body text-label-md">${label}</span>
+    <${Icon} name="expand_more" size=${16} class="text-dark-on-surface-variant" />
+  </button>`;
+
+const AGENT_NOTES = { claude: 'Anthropic · Agent SDK', antigravity: 'Google · answers Side Ask' };
+
+function AgentPicker({ chat }) {
+  const [open, setOpen] = useState(false);
+  const agent = S.app.agents.find((a) => a.id === chat.info.agent) ?? S.app.agents[0];
+  if (!agent) return null;
+  const model = agent.models.find((m) => m.id === chat.info.model);
+  const effort = EFFORTS.find(([e]) => e === (chat.info.effort ?? 'high'));
+  const label = `${agent.label}${model ? ` · ${model.label}` : ''} · ${effort?.[1] ?? 'High'} effort`;
+  return html`
+  <div class="relative">
+    <${Chip} icon="auto_awesome" iconCls="text-dark-primary" label=${label} onClick=${() => setOpen(!open)} />
+    <${Popover} open=${open} onClose=${() => setOpen(false)} width="w-80">
+      <div class="px-2.5 py-1 font-body text-body-sm text-dark-on-surface-variant">Agent</div>
+      ${S.app.agents.map((a) => html`<${Option} on=${a.id === agent.id} title=${a.label} sub=${AGENT_NOTES[a.id] ?? ''} onClick=${() => {}} />`)}
+      <div class="px-2.5 pt-2 pb-1 font-body text-body-sm text-dark-on-surface-variant">Model</div>
+      <${Option} on=${!chat.info.model} title="Default" sub="Whatever Claude Code is set to" onClick=${() => setChatOption('model', undefined)} />
+      ${agent.models.map((m) => html`<${Option} on=${chat.info.model === m.id} title=${m.label} sub=${m.note} onClick=${() => setChatOption('model', m.id)} />`)}
+      <div class="px-2.5 pt-2 pb-1 font-body text-body-sm text-dark-on-surface-variant">Effort</div>
+      <div class="grid grid-cols-5 gap-1 px-1 pb-1">
+        ${EFFORTS.filter(([e]) => agent.capabilities.efforts.includes(e)).map(([e, l]) => html`
+          <button type="button" onClick=${() => setChatOption('effort', e)}
+            class=${cx('px-1 py-1.5 rounded font-body text-label-sm border transition-colors duration-state-change', (chat.info.effort ?? 'high') === e ? 'bg-dark-primary text-dark-on-primary border-transparent' : 'bg-dark-surface-container-low text-dark-on-surface border-dark-outline-variant hover:bg-dark-surface-container-high')}>
+            ${l.replace('Extra high', 'XHigh')}
+          </button>`)}
+      </div>
+    <//>
+  </div>`;
+}
+
+/** Signed in to an organization: only the modes its policy allows. */
+const isModeAllowed = (p) => !S.app.enterprise || S.app.enterprise.allowedPermissionModes.includes(p.mode);
+
+function PermissionPicker({ chat }) {
+  const [open, setOpen] = useState(false);
+  const cur = PERMISSIONS.find((p) => p.mode === chat.info.permissionMode) ?? PERMISSIONS[1];
+  return html`
+  <div class="relative">
+    <${Chip} icon="shield_lock" iconCls=${chat.info.permissionMode === 'bypassPermissions' ? 'text-accent' : 'text-dark-on-surface-variant'} label=${`Permissions: ${cur.label}`} onClick=${() => setOpen(!open)} />
+    <${Popover} open=${open} onClose=${() => setOpen(false)}>
+      <div class="px-2.5 py-1 font-body text-body-sm text-dark-on-surface-variant">Execution permissions</div>
+      ${PERMISSIONS.filter(isModeAllowed).map((p) => html`<${Option} on=${p.mode === cur.mode} title=${p.label} sub=${p.sub} onClick=${() => { setChatOption('permissionMode', p.mode); setOpen(false); }} />`)}
+    <//>
+  </div>`;
+}
+
+function AttachPicker({ chatId }) {
+  const [open, setOpen] = useState(false);
+  const [files, setFiles] = useState(null);
+  const [q, setQ] = useState('');
+  const d = draftOf(chatId);
+  const show = async () => {
+    if (!S.app.project) { toast('Connect a folder first to attach its files.', 'info'); S.modal = 'folder'; return update(); }
+    setOpen(!open);
+    if (!files) setFiles(await window.claude.listFiles());
+  };
+  const list = (files ?? []).filter((f) => !q || f.path.toLowerCase().includes(q.toLowerCase())).slice(0, 60);
+  const add = (p) => { if (!d.attachments.includes(p)) d.attachments.push(p); setOpen(false); setQ(''); update(); };
+  return html`
+  <div class="relative">
+    <button type="button" aria-label="Attach file" onClick=${show}
+      class="inline-flex items-center justify-center w-9 h-9 rounded bg-dark-surface-container-low text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface border border-dark-outline-variant transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
+      <${Icon} name="attach_file" />
+    </button>
+    <${Popover} open=${open} onClose=${() => setOpen(false)} width="w-96">
+      <input autofocus value=${q} onInput=${(e) => setQ(e.currentTarget.value)} placeholder=${`Search ${S.app.project?.name ?? ''} files…`}
+        class="w-full px-3 py-2 rounded bg-dark-surface-container-lowest text-dark-on-surface placeholder:text-dark-on-surface-variant border border-dark-outline-variant focus:border-dark-primary focus:ring-2 focus:ring-dark-primary/20 focus:outline-none font-mono text-mono-md" />
+      <div class="max-h-72 overflow-y-auto flex flex-col">
+        ${files == null ? html`<span class="px-2.5 py-2 font-body text-body-sm text-dark-on-surface-variant">Loading…</span>`
+          : list.length === 0 ? html`<span class="px-2.5 py-2 font-body text-body-sm text-dark-on-surface-variant">No matching files</span>`
+          : list.map((f) => { const ic = fileIcon(f.path); return html`
+            <button type="button" onClick=${() => add(f.path)} class="flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-dark-surface-container-high text-left">
+              <${Icon} name=${ic.name} size=${15} class=${ic.cls} /><span class="font-mono text-mono-md text-dark-on-surface truncate">${f.path}</span>
+            </button>`; })}
+      </div>
+    <//>
+  </div>`;
+}
+
+export function Composer({ chat }) {
+  const id = chat.info.chatId;
+  const d = draftOf(id);
+  const running = chat.status === 'running';
+  const ta = useRef(null);
+  useEffect(() => {
+    const el = ta.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  });
+  const onKey = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!running) send(); }
+  };
+  return html`
+  <div class="bg-dark-surface border-t border-dark-outline-variant px-6 py-4 shrink-0">
+    <div class="max-w-3xl w-full mx-auto rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant p-3.5 flex flex-col gap-3">
+      ${d.attachments.length > 0 && html`
+        <div class="flex flex-wrap items-center gap-2">
+          ${d.attachments.map((a) => html`
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-dark-surface-container text-dark-on-surface border border-dark-outline-variant">
+              <${Icon} name="description" size=${15} class="text-dark-on-surface-variant" />
+              <span class="font-body text-label-md" title=${a}>${a.split('/').pop()}</span>
+              <button type="button" aria-label=${`Remove ${a}`} onClick=${() => { d.attachments = d.attachments.filter((x) => x !== a); update(); }}
+                class="inline-flex items-center justify-center text-dark-on-surface-variant hover:text-dark-on-surface"><${Icon} name="close" size=${15} /></button>
+            </span>`)}
+        </div>`}
+      <textarea id="composer-input" ref=${ta} rows="2" value=${d.text} onInput=${(e) => { d.text = e.currentTarget.value; update(); }} onKeyDown=${onKey}
+        aria-label="Prompt" placeholder="Prompt your coding agent…"
+        class="w-full resize-none border-0 bg-transparent p-0 font-body text-body-lg text-dark-on-surface placeholder:text-dark-on-surface-variant focus:ring-0 focus:outline-none"></textarea>
+      <div class="pt-2 border-t border-dark-surface-container flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <${AttachPicker} chatId=${id} />
+          <${AgentPicker} chat=${chat} />
+          <${PermissionPicker} chat=${chat} />
+        </div>
+        ${running ? html`
+          <button type="button" onClick=${() => stop(id)}
+            class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-dark-surface-container text-dark-on-surface hover:bg-dark-surface-container-high border border-dark-outline-variant transition-colors duration-state-change">
+            <${Icon} name="stop_circle" class="text-accent" /><span class="font-body text-label-lg">Stop</span>
+          </button>` : html`
+          <button type="button" onClick=${send} disabled=${!d.text.trim()}
+            class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-dark-primary text-dark-on-primary hover:bg-dark-primary-container disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
+            <span class="font-body text-label-lg">Send</span><${Icon} name="arrow_upward" />
+          </button>`}
+      </div>
+    </div>
+  </div>`;
+}

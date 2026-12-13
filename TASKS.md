@@ -1,0 +1,61 @@
+# Listflow: pending tasks
+
+Last updated 2026-12-13. Done so far: the plumbing (engine, IPC, stored events, permissions, folder/Git connection, Side Ask answered by agy with the main chat's full context).
+
+**Rule for everything below:** Claude Code runs unchanged: no prompt additions, no rewriting its requests. Only what the user sees changes.
+
+---
+
+## 1. Questions from Claude ✅ done 2026-12-12
+
+Question card (options, "Other", Skip → `[No preference]`), plan card (Approve / Keep planning with feedback; plan found in the turn because Claude Code passes an empty input), processors can't auto-answer them, tested against the real Claude Code runtime including Full access mode.
+
+## 2. Categorized reply view ✅ done 2026-12-12
+
+Spec in `docs/spec.md`; code in `src/categorize/`, `ui/src/categories.js`, `ui/src/components/{reply,chat-summary,requests}.js`. Always on (no opt-in since 2026-12-13); per-category Importance sliders; Replies / Whole chat views; "See original reply".
+
+Follow-ups:
+- [ ] `src/core/engine.ts` is now ~470 lines: move Side Ask and reply finishing out.
+
+## 3. Gaps from the frontend vs backend review
+- [ ] Side Ask thread is lost when the tab closes and isn't restored on reopen.
+- [ ] Closing a tab with a running agent stops it without asking.
+- [ ] Reopening a chat forces "idle" and ignores the backend's `running` flag (`state.js`).
+- [ ] Rename chats in the UI (`renameChat` exists in the backend).
+- [ ] Smaller: diff viewer, keyboard shortcuts, ignore patterns in the Git modal, data-folder setting, searchable recent lists (capped at 30 today).
+
+## 4. From using the app (2026-12-13)
+
+- [x] **Enterprise layer wired in** (2026-12-13; README, Enterprise layer). Off unless a server URL is set. Not done: the UI to set the server URL (env var or `settings.json` for now); IT-managed config through the Windows registry or a macOS profile; filtering models in the picker by the policy (a refused model is caught when the session starts); usage for the capture-proxy token counts (the reported usage is Claude Code's own per-turn numbers); daily token budget and concurrent-session limits are checked only when a session starts, not on each turn; Listflow depends on the layer as a local folder (`file:../../enterprise-layer/...`), so packaging needs the SDK published or vendored. To decide: whether each reply sort counts as an agent session (today it does: it is policy-checked and audited like one, and counts towards the concurrent-session limit while the turn runs); whether a refused turn should skip sorting. The engine's plan approval stores "Ask before shell" before the guard can refuse it (core, left as is).
+- [x] **New chats start in Full access** (decided 2026-12-13). New folders and git repos default to the Full access level, and a chat with no folder starts in Full access in the home folder. A folder saved with another level keeps it. Open question: approving a plan still drops the chat to Ask before shell (`PLAN_APPROVED_MODE` in `src/core/engine.ts`), not back to the mode it had before.
+- [x] **Importance applies forward only** (done 2026-12-13; rules in `docs/spec.md`, Filtering). Moving a category's slider today re-filters that category in every reply (one global value per category in `S.importance`, `ui/src/state.js`). Wanted: each reply keeps the value it was shown with. Moving a slider changes that reply only, and becomes the default for replies that come after. Earlier replies don't change.
+- [x] **No title bar or menu bar** (done 2026-12-13; changed the same day to the system's own buttons, for Windows 11 snap layouts: `titleBarOverlay` in the tab strip's colors, over the tab strip's right end, or over a band above Side Ask when it's open). Remove the two light strips at the top: the Windows title bar ("Listflow") and the File / Edit / View / Window menu. Make the window frameless (`BrowserWindow` in `src/electron/main.ts`). Drop "Expand all" (decided 2026-12-13) and put minimize, maximize and close in its place, at the right end of the tab strip (`ui/src/components/tabs.js`). The tab strip has to work as the drag area for moving the window.
+- [x] **Markdown files open as a rendered preview** (done 2026-12-13; links to other files in the folder open them in a tab). Today every file opens as highlighted source (`ui/src/components/file.js`). For `.md` files, show it the way a Markdown preview does: headings, lists, tables, links. The raw text could stay behind a "Source" toggle. Other file types stay as they are for now.
+- [x] **File tree like VS Code's** (done 2026-12-13: a Lists / Files switch at the top of the left rail). Browse the connected folder or repo as a folder tree you can expand and collapse, with file icons, and open a file in a tab by clicking it. The backend already has `listFiles` (a flat list, used today only by the composer's attach picker), so this is mainly UI.
+- [ ] Follow-ups from the four above:
+  - The window buttons' colors and height are fixed in `src/electron/main.ts` (`WINDOW_CONTROLS`), copied from the design tokens and the tab strip's height: change them together. Zooming the page (Ctrl+=) grows the strip but not the buttons. macOS keeps its own title bar (untested there). The left rail's top doesn't drag the window.
+  - Images in a Markdown preview don't load (relative paths resolve against the app, and the page only allows its own images). Same-page `#anchor` links do nothing (headings get no ids).
+  - The file tree doesn't say when the folder has more than 5,000 files (`listFiles` drops the `truncated` flag) and doesn't show empty folders. No arrow-key navigation yet.
+  - Per-reply Importance values and the defaults' history live in the window's localStorage, not with the chat, so they don't follow a chat to another machine or data folder. The history keeps the last 1,000 changes; replies older than that use the oldest kept defaults.
+  - Pre-existing: `readFile` doesn't apply the folder's ignore patterns, so a Markdown link to `.env` (or the attach picker) can still open an ignored file. It can't leave the folder.
+- [ ] **See what Claude Code sends.** A panel that shows a chat's first request in parts: the system prompt, each tool definition with its size, and the reminders added before your first message (your CLAUDE.md files, attribution, account context). It's all in the chat's captured `api.jsonl` already. Overlaps the "raw API exchanges" panel in section 3.
+- [ ] **Edit what Claude Code sends (only if decided: this breaks the "Claude unchanged" rule).** The SDK allows: adding text to the end of Claude Code's prompt (`systemPrompt.append`), replacing the prompt entirely (custom prompt), and choosing which tools are sent (`tools` / `disallowedTools`). Applies to new chats only, because a chat's system prompt is recorded on its first request. The billing header isn't ours to change. Size, from a real first request (2026-12-12): system prompt 7.4K characters; tool definitions 43.8K characters (PowerShell alone 10.3K); reminders in the first message 8.3K.
+
+- notification system
+- 
+## 5. Tech debt
+
+- [ ] The Electron UI test (`npm run test:app`) runs the real `agy`, so its two Side Ask steps fail (they expect the fake's "Side answer: yes."), and sorting in that test goes to real Antigravity. Add a way for the app to use `test/fake-agy.mjs` (e.g. an env var read in `src/adapters/index.ts`). Since 2026-12-13 the test keeps its data in a temp folder (`LISTFLOW_USER_DATA`); before that it wrote to the real app data on Windows.
+- [ ] `send()` can double-send if called twice quickly (pre-existing race in `src/core/engine.ts`).
+- [ ] Make `npm test` strip inherited `CLAUDE*` env vars itself. Running from inside a Claude Code session makes nested Claude report "Not logged in".
+- [ ] First `npm run dev` exited with code 4 after "Downloading Electron binary…" and no logs. `npx electron .` worked. Find out why.
+
+## Parked (not now)
+
+- **Send only what matters:** start a fresh Claude Code session from pinned category items instead of carrying the whole chat. Note: Claude Code already uses the 1-hour cache, so the main reason would be focus and control, not cost.
+- **Own engine:** if ever, fork an open-source CLI (Codex CLI, Gemini CLI) behind the existing adapter layer; never copy Claude Code.
+
+## Decided against
+
+- Summarized thinking.
+- Adding a "reply as a list" instruction to Claude's system prompt (breaks the "Claude unchanged" rule).

@@ -1,0 +1,107 @@
+// Drives the real Electron app (main process + preload + UI + engine + Claude
+// Code runtime) against the fake API, clicking through it like a person.
+//   npm run build && xvfb-run -a node test/electron-e2e.mjs     (Linux CI)
+//   npm run build && node test/electron-e2e.mjs                 (macOS/Windows)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import { _electron as electron } from 'playwright';
+import { startMockApi } from './mock-api.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-electron-'));
+const work = path.join(tmp, 'project');
+const home = path.join(tmp, 'home');
+fs.mkdirSync(work); fs.mkdirSync(home);
+fs.writeFileSync(path.join(work, 'hello.txt'), 'hello\n');
+const shots = process.env.SHOTS_DIR;
+
+const mock = await startMockApi(work);
+const app = await electron.launch({
+  args: [root, '--no-sandbox'],
+  env: {
+    ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(tmp, 'config'), LISTFLOW_USER_DATA: path.join(tmp, 'user-data'), ANTHROPIC_API_KEY: 'sk-ant-test-not-real',
+    LISTFLOW_UPSTREAM: mock.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
+  },
+});
+const win = await app.firstWindow();
+await win.setViewportSize?.({ width: 1440, height: 900 });
+const errors = [];
+win.on('pageerror', (e) => errors.push(e.message));
+win.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+
+const step = async (name, fn) => {
+  try { await fn(); console.log('  ✓', name); }
+  catch (e) { console.log('  ✗', name, '-', e.message.split('\n')[0]); process.exitCode = 1; if (shots) await win.screenshot({ path: path.join(shots, `fail-${name.replace(/\W+/g, '_')}.png`) }); }
+};
+
+await step('app opens on the empty state', async () => { await win.getByText('See only what’s important').waitFor({ timeout: 20000 }); });
+if (shots) await win.screenshot({ path: path.join(shots, 'e1_empty.png') });
+
+await step('connect a folder through the modal', async () => {
+  await win.getByText('Connect folder', { exact: true }).click();
+  await win.getByPlaceholder('~/code/my-project').fill(work);
+  await win.getByText(/1 files · \d+ ignored/).waitFor({ timeout: 5000 });
+  const access = win.getByRole('combobox').last();
+  assert.equal(await access.inputValue(), 'full', 'new folders default to Full access');
+  await access.selectOption('ask'); // the next step needs a permission card
+  await win.getByRole('button', { name: 'Attach folder' }).click();
+  await win.getByText('Folder: project/').waitFor();
+  assert.equal(await win.locator('[role=tab]').count(), 1, 'empty chat replaced, not duplicated');
+});
+
+await step('send a prompt in a new chat', async () => {
+  await win.locator('#composer-input').fill('Write some notes please');
+  await win.keyboard.press('Enter');
+  await win.getByText('Write some notes please').first().waitFor();
+});
+
+await step('permission card appears and Allow works', async () => {
+  await win.getByText('Always allow').waitFor({ timeout: 60000 });
+  if (shots) await win.screenshot({ path: path.join(shots, 'e2_permission.png') });
+  await win.getByRole('button', { name: 'Allow', exact: true }).click();
+});
+
+await step('structured reply renders as a list', async () => {
+  await win.getByText('I wrote the notes file and checked the project.').waitFor({ timeout: 60000 });
+  assert.equal(await win.locator('details').count(), 2);
+  await win.getByText('notes.md · +3/-0').waitFor();
+});
+
+await step('the agent really wrote the file', async () => { assert.equal(fs.readFileSync(path.join(work, 'notes.md'), 'utf8'), 'a\nb\nc'); });
+
+await step('expand an item and open its file in a tab', async () => {
+  await win.getByText('Create notes.md', { exact: true }).click();
+  await win.getByRole('button', { name: 'Open notes.md' }).click();
+  await win.getByText('3 lines').waitFor();
+  await win.locator('[role=tab]', { hasText: 'Write some notes' }).click();
+});
+if (shots) await win.screenshot({ path: path.join(shots, 'e3_reply.png') });
+
+await step('Side Ask answers off-record', async () => {
+  await win.getByPlaceholder('Quick check (off-record)...').fill('Is this safe?');
+  await win.keyboard.press('Enter');
+  await win.getByText('Side answer: yes.').waitFor({ timeout: 60000 });
+});
+if (shots) await win.screenshot({ path: path.join(shots, 'e4_side.png') });
+
+await step('Side Ask did not enter the main chat', async () => {
+  assert.equal(await win.getByText('Is this safe?').count(), 1);
+  assert.equal(await win.locator('details').count(), 2);
+});
+
+await step('chat appears in Recent lists', async () => { await win.locator('nav').getByText('Write some notes please').waitFor(); });
+
+await step('closed chat reopens from Recent lists with its list', async () => {
+  await win.locator('[role=tab]', { hasText: 'Write some notes' }).getByRole('button', { name: 'Close tab' }).click();
+  await win.locator('nav').getByText('Write some notes please').click();
+  await win.getByText('I wrote the notes file and checked the project.').waitFor({ timeout: 5000 });
+  await win.getByText('notes.md · +3/-0').waitFor();
+});
+
+await step('no UI errors', async () => { assert.deepEqual(errors.filter((e) => !/Autofill|DevTools/.test(e)), []); });
+
+await app.close();
+mock.close();

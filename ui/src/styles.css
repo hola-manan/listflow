@@ -1,0 +1,123 @@
+/* Listflow base styles. Compiled with Tailwind into ui/build/app.css by `npm run build:ui`. */
+@import '../vendor/fonts.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #app { height: 100%; }
+body { overflow: hidden; }
+
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
+  font-weight: normal;
+  font-style: normal;
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+  font-feature-settings: 'liga';
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+details summary::-webkit-details-marker { display: none; }
+
+/* Discrete 1–5 slider: the part from the thumb to the right is filled ("N or higher"). */
+.composer-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: linear-gradient(to right, #3C4043 0%, #3C4043 var(--pct, 50%), #8AB4F8 var(--pct, 50%), #8AB4F8 100%);
+}
+.composer-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #8AB4F8;
+  border: 2px solid #202124;
+  cursor: pointer;
+}
+
+/* Scrollbars */
+* { scrollbar-width: thin; scrollbar-color: #3C4043 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #3C4043; border-radius: 9999px; border: 3px solid transparent; background-clip: content-box; }
+
+/* Rendered markdown from the agent */
+.md { overflow-wrap: anywhere; }
+.md > * + * { margin-top: 0.6em; }
+.md strong { color: #E8EAED; font-weight: 600; }
+.md a { color: #8AB4F8; text-decoration: underline; text-underline-offset: 2px; }
+.md ul { list-style: disc; padding-left: 1.25rem; }
+.md ol { list-style: decimal; padding-left: 1.25rem; }
+.md li + li { margin-top: 0.2em; }
+.md h1, .md h2, .md h3, .md h4 { font-family: 'Space Grotesk', sans-serif; color: #E8EAED; font-weight: 600; }
+.md h1 { font-size: 18px; } .md h2 { font-size: 16px; } .md h3, .md h4 { font-size: 15px; }
+.md :not(pre) > code {
+  font-family: 'Fira Code', monospace; font-size: 0.86em; color: #E8EAED;
+  background: #292A2D; border: 1px solid #3C4043; border-radius: 6px; padding: 0.05em 0.35em;
+}
+.md pre {
+  font-family: 'Fira Code', monospace; font-size: 12px; line-height: 1.6;
+  background: #292A2D; border: 1px solid #3C4043; border-radius: 12px; padding: 12px 14px; overflow-x: auto;
+}
+.md blockquote { border-left: 3px solid #3C4043; padding-left: 0.75rem; color: #BDC1C6; }
+.md table { border-collapse: collapse; font-size: 13px; }
+.md th, .md td { border: 1px solid #3C4043; padding: 4px 8px; text-align: left; }
+.md hr { border-color: #3C4043; }
+
+/* A Markdown file opened in a tab: reads like a document, so headings and spacing are larger than in replies. */
+.md-doc { font-size: theme('fontSize.body-lg'); line-height: 1.7; }
+.md-doc > * + * { margin-top: 0.9em; }
+.md-doc h1, .md-doc h2, .md-doc h3, .md-doc h4 { margin-top: 1.4em; line-height: 1.3; }
+.md-doc > :first-child { margin-top: 0; }
+.md-doc h1 { font-size: theme('fontSize.headline-lg'); padding-bottom: 0.3em; border-bottom: 1px solid theme('colors.dark-outline-variant'); }
+.md-doc h2 { font-size: theme('fontSize.headline-md'); padding-bottom: 0.3em; border-bottom: 1px solid theme('colors.dark-outline-variant'); }
+.md-doc h3 { font-size: theme('fontSize.title-md'); }
+.md-doc table { display: block; max-width: 100%; overflow-x: auto; }
+.md-doc th { background: theme('colors.dark-surface-container-low'); font-weight: 600; }
+.md-doc img { max-width: 100%; }
+.md-doc input[type='checkbox'] {
+  margin-right: 0.4em; vertical-align: middle; border-radius: 4px;
+  background-color: transparent; border-color: theme('colors.dark-outline'); color: theme('colors.dark-primary');
+}
+.md-doc ul:has(> li > input[type='checkbox']) { list-style: none; padding-left: 0.25rem; }
+
+/* No title bar: the tab strip's empty space moves the window; anything clickable in it opts out. */
+.drag-region { -webkit-app-region: drag; }
+.no-drag { -webkit-app-region: no-drag; }
+/*
+ * The system's window buttons sit over the top-right corner (src/electron/main.ts). With Side Ask closed the
+ * tab strip leaves room for them; with it open, a band above the panel, as tall as the strip and with the
+ * same bottom line, holds them. Without the overlay (macOS, a browser) the env() values are missing, so
+ * no room is taken and the band has no height or line.
+ */
+.clear-window-controls { padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); }
+.window-controls-band {
+  height: calc(env(titlebar-area-height, 0px) + min(1px, env(titlebar-area-height, 0px)));
+  border-bottom: min(1px, env(titlebar-area-height, 0px)) solid theme('colors.dark-outline-variant');
+}
+
+/* Code preview */
+.code-view { font-family: 'Fira Code', monospace; font-size: 12px; line-height: 20px; tab-size: 2; }
+.code-view pre { margin: 0; white-space: pre; }
+
+/* highlight.js tokens tuned to the palette */
+.hljs-keyword, .hljs-built_in, .hljs-selector-tag, .hljs-literal { color: #8AB4F8; }
+.hljs-string, .hljs-regexp, .hljs-addition { color: #81C995; }
+.hljs-number, .hljs-symbol { color: #FDD663; }
+.hljs-comment, .hljs-quote { color: #80868B; font-style: italic; }
+.hljs-title, .hljs-title.function_, .hljs-section { color: #C58AF9; }
+.hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable, .hljs-template-variable { color: #F28B82; }
+.hljs-type, .hljs-class .hljs-title, .hljs-params { color: #E8EAED; }
+.hljs-meta, .hljs-deletion { color: #F28B82; }
+
+@keyframes lf-enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.animate-enter { animation: lf-enter 220ms cubic-bezier(0.2, 0, 0, 1); }
+.caret::after { content: '▍'; color: #8AB4F8; animation: pulse 1s infinite; margin-left: 1px; }
