@@ -35,6 +35,37 @@ export interface ApiExchange {
   rawStream?: string;
   usage?: TokenUsage;
   model?: string;
+  /** What the proxy changed before sending (processed history, cache TTL). `request` is the body as sent. */
+  rewrite?: RewriteNote;
+}
+
+/** How long Claude keeps the prompt cache: 5 minutes, or an hour (writes cost 2x input instead of 1.25x; reads 0.1x either way). */
+export type CacheTtl = '5m' | '1h';
+
+/** What the proxy did to one request (see src/core/processed-history.ts). */
+export interface RewriteNote {
+  /** processed: the earlier turns were swapped for their processed entries. raw: sent as Claude Code built it (cache TTL aside). */
+  history: 'processed' | 'raw';
+  /** Why it went raw, when it did. */
+  reason?: string;
+  /** Messages as Claude Code built the request, and as sent. */
+  messagesIn: number;
+  messagesSent: number;
+  /** Request body bytes as built, and as sent. */
+  bytesIn: number;
+  bytesSent: number;
+  ttl: CacheTtl;
+}
+
+/** How a turn's earlier history went to the agent. */
+export interface HistoryUse {
+  /** processed: every main-agent call carried processed history. raw: none did. mixed: some calls couldn't (see reason). */
+  mode: 'processed' | 'raw' | 'mixed';
+  /** Earlier turns sent as processed entries. */
+  entries: number;
+  /** Main-agent API calls in the turn. */
+  calls: number;
+  reason?: string;
 }
 
 /** A file the agent changed during a turn, worked out from its edit tool calls. */
@@ -183,7 +214,11 @@ export type CoreEvent = Base &
         /** This turn retries an earlier one on another agent (after a usage limit). */
         retryOf?: string;
       }
-    | { type: 'turn.end'; turnId: string; ok: boolean; resultText: string; usage: TokenUsage; costUsd: number; durationMs: number; numTurns: number; files: FileChange[]; raw: unknown }
+    | {
+        type: 'turn.end'; turnId: string; ok: boolean; resultText: string; usage: TokenUsage; costUsd: number; durationMs: number; numTurns: number; files: FileChange[]; raw: unknown;
+        /** How earlier turns went to the agent (agents behind the capture proxy only). */
+        history?: HistoryUse;
+      }
     | { type: 'reply.structured'; reply: StructuredReply }
     | { type: 'permission.request'; requestId: string; toolName: string; input: unknown; title?: string; /** Plan approval: the plan, found in the turn. */ plan?: string }
     | { type: 'permission.resolved'; requestId: string; decision: PermissionDecision; by: 'ui' | 'processor' | 'auto'; answers?: Record<string, string>; message?: string }
@@ -240,6 +275,13 @@ export interface EngineSettings {
    * allows less on that agent). Default: `mode`.
    */
   permissionModeFor?: (agent: string, mode: PermissionMode) => PermissionMode;
+  /**
+   * Send the agent processed history: each earlier turn as one short entry instead of every message of it
+   * (src/core/processed-history.ts). Read at the start of every turn. Default: on.
+   */
+  processedHistory?: () => boolean;
+  /** How long Claude keeps the main chat's prompt cache. Read at the start of every turn. Default: '1h'. */
+  cacheTtl?: () => CacheTtl;
 }
 
 export interface FailoverSettings {

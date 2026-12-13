@@ -1,0 +1,157 @@
+// Unit tests for processed history (src/core/processed-history.ts): how a finished turn is processed, how a
+// turn's requests are rewritten, and where the cache markers go.
+import assert from 'node:assert/strict';
+import { processTurn, storedTurns, historyMessages, applyCacheTtl, TurnRewriter, HISTORY_NOTE } from '../dist/core/processed-history.js';
+
+const base = { seq: 0, at: '', chatId: 'c', sessionId: null };
+const ev = (fields) => ({ ...base, ...fields });
+const turnEvents = (turnId, text, { final = 'Done.', end = true, retryOf, ok = true } = {}) => [
+  ev({ type: 'turn.start', turnId, text, originalText: text, attachments: [], ...(retryOf ? { retryOf } : {}) }),
+  ev({ type: 'assistant.message', messageId: `${turnId}m1`, model: 'x', content: [{ type: 'thinking', thinking: 'secret thoughts' }, { type: 'text', text: 'Looking.' }], usage: null, subagent: false, raw: null }),
+  ev({ type: 'tool.call', toolUseId: `${turnId}u1`, name: 'Read', input: { file_path: '/p/a.ts' }, subagent: false }),
+  ev({ type: 'tool.result', toolUseId: `${turnId}u1`, content: [{ type: 'text', text: 'line1\nline2' }], isError: false, subagent: false }),
+  ev({ type: 'tool.call', toolUseId: `${turnId}u2`, name: 'Bash', input: { command: 'npm test', description: 'Run tests' }, subagent: false }),
+  ev({ type: 'tool.result', toolUseId: `${turnId}u2`, content: [{ type: 'text', text: 'FAIL: 1 test' }], isError: true, subagent: false }),
+  ev({ type: 'tool.call', toolUseId: `${turnId}u3`, name: 'Grep', input: { pattern: 'subagent-only' }, subagent: true }),
+  ev({ type: 'tool.call', toolUseId: `${turnId}u4`, name: 'Write', input: { file_path: '/p/notes.md', content: 'a\nb' }, subagent: false }),
+  ev({ type: 'tool.result', toolUseId: `${turnId}u4`, content: [{ type: 'text', text: 'ok' }], isError: false, subagent: false }),
+  ...(end ? [ev({ type: 'turn.end', turnId, ok, resultText: final, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, durationMs: 1, numTurns: 1, files: [], raw: null })] : []),
+];
+
+// A request shaped like Claude Code 2.1's: billing header + two cached system blocks, then the conversation.
+const SYSTEM = [{ type: 'text', text: 'x-anthropic-billing-header: cc' }, { type: 'text', text: 'You are Claude Code.', cache_control: { type: 'ephemeral' } }, { type: 'text', text: 'Rules…', cache_control: { type: 'ephemeral' } }];
+const TOOLS = [{ name: 'Write', input_schema: {} }];
+const reminder = { type: 'text', text: '<system-reminder>\nCLAUDE.md says hi\n</system-reminder>' };
+const env = { role: 'system', content: 'Environment: cwd /p' };
+const rawTurn1 = [
+  { role: 'user', content: [reminder, { type: 'text', text: 'Fix the bug' }] }, env,
+  { role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 'sig1' }, { type: 'tool_use', id: 'tu1', name: 'Write', input: {} }] },
+  { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'ok' }] },
+  { role: 'assistant', content: [{ type: 'text', text: 'Fixed.' }] },
+];
+const request = (messages, extra = {}) => ({ model: 'm', system: structuredClone(SYSTEM), tools: TOOLS, messages: structuredClone(messages), ...extra });
+const withMarker = (m) => ({ ...m, content: (typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content).map((b, i, all) => (i === all.length - 1 ? { ...b, cache_control: { type: 'ephemeral' } } : b)) });
+const opening2 = { role: 'user', content: 'Now add a test' };
+const call1 = request([...rawTurn1, withMarker(opening2)]);
+const call2 = request([...rawTurn1, opening2, { role: 'assistant', content: [{ type: 'thinking', thinking: 'u', signature: 'sig2' }, { type: 'tool_use', id: 'tu2', name: 'Write', input: {} }] }, withMarker({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu2', content: 'ok' }] })]);
+const entry = { turnId: 't1', user: 'Fix the bug', assistant: 'Fixed.\n\nWork log:\n- Wrote notes.md', by: 'default', at: '' };
+const plan = (over = {}) => ({ prompt: 'Now add a test', ttl: '1h', entries: [entry], ...over });
+const markers = (body) => {
+  const out = [];
+  const walk = (v) => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.cache_control) out.push(v.cache_control); Object.values(v).forEach(walk); } };
+  walk(body);
+  return out;
+};
+const strip = (v) => JSON.parse(JSON.stringify(v, (k, x) => (k === 'cache_control' ? undefined : x)));
+const asBlocks = (m) => ({ role: m.role, content: typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content });
+
+const tests = {
+  'a turn is processed into what was asked, the answer and a short work log'() {
+    const [t] = storedTurns(turnEvents('t1', 'Fix the bug', { final: 'Fixed it.' }));
+    const p = processTurn(t.summary);
+    assert.equal(p.user, 'Fix the bug');
+    assert.match(p.assistant, /^Fixed it\.\n\nWork log:\n/);
+    for (const part of ['- Read /p/a.ts', '- Wrote /p/notes.md (2 lines)', 'npm test', 'FAIL: 1 test', 'notes.md']) assert(p.assistant.includes(part), part);
+    assert(!p.assistant.includes('secret thoughts') && !p.assistant.includes('subagent-only') && !p.assistant.includes('line2'));
+  },
+  'processing is deterministic, so the cached prefix never changes'() {
+    const events = turnEvents('t1', 'Fix the bug');
+    assert.deepEqual(processTurn(storedTurns(events)[0].summary), processTurn(storedTurns(structuredClone(events))[0].summary));
+  },
+  'a cut-off turn and a failed turn say so'() {
+    assert.match(processTurn(storedTurns(turnEvents('t1', 'q', { end: false }))[0].summary).assistant, /cut off/);
+    assert.match(processTurn(storedTurns(turnEvents('t1', 'q', { ok: false, final: 'Rate limited' }))[0].summary).assistant, /ended early/);
+  },
+  'a turn that ran again on another agent is left out (its retry holds the request)'() {
+    const turns = storedTurns([...turnEvents('t1', 'q', { ok: false }), ...turnEvents('t2', 'q', { retryOf: 't1' })]);
+    assert.deepEqual(turns.map((t) => t.turnId), ['t2']);
+  },
+  'history is one user/assistant pair per turn, the note and preamble once at the start'() {
+    const msgs = historyMessages([entry, { ...entry, turnId: 't2', user: 'Second' }], { reminders: [reminder], system: [env] });
+    assert.deepEqual(msgs.map((m) => m.role), ['user', 'system', 'assistant', 'user', 'assistant']);
+    assert.deepEqual(msgs[0].content.map((b) => b.text), [reminder.text, HISTORY_NOTE, 'Fix the bug']);
+    assert.deepEqual(msgs[3].content, [{ type: 'text', text: 'Second' }]);
+    assert(!JSON.stringify(msgs).includes('tool_use'));
+  },
+  'the first call of a turn swaps earlier turns for processed history, keeping the preamble'() {
+    const r = new TurnRewriter(plan());
+    const out = r.rewrite(structuredClone(call1));
+    assert.equal(out.note.history, 'processed');
+    const m = out.body.messages;
+    assert.deepEqual(m.map((x) => x.role), ['user', 'system', 'assistant', 'user']);
+    assert.equal(m[0].content[0].text, reminder.text);
+    assert.equal(m[0].content[1].text, HISTORY_NOTE);
+    assert.deepEqual(strip(m[1]), env);
+    assert(!JSON.stringify(m).includes('sig1') && !JSON.stringify(m).includes('tu1'));
+    assert.deepEqual(m[3], { ...withMarker(opening2), content: [{ type: 'text', text: 'Now add a test', cache_control: { type: 'ephemeral', ttl: '1h' } }] });
+    assert.equal(out.note.messagesIn, 6);
+    assert.equal(out.note.messagesSent, 4);
+  },
+  'later calls of the turn get the same prefix and the turn’s own messages untouched'() {
+    const r = new TurnRewriter(plan());
+    const a = r.rewrite(structuredClone(call1)).body.messages;
+    const b = r.rewrite(structuredClone(call2)).body.messages;
+    assert.deepEqual(strip(b.slice(0, 3)), strip(a.slice(0, 3)));
+    assert.deepEqual(strip(b.slice(3)).map(asBlocks), strip(call2.messages.slice(5)).map(asBlocks));
+    assert.equal(b[4].content[0].signature, 'sig2');
+    assert.equal(r.summary().mode, 'processed');
+    assert.equal(r.summary().calls, 2);
+  },
+  'cache: one marker after the processed history, at most 4 in all, every one for an hour'() {
+    const r = new TurnRewriter(plan());
+    for (const call of [call1, call2]) {
+      const body = r.rewrite(structuredClone(call)).body;
+      const all = markers(body);
+      assert(all.length <= 4, `${all.length} markers`);
+      assert(all.every((c) => c.ttl === '1h'));
+      assert.deepEqual(body.messages[2].content.at(-1).cache_control, { type: 'ephemeral', ttl: '1h' });
+      assert(body.messages.at(-1).content.at(-1).cache_control, 'the newest message keeps its marker');
+    }
+    const crowded = request([...rawTurn1, withMarker(opening2)], { tools: [{ ...TOOLS[0], cache_control: { type: 'ephemeral' } }] });
+    crowded.messages[4] = withMarker(crowded.messages[4]);
+    assert(markers(new TurnRewriter(plan()).rewrite(crowded).body).length <= 4);
+  },
+  '5-minute mode leaves Claude Code’s markers as they are'() {
+    const body = new TurnRewriter(plan({ ttl: '5m' })).rewrite(structuredClone(call1)).body;
+    assert(markers(body).every((c) => c.ttl === undefined));
+    assert.deepEqual(body.messages[2].content.at(-1).cache_control, { type: 'ephemeral' });
+  },
+  'with processed history off the turn goes raw, still with 1-hour markers'() {
+    const r = new TurnRewriter(plan({ entries: undefined, rawReason: 'processed history is off' }));
+    const out = r.rewrite(structuredClone(call1));
+    assert.equal(out.note.history, 'raw');
+    assert.deepEqual(strip(out.body.messages), strip(call1.messages));
+    assert(markers(out.body).every((c) => c.ttl === '1h'));
+    assert.deepEqual(r.summary(), { mode: 'raw', entries: 0, calls: 1, reason: 'processed history is off' });
+  },
+  'calls that aren’t the main agent’s are forwarded untouched'() {
+    const r = new TurnRewriter(plan());
+    assert.equal(r.rewrite(request([{ role: 'user', content: 'Write a title' }], { tools: undefined })), null, 'title call before the turn starts');
+    r.rewrite(structuredClone(call1));
+    assert.equal(r.rewrite({ ...structuredClone(call2), system: [{ type: 'text', text: 'You are a subagent.' }] }), null, 'subagent');
+    assert.equal(r.rewrite({ model: 'm' }), null, 'not a messages request');
+  },
+  'a fresh Claude session with no earlier messages isn’t given history'() {
+    const out = new TurnRewriter(plan()).rewrite(request([withMarker(opening2)]));
+    assert.equal(out.note.history, 'raw');
+    assert.equal(out.body.messages.length, 1);
+  },
+  'if the turn’s first message disappears (compaction mid-turn), the call goes raw'() {
+    const r = new TurnRewriter(plan());
+    r.rewrite(structuredClone(call1));
+    const out = r.rewrite(request([{ role: 'user', content: 'Summary of everything' }, { role: 'assistant', content: 'ok' }, withMarker({ role: 'user', content: 'go on' })]));
+    assert.equal(out.note.history, 'raw');
+    assert.equal(r.summary().mode, 'mixed');
+  },
+  'applyCacheTtl with no history only sets the TTL'() {
+    const body = applyCacheTtl(structuredClone(call1), '1h');
+    assert.equal(markers(body).length, 3);
+    assert(markers(body).every((c) => c.ttl === '1h'));
+  },
+};
+
+let failed = 0;
+for (const [name, fn] of Object.entries(tests)) {
+  try { fn(); console.log(`  ✓ ${name}`); } catch (e) { failed++; console.log(`  ✗ ${name}\n    ${e.stack}`); }
+}
+if (failed) { console.log(`${failed} failed`); process.exit(1); }

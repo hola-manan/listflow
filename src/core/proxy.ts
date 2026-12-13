@@ -2,8 +2,11 @@
  * Local capture proxy.
  *
  * Claude Code is pointed at http://127.0.0.1:<port> via ANTHROPIC_BASE_URL.
- * Every request is forwarded unchanged to the real API, and the response is
- * streamed straight back while a copy is kept. When the call finishes we hand
+ * Every request is forwarded to the real API, and the response is streamed
+ * straight back while a copy is kept. A request goes unchanged unless the
+ * engine's `transform` returns a new body for it (processed history and the
+ * cache TTL, see processed-history.ts); the exchange then records the body as
+ * sent, so what you see is what the model got. When the call finishes we hand
  * a complete ApiExchange (request body, rebuilt response, raw SSE, usage) to
  * the engine. This is the "every token sent and received" layer.
  *
@@ -14,7 +17,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import type { ApiExchange, TokenUsage } from './types.js';
+import type { ApiExchange, RewriteNote, TokenUsage } from './types.js';
 
 export interface CaptureProxy {
   url: string;
@@ -23,7 +26,10 @@ export interface CaptureProxy {
 
 const HOP_BY_HOP = new Set(['host', 'connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'accept-encoding']);
 
-export async function startCaptureProxy(upstream: string, onExchange: (ex: ApiExchange) => void): Promise<CaptureProxy> {
+/** A new body for a request (and what changed), or null to forward it byte for byte. Must not throw for a request it doesn't recognise. */
+export type RequestTransform = (request: unknown, path: string) => { body: unknown; note: RewriteNote } | null;
+
+export async function startCaptureProxy(upstream: string, onExchange: (ex: ApiExchange) => void, transform?: RequestTransform): Promise<CaptureProxy> {
   const target = new URL(upstream);
   const client = target.protocol === 'https:' ? https : http;
 
@@ -32,9 +38,19 @@ export async function startCaptureProxy(upstream: string, onExchange: (ex: ApiEx
     const reqChunks: Buffer[] = [];
     req.on('data', (c: Buffer) => reqChunks.push(c));
     req.on('end', () => {
-      const body = Buffer.concat(reqChunks);
+      let body = Buffer.concat(reqChunks);
+      let note: RewriteNote | undefined;
+      if (transform && req.method === 'POST' && isMessagesPath(req.url)) {
+        try {
+          const changed = transform(JSON.parse(body.toString('utf8')), req.url ?? '/');
+          if (changed) { body = Buffer.from(JSON.stringify(changed.body)); note = changed.note; }
+        } catch {
+          /* a request we can't read or rewrite goes as it came */
+        }
+      }
       const headers: http.OutgoingHttpHeaders = {};
       for (const [k, v] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(k)) headers[k] = v;
+      headers['content-length'] = String(body.length);
       headers['accept-encoding'] = 'identity'; // keep responses readable for capture
       headers['host'] = target.host;
       const basePath = target.pathname.replace(/\/$/, '');
@@ -67,6 +83,7 @@ export async function startCaptureProxy(upstream: string, onExchange: (ex: ApiEx
                   reqBody: body,
                   resBody: Buffer.concat(resChunks),
                   started,
+                  note,
                 }),
               );
             } catch {
@@ -93,7 +110,7 @@ export async function startCaptureProxy(upstream: string, onExchange: (ex: ApiEx
 
 function buildExchange(a: {
   method: string; path: string; status: number; contentType: string;
-  reqBody: Buffer; resBody: Buffer; started: number;
+  reqBody: Buffer; resBody: Buffer; started: number; note?: RewriteNote;
 }): ApiExchange {
   const request = tryJson(a.reqBody.toString('utf8'));
   const text = a.resBody.toString('utf8');
@@ -112,8 +129,12 @@ function buildExchange(a: {
     rawStream: isStream ? text : undefined,
     usage: usage ?? undefined,
     model: (response as { model?: string } | null)?.model ?? (request as { model?: string } | null)?.model,
+    ...(a.note ? { rewrite: a.note } : {}),
   };
 }
+
+/** Message creation, not token counting. */
+const isMessagesPath = (url?: string) => !!url && /^\/v1\/messages(\?|$)/.test(url);
 
 function tryJson(s: string): unknown {
   if (!s) return null;

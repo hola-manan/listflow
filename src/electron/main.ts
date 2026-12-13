@@ -54,11 +54,17 @@ interface Settings {
   autoSwitchToAgy?: boolean;
   /** Move it back to Claude on the first message after the limit resets. Default: on. */
   switchBackToClaude?: boolean;
+  /** Send Claude each earlier turn as a short processed entry instead of the whole raw history. Default: on. */
+  processedHistory?: boolean;
+  /** Keep Claude's prompt cache for an hour instead of 5 minutes. Default: on. */
+  cacheOneHour?: boolean;
 }
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 const readSettings = (): Settings => { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch { return {}; } };
 const writeSettings = (s: Settings) => fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
+/** The capture proxy carries recording, processed history and the cache TTL; it runs while any of them is on. */
+const needsProxy = (s: Settings) => (s.captureTraffic ?? true) || (s.processedHistory ?? true) || (s.cacheOneHour ?? true);
 const decryptKey = (s: Settings) => (s.apiKeyEnc && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(s.apiKeyEnc, 'base64')) : undefined);
 
 let win: BrowserWindow | null = null;
@@ -106,6 +112,9 @@ async function startEngine() {
       apiKey: decryptKey(s) ?? process.env.ANTHROPIC_API_KEY,
       dataDir: s.dataDir ?? path.join(app.getPath('userData'), 'data'),
       captureTraffic: s.captureTraffic ?? true,
+      // Read at the start of every turn: no restart needed (unless the proxy has to start or stop, see saveSettings).
+      processedHistory: () => readSettings().processedHistory ?? true,
+      cacheTtl: () => ((readSettings().cacheOneHour ?? true) ? '1h' : '5m'),
       upstream: process.env.LISTFLOW_UPSTREAM,
       claudeExecutable: process.env.LISTFLOW_CLAUDE_EXECUTABLE,
       plansDir: process.env.CLAUDE_CONFIG_DIR ? path.join(process.env.CLAUDE_CONFIG_DIR, 'plans') : undefined,
@@ -168,6 +177,7 @@ handle('getAppState', () => {
     settings: {
       hasApiKey: !!s.apiKeyEnc || !!process.env.ANTHROPIC_API_KEY, userName: s.userName ?? '', captureTraffic: s.captureTraffic ?? true,
       autoSwitchToAgy: s.autoSwitchToAgy ?? true, switchBackToClaude: s.switchBackToClaude ?? true,
+      processedHistory: s.processedHistory ?? true, cacheOneHour: s.cacheOneHour ?? true,
     },
     project: project(),
     recentRepos: recentRepos(),
@@ -176,12 +186,18 @@ handle('getAppState', () => {
     enterprise: enterprise?.status() ?? null,
   };
 });
-handle('saveSettings', async (patch: { apiKey?: string; userName?: string; captureTraffic?: boolean; autoSwitchToAgy?: boolean; switchBackToClaude?: boolean }) => {
-  const { apiKey, userName, captureTraffic, autoSwitchToAgy, switchBackToClaude } = patch;
+handle('saveSettings', async (patch: {
+  apiKey?: string; userName?: string; captureTraffic?: boolean; autoSwitchToAgy?: boolean; switchBackToClaude?: boolean;
+  processedHistory?: boolean; cacheOneHour?: boolean;
+}) => {
+  const { apiKey, userName, captureTraffic, autoSwitchToAgy, switchBackToClaude, processedHistory, cacheOneHour } = patch;
+  const before = readSettings();
   const s: Settings = {
     ...readSettings(), ...(userName !== undefined ? { userName } : {}), ...(captureTraffic !== undefined ? { captureTraffic } : {}),
     // Read on every limit: no restart needed.
     ...(autoSwitchToAgy !== undefined ? { autoSwitchToAgy } : {}), ...(switchBackToClaude !== undefined ? { switchBackToClaude } : {}),
+    // Read at each turn's start: no restart needed.
+    ...(processedHistory !== undefined ? { processedHistory } : {}), ...(cacheOneHour !== undefined ? { cacheOneHour } : {}),
   };
   if (apiKey !== undefined) {
     if (!apiKey) delete s.apiKeyEnc;
@@ -189,7 +205,9 @@ handle('saveSettings', async (patch: { apiKey?: string; userName?: string; captu
     else throw new Error('Your OS keychain is unavailable. Set ANTHROPIC_API_KEY in your environment instead.');
   }
   writeSettings(s);
-  if (apiKey !== undefined || captureTraffic !== undefined) await startEngine();
+  const restart = apiKey !== undefined || captureTraffic !== undefined || needsProxy(before) !== needsProxy(s);
+  if (restart) await startEngine();
+  return { restarted: restart };
 });
 
 // ── project: folder & git ──

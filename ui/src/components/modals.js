@@ -187,24 +187,27 @@ function SettingsModal() {
   const [capture, setCapture] = useState(s.captureTraffic ?? true);
   const [autoSwitch, setAutoSwitch] = useState(s.autoSwitchToAgy ?? true);
   const [switchBack, setSwitchBack] = useState(s.switchBackToClaude ?? true);
+  const [processed, setProcessed] = useState(s.processedHistory ?? true);
+  const [oneHour, setOneHour] = useState(s.cacheOneHour ?? true);
   const hasAgy = S.app.agents.some((a) => a.id === 'antigravity');
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      await window.claude.saveSettings({
+      const r = await window.claude.saveSettings({
         userName: name, ...(key ? { apiKey: key } : {}), ...(capture !== s.captureTraffic ? { captureTraffic: capture } : {}),
-        autoSwitchToAgy: autoSwitch, switchBackToClaude: switchBack,
+        autoSwitchToAgy: autoSwitch, switchBackToClaude: switchBack, processedHistory: processed, cacheOneHour: oneHour,
       });
       await refreshApp(); close();
-      if (key || capture !== s.captureTraffic) await resortOpenChats();
-      if (key || capture !== s.captureTraffic) toast('Saved. Listflow restarted its agents: a reply in progress was stopped, and chats continue on your next message.', 'info');
+      const restarted = r?.restarted ?? (key || capture !== s.captureTraffic);
+      if (restarted) await resortOpenChats();
+      if (restarted) toast('Saved. Listflow restarted its agents: a reply in progress was stopped, and chats continue on your next message.', 'info');
     } catch (e) { toast(e.message); }
     setBusy(false);
   };
   const removeKey = async () => { await window.claude.saveSettings({ apiKey: '' }); await refreshApp(); await resortOpenChats(); };
   return html`
-  <${Modal} icon="tune" title="Settings" sub="Sign-in, traffic recording and agent switching"
+  <${Modal} icon="tune" title="Settings" sub="Sign-in, history, traffic recording and agent switching"
     footer=${html`<${Cancel} /><${Primary} icon="check" label="Save" onClick=${save} busy=${busy} />`}>
     <${Field} label="Your name"><input type="text" value=${name} onInput=${(e) => setName(e.currentTarget.value)} placeholder="Shown on the user card" class=${inputCls.replace('font-mono text-mono-md', 'font-body text-body-md')} /><//>
     <${Field} label="Anthropic API key">
@@ -218,6 +221,10 @@ function SettingsModal() {
         <span class="font-body text-body-sm text-dark-on-surface-variant">Every request and response is saved locally for your processors. Turn off to keep only events.</span>
       </span>
     </label>
+    <${Check} checked=${processed} onChange=${setProcessed} title="Send Claude processed history"
+      sub="Each earlier turn goes to Claude as a short summary of what you asked, what it answered and what it did, instead of every message and tool result. A reply in progress is never changed. Turn off to send the full history." />
+    <${Check} checked=${oneHour} onChange=${setOneHour} title="Keep Claude’s cache for an hour"
+      sub="Claude reuses the start of the conversation for an hour instead of 5 minutes. Saving it costs a little more (2x instead of 1.25x the input price), and reusing it stays at a tenth." />
     <${Check} checked=${autoSwitch} onChange=${setAutoSwitch} title="Switch to Antigravity when Claude hits its limit"
       sub=${hasAgy ? 'The chat moves to Antigravity with what was said so far, and your request runs again there. Antigravity is Google’s, so the chat goes to Google.' : 'Needs Antigravity’s agy command, which isn’t installed.'} />
     <${Check} checked=${switchBack} disabled=${!autoSwitch} onChange=${setSwitchBack} title="Go back to Claude when its limit resets"

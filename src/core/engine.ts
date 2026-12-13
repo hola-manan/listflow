@@ -14,10 +14,11 @@ import { handoffPrompt } from './handoff.js';
 import { DEFAULT_PLANS_DIR, planFromChat, PLAN_APPROVAL_TOOL } from './plan.js';
 import { redactSecrets } from './redact.js';
 import { unsortedTurns } from './stored-turns.js';
+import { processTurn, storedTurns, TurnRewriter, type HistoryPlan, type ProcessedTurn } from './processed-history.js';
 import type { Processor, ProcessorContext, TurnSummary } from './processor.js';
 import {
   addUsage, emptyUsage,
-  type AgentEvent, type AgentSwitchReason, type ApiExchange, type ChatInfo, type FailoverState, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
+  type AgentEvent, type AgentSwitchReason, type ApiExchange, type CacheTtl, type ChatInfo, type FailoverState, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
   type NewChatOptions, type NewEvent, type PermissionDecision, type PermissionMode, type PermissionResponse, type StructuredReply, type TokenUsage,
 } from './types.js';
 
@@ -35,6 +36,8 @@ interface Turn {
   handoffUpTo?: number;
   /** The agent said it hit a usage or rate limit during this turn. */
   limit?: Extract<AgentEvent, { type: 'agent.limit' }>;
+  /** Rewrites this turn's API calls (processed history, cache TTL), frozen at the turn's start. */
+  history?: TurnRewriter;
 }
 
 /** What Listflow knows about an agent's usage limit, across chats (saved, so it outlives a restart). */
@@ -75,6 +78,7 @@ const MAX_BACKFILL_PER_OPEN = 20;
 /** How long stop() waits for cancelled sorts to report, so an engine restart doesn't race their notes. */
 const SORT_STOP_WAIT_MS = 5_000;
 const AGENT_LIMITS_STATE = 'agent-limits';
+const DEFAULT_CACHE_TTL: CacheTtl = '1h';
 const LIMIT_WHY = 'hit its limit';
 
 /**
@@ -95,6 +99,8 @@ export class Engine {
   private sortsInFlight = new Map<string, AbortController>();
   /** Every sort until it has reported its result (stop() waits for them). */
   private sortTasks = new Set<Promise<SortOutcome>>();
+  /** `${chatId}:${turnId}` of finished turns whose processed-history entry is still being made. */
+  private processing = new Set<string>();
 
   constructor(private settings: EngineSettings, private processors: Processor[], private adapters: AgentAdapter[]) {
     if (!adapters.length) throw new Error('No agent adapters registered');
@@ -197,7 +203,11 @@ export class Engine {
     }
     if (attachments.length) sent = `${sent}\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}`;
     const turnId = randomUUID();
-    rt.turn = { turnId, original: text, sent, attachments, events: [], exchanges: [], proxyUsage: emptyUsage(), ...(handoff ? { handoffUpTo: handoff.upTo } : {}) };
+    const history = rt.proxy ? new TurnRewriter(this.historyPlan(rt, sent, options.retryOf)) : undefined;
+    rt.turn = {
+      turnId, original: text, sent, attachments, events: [], exchanges: [], proxyUsage: emptyUsage(),
+      ...(handoff ? { handoffUpTo: handoff.upTo } : {}), ...(history ? { history } : {}),
+    };
     if (rt.info.title === 'New chat' && rt.info.kind === 'chat') rt.info.title = titleFromPrompt(text);
     this.touch(rt);
     this.emit(rt, {
@@ -505,8 +515,13 @@ export class Engine {
     if (rt.session) return Promise.resolve();
     rt.starting ??= (async () => {
       const adapter = this.adapterFor(rt.info);
-      if (adapter.capabilities.captureProxy && this.settings.captureTraffic !== false) {
-        rt.proxy = await startCaptureProxy(this.settings.upstream ?? 'https://api.anthropic.com', (ex) => this.handleExchange(rt, ex));
+      // The proxy also carries processed history and the cache TTL, so it runs when those are on even if traffic isn't recorded.
+      if (adapter.capabilities.captureProxy && (this.settings.captureTraffic !== false || this.isProcessedHistoryOn() || this.cacheTtl() !== '5m')) {
+        rt.proxy = await startCaptureProxy(
+          this.settings.upstream ?? 'https://api.anthropic.com',
+          (ex) => this.handleExchange(rt, ex),
+          (body) => rt.turn?.history?.rewrite(body) ?? null,
+        );
       }
       rt.session = adapter.start(
         {
@@ -555,7 +570,11 @@ export class Engine {
     const calls = (t?.events ?? []).filter((x): x is EventOf<'tool.call'> => x.type === 'tool.call');
     const files = filesFromToolCalls(calls, rt.info.cwd);
     const turnId = t?.turnId ?? randomUUID();
-    this.emit(rt, { type: 'turn.end', turnId, ok: e.ok, resultText: e.resultText, usage, costUsd: turnCost, durationMs: e.durationMs, numTurns: e.numTurns, files, raw: e.raw });
+    const history = t?.history?.summary();
+    this.emit(rt, {
+      type: 'turn.end', turnId, ok: e.ok, resultText: e.resultText, usage, costUsd: turnCost, durationMs: e.durationMs, numTurns: e.numTurns, files, raw: e.raw,
+      ...(history ? { history } : {}),
+    });
     this.emit(rt, { type: 'tokens.update', turn: usage, session: { ...rt.sessionUsage }, sessionCostUsd: rt.sessionCost });
     void this.finishTurn(rt, t, e.resultText, usage, turnCost, files, turnId);
   }
@@ -576,7 +595,63 @@ export class Engine {
     if (t?.limit && this.chats.get(rt.info.chatId) === rt && this.failoverTarget(rt)) void this.failOver(rt, t);
     else this.emit(rt, { type: 'status', state: 'idle' });
     if (sorter) this.startSort(rt, sorter, summary, shown);
+    // Main chats only; a reply cut off by a limit runs again on the failover agent, and that retry gets the entry.
+    if (rt.info.kind === 'chat' && t && !t.limit) this.startProcessing(rt, summary);
     for (const p of this.processors) await this.safe(rt, p, 'onTurnEnd', () => p.onTurnEnd?.(summary, this.ctx(rt, p)));
+  }
+
+  // ───────────────────────── processed history ─────────────────────────
+
+  private isProcessedHistoryOn() { return this.settings.processedHistory?.() ?? true; }
+  private cacheTtl(): CacheTtl { return this.settings.cacheTtl?.() ?? DEFAULT_CACHE_TTL; }
+
+  /** Make the finished turn's entry in the background (always, so turning processed history on later finds it ready). */
+  private startProcessing(rt: ChatRuntime, summary: TurnSummary) {
+    const key = `${rt.info.chatId}:${summary.turnId}`;
+    this.processing.add(key);
+    void (async () => {
+      try {
+        let made: { user: string; assistant: string } | undefined;
+        let by = 'default';
+        for (const p of this.processors) {
+          if (!p.processTurn) continue;
+          const r = await this.safe(rt, p, 'processTurn', () => p.processTurn!(summary, this.ctx(rt, p)));
+          if (r && typeof r.user === 'string' && typeof r.assistant === 'string') { made = r; by = p.name; break; }
+        }
+        // Deleted chats stay deleted: writing would recreate the folder.
+        if (!this.store.getChat(rt.info.chatId)) return;
+        this.store.appendProcessedTurn(rt.info.chatId, { turnId: summary.turnId, ...(made ?? processTurn(summary)), by, at: new Date().toISOString() });
+      } catch (e) {
+        this.emit(rt, { type: 'error', message: `Processing the turn for history failed: ${(e as Error).message}`, where: 'processed-history' });
+      } finally {
+        this.processing.delete(key);
+      }
+    })();
+  }
+
+  /**
+   * What the turn about to start sends of the earlier ones: their processed entries, when every earlier turn
+   * has one. A turn whose entry is still being made sends the history raw; turns from before processed history
+   * existed get the built-in processing now.
+   */
+  private historyPlan(rt: ChatRuntime, prompt: string, retryOf?: string): HistoryPlan {
+    const ttl = this.cacheTtl();
+    if (rt.info.kind !== 'chat') return { prompt, ttl, rawReason: 'Side Ask keeps its own history' };
+    if (!this.isProcessedHistoryOn()) return { prompt, ttl, rawReason: 'processed history is off' };
+    // A retry repeats the failed turn's request, so the failed turn isn't history.
+    const turns = storedTurns(this.store.readEvents(rt.info.chatId)).filter((t) => t.turnId !== retryOf);
+    if (!turns.length) return { prompt, ttl, rawReason: 'no earlier turns' };
+    const chatKey = `${rt.info.chatId}:`;
+    if (turns.some((t) => this.processing.has(chatKey + t.turnId))) return { prompt, ttl, rawReason: 'the last turn was still being processed' };
+    const byTurn = new Map(this.store.readProcessedHistory(rt.info.chatId).map((e) => [e.turnId, e]));
+    const entries: ProcessedTurn[] = turns.map((t) => {
+      const found = byTurn.get(t.turnId);
+      if (found) return found;
+      const made: ProcessedTurn = { turnId: t.turnId, ...processTurn(t.summary), by: 'default', at: new Date().toISOString() };
+      this.store.appendProcessedTurn(rt.info.chatId, made);
+      return made;
+    });
+    return { prompt, ttl, entries };
   }
 
   /** The list shown as soon as the turn ends: the first `structure` hook's result, or the default split. */
@@ -658,11 +733,17 @@ export class Engine {
   }
 
   private handleExchange(rt: ChatRuntime, ex: ApiExchange) {
-    this.store.logExchange(rt.info.chatId, ex);
+    const isRecorded = this.settings.captureTraffic !== false;
+    if (isRecorded) this.store.logExchange(rt.info.chatId, ex);
     const countable = ex.usage && ex.path.startsWith('/v1/messages') && !ex.path.includes('count_tokens');
     if (countable) {
       rt.sessionUsage = addUsage(rt.sessionUsage, ex.usage!);
-      if (rt.turn) { rt.turn.proxyUsage = addUsage(rt.turn.proxyUsage, ex.usage!); rt.turn.exchanges.push(ex); }
+      if (rt.turn) { rt.turn.proxyUsage = addUsage(rt.turn.proxyUsage, ex.usage!); if (isRecorded) rt.turn.exchanges.push(ex); }
+    }
+    if (!isRecorded) {
+      // Not recording: the proxy only counts tokens (and rewrites); nothing of the traffic is kept or shown.
+      if (countable) this.emit(rt, { type: 'tokens.update', turn: rt.turn?.proxyUsage ?? ex.usage!, session: { ...rt.sessionUsage }, sessionCostUsd: rt.sessionCost });
+      return;
     }
     this.emit(rt, { type: 'api.exchange', exchange: ex });
     if (countable) this.emit(rt, { type: 'tokens.update', turn: rt.turn?.proxyUsage ?? ex.usage!, session: { ...rt.sessionUsage }, sessionCostUsd: rt.sessionCost });

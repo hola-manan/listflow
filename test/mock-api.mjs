@@ -41,11 +41,14 @@ const textBlocks = (text) => [
 ];
 
 export async function startMockApi(work, { delayMs = 150 } = {}) {
+  /** Every request body the fake API received, in order (tests read what Claude Code really sent). */
+  const requests = [];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
       const json = body ? JSON.parse(body) : {};
+      requests.push({ url: req.url, body: json });
       if (!req.url.startsWith('/v1/messages') || req.url.includes('count_tokens')) {
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ input_tokens: 10 }));
@@ -84,5 +87,5 @@ export async function startMockApi(work, { delayMs = 150 } = {}) {
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+  return { url: `http://127.0.0.1:${server.address().port}`, requests, close: () => server.close() };
 }

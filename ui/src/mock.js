@@ -40,7 +40,7 @@ const REPLY = [
   'Want me to add the audit event to the admin dashboard too?',
 ].join('\n');
 
-const settings = { hasApiKey: false, userName: 'Maya Lin', captureTraffic: true };
+const settings = { hasApiKey: false, userName: 'Maya Lin', captureTraffic: true, processedHistory: true, cacheOneHour: true };
 const QUESTION = { question: 'Which token store should rotation use?', header: 'Store', multiSelect: false, options: [
   { label: 'Postgres', description: 'Keep sessions in the existing sessions table' },
   { label: 'Redis', description: 'Faster lookups; needs a new dependency', preview: 'SET refresh:<jti> <family> EX 2592000' },

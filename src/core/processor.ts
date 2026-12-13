@@ -7,6 +7,7 @@
  * it never breaks the chat.
  */
 import type { ApiExchange, ChatInfo, CoreEvent, FileChange, ListItem, PermissionDecision, StructuredReply, TokenUsage } from './types.js';
+import type { ProcessedTurnText } from './processed-history.js';
 
 export interface ProcessorContext {
   /** The chat this call is about. */
@@ -72,6 +73,14 @@ export interface Processor {
   refine?(turn: TurnSummary, ctx: ProcessorContext, shown: StructuredReply, signal: AbortSignal): Promise<StructureResult | void>;
   /** Whether `refine` should run for this turn (default: yes). Checked before the reply is first shown. */
   shouldRefine?(turn: TurnSummary, ctx: ProcessorContext): boolean;
+  /**
+   * Turn a finished turn into the entry Claude gets of it in later turns (processed history): what the user
+   * asked and what came of it, as plain text. The first processor that returns one wins; otherwise the built-in
+   * processing (prompt, final answer, work log) is used. It runs after the reply is shown; if the user sends
+   * their next message before it returns, that turn goes out with raw history. The entry is stored once and
+   * never changed, so keep it deterministic: the same turn should always give the same text.
+   */
+  processTurn?(turn: TurnSummary, ctx: ProcessorContext): ProcessedTurnText | void | Promise<ProcessedTurnText | void>;
   /** After each turn (after structuring). */
   onTurnEnd?(turn: TurnSummary, ctx: ProcessorContext): void | Promise<void>;
   /**

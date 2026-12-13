@@ -10,7 +10,7 @@ these methods (all return promises) and listens for events. In a plain browser
 | Method | |
 |---|---|
 | `getAppState()` | `{ settings, project, recentRepos, agents, chats, enterprise }`. `enterprise` is `null` when the enterprise layer is off, else `{ serverUrl, isSignedIn, user?, org?, licenseState?, hasStructurer, allowedPermissionModes, signIn?: { userCode, url }, problem? }` |
-| `saveSettings({ apiKey?, userName?, captureTraffic?, autoSwitchToAgy?, switchBackToClaude? })` | API key is encrypted with your OS keychain. `autoSwitchToAgy` (default on): move a chat to Antigravity when Claude hits its limit. `switchBackToClaude` (default on): move it back on the first message after the limit resets. Both apply from the next turn, without restarting agents |
+| `saveSettings({ apiKey?, userName?, captureTraffic?, autoSwitchToAgy?, switchBackToClaude?, processedHistory?, cacheOneHour? })` → `{ restarted }` | API key is encrypted with your OS keychain. `autoSwitchToAgy` (default on): move a chat to Antigravity when Claude hits its limit. `switchBackToClaude` (default on): move it back on the first message after the limit resets. `processedHistory` (default on): send Claude earlier turns as processed entries. `cacheOneHour` (default on): cache markers ask for 1 hour instead of 5 minutes. These four apply from the next turn, without restarting agents. `restarted`: the agents were restarted (a new key, traffic recording, or the proxy starting or stopping) |
 | `enterpriseSignIn()` | Device-flow sign-in to the organization: opens the browser and resolves once approved there (the code arrives in `enterprise.status`). Rejects with `aborted` after `enterpriseCancelSignIn()` |
 | `enterpriseCancelSignIn()`, `enterpriseSignOut()` | |
 
@@ -59,10 +59,10 @@ Every event has `type, seq, at, chatId, sessionId`.
 | `tool.call` / `tool.result` | `toolUseId, name, input` / `toolUseId, content, isError` |
 | `permission.request` | `requestId, toolName, input, title?, plan?`. **Answer it**, or the turn waits. `toolName` `AskUserQuestion`: `input.questions`; `ExitPlanMode`: `plan` (found in the turn; Claude Code passes an empty input) |
 | `permission.resolved` | `requestId, decision, by: 'ui'\|'processor'\|'auto', answers?, message?` |
-| `turn.end` | `turnId, ok, resultText, usage, costUsd, durationMs, numTurns, files: [{path,added,removed}]` |
+| `turn.end` | `turnId, ok, resultText, usage, costUsd, durationMs, numTurns, files: [{path,added,removed}], history?: { mode: 'processed'\|'raw'\|'mixed', entries, calls, reason? }` (how earlier turns were sent; missing when no main-agent call went through the proxy) |
 | `reply.structured` | `reply: { turnId, summary, items: ListItem[], footer?, by, isSorted?, isSorting?, sortError?, resolves? }`. Can arrive twice per turn: first the quick split (`isSorting: true` when a sorter will run), then the sorted list or the same list with `sortError`. The last one wins. `resolves`: earlier open items this turn settled, as `turnId:itemId` |
 | `tokens.update` | `turn, session` (TokenUsage), `sessionCostUsd` |
-| `api.exchange` | `exchange: { request, response, rawStream?, usage, model, … }` |
+| `api.exchange` | `exchange: { request, response, rawStream?, usage, model, rewrite?, … }`. `request` is what was sent upstream; `rewrite: { history, reason?, messagesIn, messagesSent, bytesIn, bytesSent, ttl }` when processed history or the cache TTL changed it. Not sent while traffic recording is off |
 | `processor.output` | `processor, data` |
 | `agent.limit` | `kind: 'usage'\|'rate'\|'billing', message, resetsAt?` (ISO). The agent stopped at a limit; arrives before that turn's `turn.end` |
 | `agent.switched` | `from, to, reason: 'limit'\|'limit_reset'\|'manual', message?, resetsAt?, permissionMode` (what the new agent runs at), `requestedPermissionMode?` (when the policy lowered it), `isRetrying` (the cut-off request is being sent again) |

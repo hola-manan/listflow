@@ -14,7 +14,8 @@ that goes in or out is yours to process. What it shows and why: `docs/spec.md`.
 ┌ src/core/ Engine ─────────────────────────────────────────────────┐
 │ many chats at once · Side Ask branches · JSONL logs               │
 │ ├─ src/adapters/   claude.ts (Agent SDK), antigravity.ts (agy)    │
-│ ├─ capture proxy per chat ──► api.anthropic.com (raw traffic)     │
+│ ├─ capture proxy per chat ──► api.anthropic.com (raw traffic,     │
+│ │    processed history, 1-hour cache)                             │
 │ ├─ src/processors/ YOUR logic: structure replies, tokens, memory  │
 │ └─ src/categorize/ sorts finished replies with agy (always)        │
 └───────────────────────────────────────────────────────────────────┘
@@ -60,6 +61,7 @@ npm run test:app     # drives the real app window (Linux: prefix with xvfb-run -
 | **Whole chat** | Switch at the top of a chat: everything built and found so far, plus the questions and next steps no later turn has settled. |
 | **Agents** | Pick Claude Code or Antigravity per chat in the composer's agent menu. The new agent gets the chat so far as a transcript; going back to one the chat ran on before resumes its own session, model and permissions, and it gets only what happened while it was away. |
 | **Switch at Claude's limit** | When Claude Code stops at its usage limit, a rate limit (after Claude Code's own retries) or out of credits, the chat moves to Antigravity with the chat so far and your cut-off request runs again there. A note in the chat says why and when Claude's limit resets. While Claude is known to be at its limit, other chats start on Antigravity without trying Claude first. Your first message after the reset time moves the chat back to Claude. Both are on by default and can be turned off in ⚙ Settings (`autoSwitchToAgy`, `switchBackToClaude` in `settings.json`). Moving sends the chat to Google. |
+| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, its answer, and a work log of what it read, ran and changed) instead of every message, tool call and tool result. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
 | **Composer** | Attach files from the connected folder, pick agent, model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
 | **Permission card** | In Read + Edit, Ask before shell or Read-only mode, when Claude wants to run a command or edit a file, you get Allow / Always allow / Deny, right in the chat. |
 | **Question and plan cards** | When Claude asks mid-task (`AskUserQuestion`), pick an option, type your own, or Skip; your answer goes back to Claude. When it asks to approve a plan (`ExitPlanMode`), read the plan, then Approve or Keep planning with feedback. Only you answer these, in every permission mode. |
@@ -82,6 +84,7 @@ Each one is an object with any of these hooks (`src/core/processor.ts`):
 | `onEvent(event)` | every event live, including stream chunks | observe |
 | `onApiExchange(ex)` | every raw API request and response, with token usage | observe |
 | `onTurnEnd(turn)` | the whole turn, after structuring | observe (e.g. update project memory) |
+| `processTurn(turn)` | the finished turn (main chats only) | **return `{ user, assistant }`**: what Claude gets of this turn from now on. First processor that returns wins; otherwise the built-in. Runs in the background; keep it deterministic |
 | `onToolRequest(req)` | a permission request (not Claude's questions or plan approval) | return `'allow'` / `'deny'` |
 
 `ctx.publish(data)` sends anything to the UI as a `processor.output` event.
@@ -113,8 +116,12 @@ The CLI uses `~/.listflow`.
 ```
 chats.json                     chat index (title, folder, agent session id)
 chats/<chatId>/events.jsonl    every event except stream chunks
-chats/<chatId>/api.jsonl       every raw API call: full request (system prompt,
-                               tools, history), rebuilt response, SSE, usage
+chats/<chatId>/api.jsonl       every raw API call: full request as sent (system prompt,
+                               tools, history), rebuilt response, SSE, usage, and
+                               `rewrite`: how processed history changed it
+chats/<chatId>/processed-history.jsonl
+                               one entry per finished turn, append-only: what
+                               Claude gets of earlier turns
 processors/<name>/             your processors' output
 project.json, recent-repos.json
 ```
@@ -197,6 +204,65 @@ that reports a usage limit with a reset time, and the real Claude Code runtime
 against a fake API that answers 429 (`test/failover.test.mjs`). Not tested
 against the real `agy` or a real claude.ai plan limit.
 
+## Processed history
+
+Claude Code sends Claude the whole conversation on every call: every earlier
+prompt, reply, tool call and tool result. Listflow sends what matters instead.
+
+- **After each turn**, the finished turn is processed in the background into
+  one entry: your message, Claude's final answer, and a work log (files read,
+  written and edited, commands run and their errors, searches, your answers to
+  its questions and plans). Thinking, tool output and subagent internals are
+  left out. Entries are appended to `processed-history.jsonl` and never edited.
+  A processor's `processTurn` hook can replace the built-in processing.
+- **At a turn's first call**, the capture proxy swaps the earlier turns in
+  Claude Code's request for the processed entries, one user/assistant pair
+  per turn, plain text. Claude Code's own start (the `<system-reminder>`
+  blocks with CLAUDE.md and the environment message) is kept, and a short
+  note tells Claude that earlier turns are summaries. The history is fixed at
+  that moment: every later call of the same turn gets exactly the same
+  prefix, and the turn's own messages (tool calls, results, thinking) go
+  through untouched. That keeps the cache valid and Claude's thinking blocks
+  valid, since they are tied to everything before them.
+- **Cache:** a cache marker goes after the processed history, so the next
+  call (and the next turn, whose history only grows at the end) reads it from
+  cache. Every marker asks for 1 hour (`ttl: "1h"`); at most 4 markers in all.
+  Writing a 1-hour entry costs 2x the input price (5 minutes: 1.25x); reading
+  it costs 0.1x either way. Turn **Keep Claude's cache for an hour** off to go
+  back to 5 minutes, where Claude Code's own markers are left as they are.
+- **Falls back to the raw history** when the previous turn's entry isn't
+  ready yet, when processed history is off, on a chat's first turn, and on
+  Side Ask. `turn.end` says which (`history.mode`, `history.reason`).
+- Only the main agent's calls are changed. Subagents, compaction's own
+  summary call and title calls have a different system prompt and pass
+  through untouched.
+
+Choices worth knowing:
+
+- **Resume:** Claude Code's session file still holds the raw history. The
+  proxy rewrites every turn, so a resumed chat (after a restart) still sends
+  processed history.
+- **Claude Code's auto-compaction** runs much less often, because the history
+  Claude sees is smaller. If it does run, its summary call passes through
+  raw, and the next turn sends the processed history in place of the summary.
+- **A turn cut off by a limit** that ran again on Antigravity is left out
+  (the retry holds the same request). A turn that was stopped, failed or
+  never finished is kept, and its entry says so.
+- **Back on Claude after Antigravity:** that first turn also carries the
+  Antigravity transcript, as before, so what happened there appears twice on
+  that turn only.
+- **Not kept in processed history:** images and files Claude read (only
+  their paths), and deferred-tool references from earlier turns, so Claude
+  may look up a deferred tool again.
+- The two settings are read at each turn's start. With traffic recording,
+  processed history and the 1-hour cache all off, the proxy doesn't run;
+  turning one back on restarts the agents.
+
+Tested with the real Claude Code runtime against a fake API that records what
+Claude Code sends (`test/processed-history.e2e.mjs`) and with unit tests
+(`test/processed-history.test.mjs`). Not tested against the real API with a
+real account, or in the packaged desktop app.
+
 ## Adding Codex or Cursor later
 
 Write an adapter in `src/adapters/` that implements `AgentAdapter`
@@ -219,7 +285,9 @@ their permissions set before they start.
 
 - **Privacy:** the proxy only listens on 127.0.0.1 and never logs headers, so
   your key isn't stored. Request bodies *are* logged, and they contain your code
-  and chats. You can turn traffic capture off in ⚙.
+  and chats. You can turn traffic capture off in ⚙. Processed history is
+  stored next to the chat's events and never leaves your machine except as
+  part of Claude's requests.
 - **Side Ask sends the chat to Google:** with agy installed, every side
   question sends the main chat's transcript (prompts, replies, tool inputs and
   outputs, including file contents) to Antigravity. So does moving a chat to
