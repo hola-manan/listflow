@@ -21,7 +21,8 @@ these methods (all return promises) and listens for events. In a plain browser
 | `previewFolder(path, ignore[])` | `{ total, ignoredCount, truncated, sample: [{path,size}] }` |
 | `connectFolder({ path, ignore?, access? })` | `access`: `'read' \| 'ask' \| 'edit' \| 'full'` (default permission for new chats; default `'full'`) |
 | `listBranches(provider, urlOrSlug)` | remote branches, default first |
-| `connectGit({ provider, input, branch?, access? })` | clones (progress arrives as `git.progress` events) → project. `access` as for `connectFolder` (default `'full'`) |
+| `connectGit({ provider, input, branch?, access? })` | clones, or updates an existing clone (fetch, switch branch, fast-forward; uncommitted changes and local commits are never touched). Progress arrives as `git.progress` events. → project plus `warning` (a sentence, or null, when something was left as it was). `access` as for `connectFolder` (default `'full'`) |
+| `cancelGit()` | stops the clone in progress; a cancelled new clone leaves no folder |
 | `disconnectProject()` | |
 | `listFiles()` / `readFile(relPath)` | files of the connected project: `[{ path, size }]` with `/`-separated paths (ignore patterns applied, at most 5,000) / `{ path, size, text, language }`, or `text: null` with a `reason` |
 

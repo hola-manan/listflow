@@ -228,17 +228,27 @@ handle('connectFolder', (opts: { path: string; ignore?: string[]; access?: Acces
 });
 handle('disconnectProject', () => setProject(null));
 handle('listBranches', (provider: ws.GitProvider, input: string) => ws.listBranches(ws.repoUrl(provider, input)));
+/** The clone in progress, so Cancel can stop it. One at a time: a new connect cancels the old one. */
+let gitClone: AbortController | null = null;
 handle('connectGit', async (opts: { provider: ws.GitProvider; input: string; branch?: string; access?: Access }) => {
+  gitClone?.abort();
+  const ctrl = (gitClone = new AbortController());
   const url = ws.repoUrl(opts.provider, opts.input);
-  const r = await ws.cloneRepo({ url, branch: opts.branch || undefined, onProgress: (line) => send('claude:gitProgress', line) });
-  const name = ws.repoName(url);
-  const proj: Project = { path: r.path, name, source: 'git', ignore: ws.DEFAULT_IGNORE, access: opts.access ?? DEFAULT_ACCESS, git: { url, provider: opts.provider, branch: r.branch } };
-  setProject(proj);
-  const recent = [{ url, provider: opts.provider, branch: r.branch, name: opts.input.includes('/') && !opts.input.includes(':') ? opts.input.replace(/^https?:\/\/[^/]+\//, '').replace(/\.git$/, '') : name },
-    ...recentRepos().filter((x) => x.url !== url)].slice(0, 8);
-  engine.getStore().writeState('recent-repos', recent);
-  return proj;
+  try {
+    const r = await ws.cloneRepo({ url, branch: opts.branch || undefined, signal: ctrl.signal, onProgress: (line) => send('claude:gitProgress', line) });
+    if (ctrl.signal.aborted) throw new Error('Cancelled');
+    const name = path.basename(r.path);
+    const proj: Project = { path: r.path, name, source: 'git', ignore: ws.DEFAULT_IGNORE, access: opts.access ?? DEFAULT_ACCESS, git: { url, provider: opts.provider, branch: r.branch } };
+    setProject(proj);
+    const recent = [{ url, provider: opts.provider, branch: r.branch, name: opts.input.includes('/') && !opts.input.includes(':') ? opts.input.replace(/^https?:\/\/[^/]+\//, '').replace(/\.git$/, '') : name },
+      ...recentRepos().filter((x) => !ws.sameRepo(x.url, url))].slice(0, 8);
+    engine.getStore().writeState('recent-repos', recent);
+    return { ...proj, warning: r.warning ?? null };
+  } finally {
+    if (gitClone === ctrl) gitClone = null;
+  }
 });
+handle('cancelGit', () => { gitClone?.abort(); });
 handle('listFiles', () => {
   const p = project();
   return p ? ws.listFiles(p.path, p.ignore).files : [];

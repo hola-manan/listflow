@@ -5,7 +5,11 @@ import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } fr
 /** After switching project: an empty chat moves to the new folder. */
 const moveEmptyChat = async () => { if (activeChat()?.turns.length === 0) await newChat(); };
 
-export const close = () => { S.modal = null; S.gitProgress = null; update(); };
+export const close = () => {
+  // Closing the Git dialog while it clones stops the clone, so the project doesn't switch later.
+  if (S.modal === 'git') window.claude.cancelGit?.();
+  S.modal = null; S.gitProgress = null; update();
+};
 const inputCls = 'w-full px-3 py-2 rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant focus:border-dark-primary focus:ring-2 focus:ring-dark-primary/20 focus:outline-none font-mono text-mono-md';
 const selectCls = 'w-full px-3 py-2 pr-8 rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant focus:border-dark-primary focus:ring-2 focus:ring-dark-primary/20 focus:outline-none font-body text-body-sm';
 const ACCESS = [['full', 'Full access'], ['edit', 'Read + Edit'], ['ask', 'Ask before shell'], ['read', 'Read & reference']];
@@ -126,19 +130,24 @@ function GitModal() {
   useEffect(() => {
     setBranches(null); setErr(null);
     if (input.trim().length < 3) return;
+    let stale = false; // an answer for older input must not replace a newer one
     const t = setTimeout(async () => {
-      try { const b = await window.claude.listBranches(provider, input.trim()); setBranches(b); if (!b.includes(branch)) setBranch(b[0] ?? ''); }
-      catch (e) { setBranches([]); setErr(e.message); }
+      try { const b = await window.claude.listBranches(provider, input.trim()); if (stale) return; setBranches(b); if (!b.includes(branch)) setBranch(b[0] ?? ''); }
+      catch (e) { if (stale) return; setBranches([]); setErr(e.message); }
     }, 600);
-    return () => clearTimeout(t);
+    return () => { stale = true; clearTimeout(t); };
   }, [input, provider]);
 
   const connect = async () => {
     setBusy(true); setErr(null);
     try {
       const proj = await window.claude.connectGit({ provider, input: input.trim(), branch: branch || undefined, access });
-      await refreshApp(); close(); await moveEmptyChat(); toast(`Cloned to ${proj.path}. New chats work there.`, 'info');
-    } catch (e) { setErr(e.message); }
+      await refreshApp(); close(); await moveEmptyChat();
+      toast(proj.warning ? `Connected ${proj.path}. ${proj.warning}` : `Connected ${proj.path} on ${proj.git.branch}. New chats work there.`, proj.warning ? 'error' : 'info');
+    } catch (e) {
+      if (S.modal !== 'git') return; // cancelled: the dialog is already gone
+      setErr(e.message);
+    }
     setBusy(false);
   };
   const placeholder = provider === 'ssh' ? 'git@github.com:owner/repo.git' : `https://${{ github: 'github.com', gitlab: 'gitlab.com', bitbucket: 'bitbucket.org' }[provider]}/owner/repo.git or owner/repo`;
@@ -176,7 +185,7 @@ function GitModal() {
       </div>`}
     ${busy && S.gitProgress && html`<p class="font-mono text-mono-md text-dark-on-surface-variant truncate">${S.gitProgress}</p>`}
     ${err && html`<p class="font-body text-body-sm text-accent break-words">${err}</p>`}
-    <p class="font-body text-body-sm text-dark-on-surface-variant">Uses your own git and its saved credentials. Repos are cloned to ~/Listflow/repos.</p>
+    <p class="font-body text-body-sm text-dark-on-surface-variant">Uses your own git and its saved credentials. Repos are cloned to ~/Listflow/repos, and connecting one again brings it up to date.</p>
   <//>`;
 }
 
