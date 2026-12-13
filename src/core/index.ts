@@ -7,3 +7,5 @@ export { redactSecrets } from './redact.js';
 export type { Processor, ProcessorContext, TurnSummary, ToolRequest, StructureResult } from './processor.js';
 export type { AgentAdapter, AgentSession, AgentSink, AgentStartOptions, AgentCapabilities, AgentModel } from './adapter.js';
 export * from './types.js';
+export { HISTORY_NOTE, TurnRewriter, applyCacheTtl, historyMessages, processTurn, storedTurns } from './processed-history.js';
+export type { HistoryPlan, ProcessedTurn, ProcessedTurnText } from './processed-history.js';

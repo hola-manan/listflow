@@ -3,7 +3,8 @@
  *
  *   <dataDir>/chats.json                    index of chats (titles, folders, session ids)
  *   <dataDir>/chats/<chatId>/events.jsonl   events (no stream chunks)
- *   <dataDir>/chats/<chatId>/api.jsonl      raw API exchanges
+ *   <dataDir>/chats/<chatId>/api.jsonl      raw API exchanges (requests as sent)
+ *   <dataDir>/chats/<chatId>/processed-history.jsonl  each finished turn, processed (append-only: what Claude gets of earlier turns)
  *   <dataDir>/chats/<chatId>/main-chat-*.md Side Ask: main-chat transcripts too long to inline
  *   <dataDir>/processors/<name>/            your processors' output (files starting with a chat id go when the chat is deleted)
  *   <dataDir>/workspace.json                connected folders, recent repos
@@ -11,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ApiExchange, ChatInfo, CoreEvent } from './types.js';
+import type { ProcessedTurn } from './processed-history.js';
 
 export class Store {
   private chats: Record<string, ChatInfo>;
@@ -62,6 +64,16 @@ export class Store {
   }
   readExchanges(chatId: string): ApiExchange[] {
     return readJsonl(path.join(this.chatDir(chatId), 'api.jsonl')) as ApiExchange[];
+  }
+
+  /** Entries are never changed: a turn that already has one keeps it (returns false). */
+  appendProcessedTurn(chatId: string, entry: ProcessedTurn): boolean {
+    if (this.readProcessedHistory(chatId).some((e) => e.turnId === entry.turnId)) return false;
+    this.append(chatId, 'processed-history', JSON.stringify(entry));
+    return true;
+  }
+  readProcessedHistory(chatId: string): ProcessedTurn[] {
+    return readJsonl(path.join(this.chatDir(chatId), 'processed-history.jsonl')) as ProcessedTurn[];
   }
 
   /** Write a text file in a chat's folder; returns its path. */
