@@ -3,7 +3,7 @@
  *
  * The engine never talks to a specific agent. It talks to an AgentAdapter.
  * Today: Claude (adapters/claude.ts) and Antigravity (adapters/antigravity.ts,
- * used for Side Ask). To add Codex or Cursor, write another adapter that turns
+ * used for main chats, Side Ask, reply sorting and when Claude hits its limit). To add Codex or Cursor, write another adapter that turns
  * that agent's output into AgentEvents, and register it in adapters/index.ts.
  * Nothing else changes.
  */

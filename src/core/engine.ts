@@ -10,13 +10,14 @@ import { startCaptureProxy, type CaptureProxy } from './proxy.js';
 import { Store } from './store.js';
 import { defaultStructure, filesFromToolCalls, titleFromPrompt } from './structure.js';
 import { sideAskPrompt } from './side-context.js';
+import { handoffPrompt } from './handoff.js';
 import { DEFAULT_PLANS_DIR, planFromChat, PLAN_APPROVAL_TOOL } from './plan.js';
 import { redactSecrets } from './redact.js';
 import { unsortedTurns } from './stored-turns.js';
 import type { Processor, ProcessorContext, TurnSummary } from './processor.js';
 import {
   addUsage, emptyUsage,
-  type AgentEvent, type ApiExchange, type ChatInfo, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
+  type AgentEvent, type AgentSwitchReason, type ApiExchange, type ChatInfo, type FailoverState, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
   type NewChatOptions, type NewEvent, type PermissionDecision, type PermissionMode, type PermissionResponse, type StructuredReply, type TokenUsage,
 } from './types.js';
 
@@ -26,10 +27,18 @@ interface Turn {
   turnId: string;
   original: string;
   sent: string;
+  attachments: string[];
   events: CoreEvent[];
   exchanges: ApiExchange[];
   proxyUsage: TokenUsage;
+  /** The prompt carried a transcript of events up to this count; the agent has seen them once the turn succeeds. */
+  handoffUpTo?: number;
+  /** The agent said it hit a usage or rate limit during this turn. */
+  limit?: Extract<AgentEvent, { type: 'agent.limit' }>;
 }
+
+/** What Listflow knows about an agent's usage limit, across chats (saved, so it outlives a restart). */
+interface KnownLimit { message: string; resetsAt: string }
 
 interface ChatRuntime {
   info: ChatInfo;
@@ -38,6 +47,8 @@ interface ChatRuntime {
   turn: Turn | null;
   sessionUsage: TokenUsage;
   sessionCost: number;
+  /** Session cost before the current agent session started (agents report cost as a running total per session). */
+  costOffset: number;
   pending: Map<string, { toolName: string; resolve: (r: PermissionResponse) => void }>;
   starting: Promise<void> | null;
   /**
@@ -63,6 +74,8 @@ const MAX_SORT_ATTEMPTS = 2;
 const MAX_BACKFILL_PER_OPEN = 20;
 /** How long stop() waits for cancelled sorts to report, so an engine restart doesn't race their notes. */
 const SORT_STOP_WAIT_MS = 5_000;
+const AGENT_LIMITS_STATE = 'agent-limits';
+const LIMIT_WHY = 'hit its limit';
 
 /**
  * How a queued sort ended. 'stopped': cut off (quit, settings change, chat deleted), not a failed try.
@@ -86,6 +99,14 @@ export class Engine {
   constructor(private settings: EngineSettings, private processors: Processor[], private adapters: AgentAdapter[]) {
     if (!adapters.length) throw new Error('No agent adapters registered');
     this.store = new Store(settings.dataDir);
+  }
+
+  /** Agents at a usage limit that says when it resets, by adapter id. */
+  private get knownLimits(): Record<string, KnownLimit> {
+    return this.store.readState<Record<string, KnownLimit>>(AGENT_LIMITS_STATE, {});
+  }
+  private set knownLimits(limits: Record<string, KnownLimit>) {
+    this.store.writeState(AGENT_LIMITS_STATE, limits);
   }
 
   // ───────────────────────── public API ─────────────────────────
@@ -162,22 +183,28 @@ export class Engine {
     return this.sortOlderReplies(rt, this.store.readEvents(chatId), Infinity);
   }
 
-  async send(chatId: string, text: string, attachments: string[] = []) {
+  async send(chatId: string, text: string, attachments: string[] = [], options: { retryOf?: string } = {}) {
     const rt = this.mustGet(chatId);
     if (rt.turn) throw new Error('This chat is still replying. Stop it or wait.');
+    if (rt.info.kind === 'chat' && !options.retryOf) this.moveForLimits(rt);
     await this.ensureSession(rt);
-    // Side Ask context goes in before the processors run, so redact-secrets also cleans the transcript.
-    let sent = rt.info.kind === 'side' ? this.sideAskText(rt, text) : text;
+    // Side Ask and handoff context go in before the processors run, so redact-secrets also cleans the transcript.
+    const handoff = rt.info.kind === 'chat' ? this.handoffText(rt, text, !!options.retryOf) : null;
+    let sent = rt.info.kind === 'side' ? this.sideAskText(rt, text) : handoff?.text ?? text;
     for (const p of this.processors) {
       const r = await this.safe(rt, p, 'onPrompt', () => p.onPrompt?.(sent, this.ctx(rt, p)));
       if (typeof r === 'string') sent = r;
     }
     if (attachments.length) sent = `${sent}\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}`;
     const turnId = randomUUID();
-    rt.turn = { turnId, original: text, sent, events: [], exchanges: [], proxyUsage: emptyUsage() };
+    rt.turn = { turnId, original: text, sent, attachments, events: [], exchanges: [], proxyUsage: emptyUsage(), ...(handoff ? { handoffUpTo: handoff.upTo } : {}) };
     if (rt.info.title === 'New chat' && rt.info.kind === 'chat') rt.info.title = titleFromPrompt(text);
     this.touch(rt);
-    this.emit(rt, { type: 'turn.start', turnId, text: sent, originalText: text, attachments });
+    this.emit(rt, {
+      type: 'turn.start', turnId, text: sent, originalText: text, attachments,
+      ...(handoff ? { handoff: { fromAgent: handoff.fromAgent, events: handoff.upTo - handoff.from } } : {}),
+      ...(options.retryOf ? { retryOf: options.retryOf } : {}),
+    });
     this.emit(rt, { type: 'status', state: 'running' });
     rt.session!.send(sent);
     return { turnId };
@@ -219,6 +246,22 @@ export class Engine {
   }
 
   async interrupt(chatId: string) { await this.chats.get(chatId)?.session?.interrupt(); }
+
+  /**
+   * Move a chat to another agent (the user picked one). The new agent gets the part of the chat it
+   * hasn't seen with the next prompt; an agent the chat ran on before resumes its own session, model and mode.
+   */
+  setAgent(chatId: string, agent: string) {
+    const rt = this.mustGet(chatId);
+    if (rt.info.kind !== 'chat') throw new Error('Only a main chat can change agents.');
+    if (agent === rt.info.agent) return { ...rt.info };
+    if (rt.turn) throw new Error('This chat is still replying. Stop it or wait.');
+    this.adapterById(agent);
+    // The user's pick wins over a remembered limit: if it's still there, the next turn finds out.
+    this.forgetLimit(agent);
+    this.switchAgent(rt, agent, { reason: 'manual' });
+    return { ...rt.info };
+  }
 
   async setPermissionMode(chatId: string, mode: PermissionMode) {
     const rt = this.mustGet(chatId);
@@ -307,7 +350,7 @@ export class Engine {
 
   private runtime(info: ChatInfo): ChatRuntime {
     const rt: ChatRuntime = {
-      info, session: null, proxy: null, turn: null, sessionUsage: emptyUsage(), sessionCost: 0, pending: new Map(), starting: null,
+      info, session: null, proxy: null, turn: null, sessionUsage: emptyUsage(), sessionCost: 0, costOffset: 0, pending: new Map(), starting: null,
       sideContextSent: null, sideContextPending: null,
     };
     this.chats.set(info.chatId, rt);
@@ -335,10 +378,127 @@ export class Engine {
     return this.runtime(info);
   }
 
-  private adapterFor(info: ChatInfo) {
-    const a = this.adapters.find((x) => x.id === info.agent);
-    if (!a) throw new Error(`Agent "${info.agent}" is not available`);
+  private adapterFor(info: ChatInfo) { return this.adapterById(info.agent); }
+
+  private adapterById(id: string) {
+    const a = this.adapters.find((x) => x.id === id);
+    if (!a) throw new Error(`Agent "${id}" is not available`);
     return a;
+  }
+
+  private labelOf(agent: string) { return this.adapters.find((a) => a.id === agent)?.label ?? agent; }
+
+  // ───────────────────────── agent switching and failover ─────────────────────────
+
+  /**
+   * Before a message: back to the chat's own agent once its limit has reset, or straight to the
+   * failover agent when the chat's agent is known to be at its limit (no failed turn first).
+   */
+  private moveForLimits(rt: ChatRuntime) {
+    const failover = this.settings.failover;
+    const { failover: state } = rt.info;
+    const now = Date.now();
+    if (state && Date.parse(state.resetsAt ?? '') <= now && (failover?.switchBack?.() ?? true) && this.adapters.some((a) => a.id === state.from)) {
+      this.forgetLimit(state.from);
+      this.switchAgent(rt, state.from, { reason: 'limit_reset' });
+      return;
+    }
+    const known = this.knownLimits[rt.info.agent];
+    if (!known) return;
+    if (Date.parse(known.resetsAt) <= now) return this.forgetLimit(rt.info.agent);
+    if (this.failoverTarget(rt)) this.failOverNow(rt, known);
+  }
+
+  /** The agent a chat moves to when its own hits a limit, or undefined when it doesn't move. */
+  private failoverTarget(rt: ChatRuntime): string | undefined {
+    const failover = this.settings.failover;
+    if (!failover || rt.info.kind !== 'chat' || failover.to === rt.info.agent) return undefined;
+    if (!(failover.isEnabled?.() ?? true)) return undefined;
+    if (!this.adapters.some((a) => a.id === failover.to)) {
+      this.emit(rt, { type: 'error', message: `${this.labelOf(rt.info.agent)} hit its limit, and Listflow couldn't switch to ${failover.to}: it isn't installed.`, where: 'failover' });
+      return undefined;
+    }
+    return failover.to;
+  }
+
+  private failOverNow(rt: ChatRuntime, limit: { message: string; resetsAt?: string }, retryOf?: string) {
+    const to = this.settings.failover!.to;
+    const state: FailoverState = { from: rt.info.agent, at: new Date().toISOString(), message: limit.message, ...(limit.resetsAt ? { resetsAt: limit.resetsAt } : {}) };
+    this.switchAgent(rt, to, { reason: 'limit', failover: state, isRetrying: !!retryOf });
+  }
+
+  /** A turn ended at a limit: move the chat and send the cut-off request again on the new agent. */
+  private async failOver(rt: ChatRuntime, t: Turn) {
+    try {
+      this.failOverNow(rt, t.limit!, t.turnId);
+      await this.send(rt.info.chatId, t.original, t.attachments, { retryOf: t.turnId });
+    } catch (e) {
+      this.emit(rt, { type: 'error', message: `Couldn't continue on ${this.labelOf(this.settings.failover!.to)}: ${(e as Error).message}`, where: 'failover' });
+      this.emit(rt, { type: 'status', state: 'idle' });
+    }
+  }
+
+  private rememberLimit(agent: string, limit: { message: string; resetsAt?: string }) {
+    if (!limit.resetsAt) return; // without a reset time, the next turn finds out again
+    this.knownLimits = { ...this.knownLimits, [agent]: { message: limit.message, resetsAt: limit.resetsAt } };
+  }
+
+  private forgetLimit(agent: string) {
+    const { [agent]: _gone, ...rest } = this.knownLimits;
+    if (_gone) this.knownLimits = rest;
+  }
+
+  /**
+   * Close the chat's agent session and point the chat at `to`: its session there (if it ran there
+   * before), its model and mode there, and the events it hasn't seen (sent with the next prompt).
+   */
+  private switchAgent(rt: ChatRuntime, to: string, opts: { reason: AgentSwitchReason; failover?: FailoverState; isRetrying?: boolean }) {
+    const from = rt.info.agent;
+    const seenEvents = this.store.readEvents(rt.info.chatId).length;
+    const history = { ...rt.info.agentHistory };
+    const back = history[to];
+    // Each agent keeps the mode the chat had there; a new one starts at the chat's current mode. It may run lower.
+    const requested = back?.permissionMode ?? rt.info.permissionMode;
+    history[from] = { sessionId: rt.info.sessionId, model: rt.info.model, permissionMode: rt.info.permissionMode, seenEvents };
+    delete history[to];
+    for (const id of [...rt.pending.keys()]) this.respondPermission(rt.info.chatId, id, 'deny', 'auto');
+    rt.session?.close();
+    void rt.proxy?.close();
+    rt.session = null;
+    rt.proxy = null;
+    rt.starting = null;
+    rt.costOffset = rt.sessionCost;
+    const permissionMode = this.settings.permissionModeFor?.(to, requested) ?? requested;
+    const handoffFrom = back?.seenEvents ?? 0;
+    rt.info = {
+      ...rt.info, agent: to, sessionId: back?.sessionId, model: back?.model, permissionMode, agentHistory: history,
+      handoffFrom: handoffFrom < seenEvents ? handoffFrom : undefined, failover: opts.failover,
+    };
+    if (!Object.keys(history).length) delete rt.info.agentHistory;
+    this.emit(rt, {
+      type: 'agent.switched', from, to, reason: opts.reason, permissionMode, isRetrying: !!opts.isRetrying,
+      ...(opts.failover ? { message: opts.failover.message, ...(opts.failover.resetsAt ? { resetsAt: opts.failover.resetsAt } : {}) } : {}),
+      ...(permissionMode !== requested ? { requestedPermissionMode: requested } : {}),
+    });
+    this.touch(rt);
+  }
+
+  /** The next prompt with the events its agent hasn't seen, or null when it has seen them all. */
+  private handoffText(rt: ChatRuntime, prompt: string, isContinuing: boolean) {
+    const from = rt.info.handoffFrom;
+    if (from === undefined) return null;
+    const events = this.store.readEvents(rt.info.chatId);
+    if (from >= events.length) return null;
+    const missed = events.slice(from);
+    const fromAgent = [...missed].reverse().find((e): e is EventOf<'agent.switched'> => e.type === 'agent.switched')?.from;
+    const isReturning = from > 0;
+    const why = !isReturning ? (rt.info.failover ? LIMIT_WHY : 'the user switched agents')
+      : missed.some((e) => e.type === 'agent.switched' && e.reason === 'limit_reset') ? 'your usage limit has reset' : 'the user switched agents';
+    const text = handoffPrompt({
+      events: missed, prompt, fromLabel: fromAgent ? this.labelOf(fromAgent) : 'another agent', why, isContinuing, isReturning,
+      saveFullTranscript: (transcript) => this.store.saveText(rt.info.chatId, `handoff-${Date.now()}.md`, redactSecrets(transcript)),
+    });
+    return { text, from, upTo: events.length, fromAgent };
   }
 
   private ensureSession(rt: ChatRuntime, branch?: { resume?: string; fork?: boolean }): Promise<void> {
@@ -371,6 +531,10 @@ export class Engine {
       rt.info.sessionId = e.sessionId;
       this.touch(rt);
     }
+    if (e.type === 'agent.limit') {
+      if (rt.turn) rt.turn.limit = e;
+      if (e.kind === 'usage') this.rememberLimit(rt.info.agent, e);
+    }
     if (e.type !== 'turn.end') { this.emit(rt, e); return; }
     if (rt.sideContextPending !== null) {
       if (e.ok) rt.sideContextSent = rt.sideContextPending;
@@ -378,7 +542,12 @@ export class Engine {
     }
 
     const t = rt.turn;
-    const cost = e.cumulativeCostUsd ?? rt.sessionCost;
+    // The agent has seen the transcript it was sent (a failed turn sends it again next time).
+    if (t?.handoffUpTo !== undefined && e.ok && rt.info.handoffFrom !== undefined) {
+      delete rt.info.handoffFrom;
+      this.touch(rt);
+    }
+    const cost = e.cumulativeCostUsd != null ? rt.costOffset + e.cumulativeCostUsd : rt.sessionCost;
     const turnCost = Math.max(0, cost - rt.sessionCost);
     rt.sessionCost = cost;
     const usage = rt.proxy && t ? t.proxyUsage : e.usage ?? emptyUsage();
@@ -398,11 +567,14 @@ export class Engine {
       turnId, prompt: { original: t?.original ?? '', sent: t?.sent ?? '' }, finalText: resultText || allText.at(-1) || '', allText,
       events, exchanges: t?.exchanges ?? [], files, usage, costUsd,
     };
-    const sorter = this.sorterFor(rt, summary);
+    // A reply cut off by a limit is only the error: nothing to sort, and the request goes again to the failover agent.
+    const sorter = t?.limit ? undefined : this.sorterFor(rt, summary);
     const shown: StructuredReply = { turnId, ...(await this.quickStructure(rt, summary)), ...(sorter ? { isSorting: true } : {}) };
     this.emit(rt, { type: 'reply.structured', reply: shown });
     rt.turn = null;
-    this.emit(rt, { type: 'status', state: 'idle' });
+    // At a limit, the chat goes straight on to the failover agent, so it never shows as idle in between.
+    if (t?.limit && this.chats.get(rt.info.chatId) === rt && this.failoverTarget(rt)) void this.failOver(rt, t);
+    else this.emit(rt, { type: 'status', state: 'idle' });
     if (sorter) this.startSort(rt, sorter, summary, shown);
     for (const p of this.processors) await this.safe(rt, p, 'onTurnEnd', () => p.onTurnEnd?.(summary, this.ctx(rt, p)));
   }

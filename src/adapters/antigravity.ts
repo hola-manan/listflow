@@ -3,6 +3,9 @@
  * out. One long-lived process per session, one turn per stdin line, so
  * follow-ups keep the conversation and skip agy's slow start.
  *
+ * It runs main chats as well as Side Ask and the reply sorter, and takes
+ * over a chat when Claude hits its usage limit (src/core/engine.ts, failover).
+ *
  * agy can't ask the UI for permission live, so permissions are fixed per
  * process with deny rules passed through --settings. Changing the model,
  * effort or permissions restarts the process on the next send; the
@@ -124,15 +127,21 @@ class AntigravitySession implements AgentSession {
     if (this.conversationId) args.push('--conversation', this.conversationId);
     if (this.model) args.push('--model', this.model);
     if (this.effort) args.push('--effort', this.effort);
-    if (!this.opts.readOnly && this.permissionMode === 'acceptEdits') args.push('--mode', 'accept-edits');
-    if (!this.opts.readOnly && this.permissionMode === 'bypassPermissions') args.push('--dangerously-skip-permissions');
+    // With a command check, Full access runs as Auto-edit: deny rules may not hold once permissions are skipped.
+    const mode = this.opts.checkCommand && this.permissionMode === 'bypassPermissions' ? 'acceptEdits' : this.permissionMode;
+    if (!this.opts.readOnly && mode === 'acceptEdits') args.push('--mode', 'accept-edits');
+    if (!this.opts.readOnly && mode === 'bypassPermissions') args.push('--dangerously-skip-permissions');
     return [...args, '-p', '']; // with stream-json input, the prompts come from stdin
   }
 
-  /** No live prompts, so anything that would need one is denied up front. */
+  /**
+   * No live prompts, so anything that would need one is denied up front. When commands must be checked
+   * one by one (AgentStartOptions.checkCommand: the organization's command policy), agy can't run any:
+   * it has no hook that asks before each command, so the check can't happen before the command runs.
+   */
   private permissionSettings() {
     if (this.opts.readOnly || this.permissionMode === 'default' || this.permissionMode === 'plan') return { permissions: { deny: READ_ONLY_DENY } };
-    if (this.permissionMode === 'acceptEdits') return { permissions: { deny: NO_COMMANDS_DENY } };
+    if (this.permissionMode === 'acceptEdits' || this.opts.checkCommand) return { permissions: { deny: NO_COMMANDS_DENY } };
     return {};
   }
 
@@ -261,6 +270,21 @@ class AntigravitySession implements AgentSession {
 /** agy is a third-party program: it gets no Anthropic credentials or endpoints. */
 function agyEnv(env: Record<string, string | undefined>) {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('ANTHROPIC_')));
+}
+
+/**
+ * How to run agy: LISTFLOW_AGY_COMMAND when set (a path, or a JSON array such as
+ * `["node", "test/fake-agy.mjs"]` for the fake), otherwise `agy` on PATH.
+ */
+export function agyCommand(env: Record<string, string | undefined> = process.env): string[] | undefined {
+  const value = env.LISTFLOW_AGY_COMMAND?.trim();
+  if (!value) return undefined;
+  if (!value.startsWith('[')) return [value];
+  const parsed: unknown = JSON.parse(value);
+  if (!Array.isArray(parsed) || !parsed.length || !parsed.every((part) => typeof part === 'string')) {
+    throw new Error('LISTFLOW_AGY_COMMAND must be a path or a JSON array of strings.');
+  }
+  return parsed;
 }
 
 /** Whether `agy` is on PATH, so Side Ask can fall back to the chat's own agent when it isn't. */

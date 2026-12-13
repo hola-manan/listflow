@@ -5,6 +5,33 @@ import { openFile } from '../workspace.js';
 import { Reply, ErrorNote } from './reply.js';
 import { RequestCard } from './requests.js';
 import { ViewSwitch, ChatSummary } from './chat-summary.js';
+import { PERMISSIONS } from './composer.js';
+
+const agentLabel = (id) => S.app.agents.find((a) => a.id === id)?.label ?? id;
+const modeLabel = (mode) => PERMISSIONS.find((p) => p.mode === mode)?.label ?? mode;
+const timeOf = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
+/** The chat moved to another agent: why, what happens next, and what the new agent may do. */
+function SwitchNote({ sw }) {
+  const to = agentLabel(sw.to), from = agentLabel(sw.from);
+  const isBackOn = S.app.settings.switchBackToClaude !== false;
+  const lines = sw.reason === 'limit' ? [
+    `${from} hit its limit, so this chat moved to ${to}.${sw.isRetrying ? ` ${to} is carrying on with your last request.` : ''}`,
+    sw.resetsAt ? `${from}’s limit resets ${timeOf(sw.resetsAt)}.${isBackOn ? ` Your first message after that goes back to ${from}.` : ''}` : `Pick ${from} in the agent menu to go back when it’s available again.`,
+  ] : sw.reason === 'limit_reset' ? [`${to}’s limit has reset, so this chat is back on ${to}. It has what ${from} did meanwhile.`]
+    : [`Moved to ${to}. It has the chat so far.`];
+  if (sw.requestedPermissionMode) lines.push(`${to} runs at ${modeLabel(sw.permissionMode)} here: ${modeLabel(sw.requestedPermissionMode)} isn’t allowed for it.`);
+  else if (sw.to === 'antigravity' && sw.permissionMode === 'default') lines.push(`In ${modeLabel('default')}, ${to} can only read, because it can’t ask before each step. Pick ${modeLabel('acceptEdits')} to let it edit files.`);
+  return html`
+  <div role="note" class="rounded-md border border-dark-outline-variant bg-dark-surface-container-low px-3.5 py-2.5 flex gap-2 items-start">
+    <${Icon} name="swap_horiz" size=${16} class="text-dark-primary mt-0.5 shrink-0" />
+    <div class="flex flex-col gap-0.5 min-w-0">
+      ${lines.map((l) => html`<p class="font-body text-body-sm text-dark-on-surface">${l}</p>`)}
+      ${sw.reason === 'limit' && sw.message && html`<p class="font-mono text-mono-md text-dark-on-surface-variant break-words">${sw.message}</p>`}
+    </div>
+  </div>`;
+}
+const switchesBefore = (chat, i) => (chat.switches ?? []).filter((sw) => sw.beforeTurn === i).map((sw) => html`<${SwitchNote} key=${sw.seq} sw=${sw} />`);
 
 function UserBubble({ turn }) {
   return html`
@@ -147,13 +174,15 @@ export function ChatView({ chat }) {
   <div ref=${ref} onScroll=${onScroll} class="flex-1 overflow-y-auto">
     <div class="px-6 py-6 max-w-3xl w-full mx-auto flex flex-col gap-6">
       <${ViewSwitch} chat=${chat} />
-      ${isWholeChat ? html`<${ChatSummary} chat=${chat} />` : chat.turns.map((t) => html`
+      ${isWholeChat ? html`<${ChatSummary} chat=${chat} />` : chat.turns.map((t, i) => html`
         <div key=${t.turnId} class="flex flex-col gap-4">
-          <${UserBubble} turn=${t} />
+          ${switchesBefore(chat, i)}
+          ${!t.retryOf && html`<${UserBubble} turn=${t} />`}
           ${t.reply ? html`<${Reply} chatId=${id} turn=${t} />`
             : t.running ? html`<${Working} chat=${chat} turn=${t} />`
             : html`<${Interrupted} turn=${t} />`}
         </div>`)}
+      ${!isWholeChat && switchesBefore(chat, chat.turns.length)}
       ${chat.error && html`<${ErrorNote} text=${chat.error} />`}
     </div>
   </div>`;

@@ -16,7 +16,7 @@ const methods = [
   'getAppState', 'saveSettings',
   'pickFolder', 'previewFolder', 'connectFolder', 'disconnectProject', 'listBranches', 'connectGit', 'listFiles', 'readFile',
   'createChat', 'listChats', 'openChat', 'send', 'sideAsk', 'resetSideAsk', 'interrupt', 'respondPermission',
-  'setPermissionMode', 'setModel', 'setEffort', 'renameChat', 'closeChat', 'deleteChat', 'getTokens', 'getExchanges',
+  'setPermissionMode', 'setModel', 'setEffort', 'setAgent', 'renameChat', 'closeChat', 'deleteChat', 'getTokens', 'getExchanges',
   'getImportOffer', 'importClaudeCodeChats', 'declineImport',
   'enterpriseSignIn', 'enterpriseCancelSignIn', 'enterpriseSignOut',
 ];

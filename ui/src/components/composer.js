@@ -1,7 +1,7 @@
 // Bottom composer: attachments, prompt, agent/effort, permissions, send/stop.
 // (Importance sliders live on each category of a sorted reply.)
 import { html, Icon, cx, useState, useEffect, useRef, fileIcon } from '../lib.js';
-import { S, update, draftOf, send, stop, setChatOption, toast } from '../state.js';
+import { S, update, draftOf, send, stop, setChatOption, setChatAgent, toast } from '../state.js';
 
 export const PERMISSIONS = [
   { mode: 'acceptEdits', label: 'Read + Edit', sub: 'Modify repo files without prompts' },
@@ -43,7 +43,17 @@ const Chip = ({ icon, iconCls, label, onClick }) => html`
     <${Icon} name="expand_more" size=${16} class="text-dark-on-surface-variant" />
   </button>`;
 
-const AGENT_NOTES = { claude: 'Anthropic · Agent SDK', antigravity: 'Google · answers Side Ask' };
+const AGENT_NOTES = { claude: 'Anthropic · Agent SDK', antigravity: 'Google · agy CLI · takes over when Claude hits its limit' };
+/**
+ * What each mode lets Antigravity do. It can't ask before each step, so the asking modes run read-only,
+ * and Read + Edit runs no commands (adapters/antigravity.ts).
+ */
+export const AGY_MODE_NOTES = {
+  default: 'Read-only here: Antigravity can’t ask before each step',
+  plan: 'Inspect files only',
+  acceptEdits: 'Edits files without asking, runs no commands',
+  bypassPermissions: 'Edits files and runs commands without asking',
+};
 
 function AgentPicker({ chat }) {
   const [open, setOpen] = useState(false);
@@ -57,9 +67,9 @@ function AgentPicker({ chat }) {
     <${Chip} icon="auto_awesome" iconCls="text-dark-primary" label=${label} onClick=${() => setOpen(!open)} />
     <${Popover} open=${open} onClose=${() => setOpen(false)} width="w-80">
       <div class="px-2.5 py-1 font-body text-body-sm text-dark-on-surface-variant">Agent</div>
-      ${S.app.agents.map((a) => html`<${Option} on=${a.id === agent.id} title=${a.label} sub=${AGENT_NOTES[a.id] ?? ''} onClick=${() => {}} />`)}
+      ${S.app.agents.map((a) => html`<${Option} on=${a.id === agent.id} title=${a.label} sub=${AGENT_NOTES[a.id] ?? ''} onClick=${() => { setChatAgent(a.id); setOpen(false); }} />`)}
       <div class="px-2.5 pt-2 pb-1 font-body text-body-sm text-dark-on-surface-variant">Model</div>
-      <${Option} on=${!chat.info.model} title="Default" sub="Whatever Claude Code is set to" onClick=${() => setChatOption('model', undefined)} />
+      <${Option} on=${!chat.info.model} title="Default" sub=${`Whatever ${agent.label} is set to`} onClick=${() => setChatOption('model', undefined)} />
       ${agent.models.map((m) => html`<${Option} on=${chat.info.model === m.id} title=${m.label} sub=${m.note} onClick=${() => setChatOption('model', m.id)} />`)}
       <div class="px-2.5 pt-2 pb-1 font-body text-body-sm text-dark-on-surface-variant">Effort</div>
       <div class="grid grid-cols-5 gap-1 px-1 pb-1">
@@ -84,7 +94,7 @@ function PermissionPicker({ chat }) {
     <${Chip} icon="shield_lock" iconCls=${chat.info.permissionMode === 'bypassPermissions' ? 'text-accent' : 'text-dark-on-surface-variant'} label=${`Permissions: ${cur.label}`} onClick=${() => setOpen(!open)} />
     <${Popover} open=${open} onClose=${() => setOpen(false)}>
       <div class="px-2.5 py-1 font-body text-body-sm text-dark-on-surface-variant">Execution permissions</div>
-      ${PERMISSIONS.filter(isModeAllowed).map((p) => html`<${Option} on=${p.mode === cur.mode} title=${p.label} sub=${p.sub} onClick=${() => { setChatOption('permissionMode', p.mode); setOpen(false); }} />`)}
+      ${PERMISSIONS.filter(isModeAllowed).map((p) => html`<${Option} on=${p.mode === cur.mode} title=${p.label} sub=${chat.info.agent === 'antigravity' ? AGY_MODE_NOTES[p.mode] : p.sub} onClick=${() => { setChatOption('permissionMode', p.mode); setOpen(false); }} />`)}
     <//>
   </div>`;
 }

@@ -185,12 +185,16 @@ function SettingsModal() {
   const [key, setKey] = useState('');
   const [name, setName] = useState(s.userName ?? '');
   const [capture, setCapture] = useState(s.captureTraffic ?? true);
+  const [autoSwitch, setAutoSwitch] = useState(s.autoSwitchToAgy ?? true);
+  const [switchBack, setSwitchBack] = useState(s.switchBackToClaude ?? true);
+  const hasAgy = S.app.agents.some((a) => a.id === 'antigravity');
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
       await window.claude.saveSettings({
         userName: name, ...(key ? { apiKey: key } : {}), ...(capture !== s.captureTraffic ? { captureTraffic: capture } : {}),
+        autoSwitchToAgy: autoSwitch, switchBackToClaude: switchBack,
       });
       await refreshApp(); close();
       if (key || capture !== s.captureTraffic) await resortOpenChats();
@@ -200,7 +204,7 @@ function SettingsModal() {
   };
   const removeKey = async () => { await window.claude.saveSettings({ apiKey: '' }); await refreshApp(); await resortOpenChats(); };
   return html`
-  <${Modal} icon="tune" title="Settings" sub="Sign-in and traffic recording"
+  <${Modal} icon="tune" title="Settings" sub="Sign-in, traffic recording and agent switching"
     footer=${html`<${Cancel} /><${Primary} icon="check" label="Save" onClick=${save} busy=${busy} />`}>
     <${Field} label="Your name"><input type="text" value=${name} onInput=${(e) => setName(e.currentTarget.value)} placeholder="Shown on the user card" class=${inputCls.replace('font-mono text-mono-md', 'font-body text-body-md')} /><//>
     <${Field} label="Anthropic API key">
@@ -214,9 +218,22 @@ function SettingsModal() {
         <span class="font-body text-body-sm text-dark-on-surface-variant">Every request and response is saved locally for your processors. Turn off to keep only events.</span>
       </span>
     </label>
+    <${Check} checked=${autoSwitch} onChange=${setAutoSwitch} title="Switch to Antigravity when Claude hits its limit"
+      sub=${hasAgy ? 'The chat moves to Antigravity with what was said so far, and your request runs again there. Antigravity is Google’s, so the chat goes to Google.' : 'Needs Antigravity’s agy command, which isn’t installed.'} />
+    <${Check} checked=${switchBack} disabled=${!autoSwitch} onChange=${setSwitchBack} title="Go back to Claude when its limit resets"
+      sub="On your first message after the reset time. Without a reset time, pick Claude in the agent menu." />
     ${S.app.enterprise && html`<${OrganizationSection} ent=${S.app.enterprise} />`}
   <//>`;
 }
+
+const Check = ({ checked, disabled, onChange, title, sub }) => html`
+  <label class=${cx('flex items-start gap-2.5', disabled ? 'opacity-50' : 'cursor-pointer')}>
+    <input type="checkbox" checked=${checked} disabled=${disabled} onChange=${(e) => onChange(e.currentTarget.checked)} class="mt-0.5 rounded bg-dark-surface-container-low border-dark-outline text-dark-primary focus:ring-dark-primary" />
+    <span class="flex flex-col">
+      <span class="font-body text-label-md text-dark-on-surface">${title}</span>
+      <span class="font-body text-body-sm text-dark-on-surface-variant">${sub}</span>
+    </span>
+  </label>`;
 
 /** Only when an organization's server is set up (the enterprise layer is on). */
 function OrganizationSection({ ent }) {
