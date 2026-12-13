@@ -21,7 +21,9 @@ export const S = {
   importance: loadImportance(),
   chatView: {},        // chatId -> 'replies' | 'chat'
   layout: { left: true, right: true, sidebarView: 'chats', ...persist.get('layout', {}) }, // sidebarView: 'chats' | 'files'
-  modal: null,         // 'folder' | 'git' | 'settings' | null
+  modal: null,         // 'folder' | 'git' | 'settings' | 'import' | null
+  importOffer: null,   // the one-time question about Claude Code chats: { chatCount, folderCount, replyCount, canSort }
+  importProgress: null, // sorting every imported reply: { sorted, failed, skipped, total }
   toast: null,
 };
 
@@ -104,6 +106,7 @@ function reduce(c, ev) {
 
 function handleEvent(ev) {
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
+  if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
   if (ev.type === 'chat.updated') {
     const info = ev.chat;

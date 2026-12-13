@@ -117,7 +117,7 @@ const tests = {
     assert.deepEqual(next.map((o) => o.ref), ['old:s1', 't2:s1', 't3:s1']);
   },
   async 'sort queue: one per chat, a global limit, and the just-finished reply first'() {
-    const queue = createSortQueue(2);
+    const queue = createSortQueue(3); // older replies get 2 of the 3 slots
     const order = [];
     let running = 0, most = 0;
     const gates = [];
@@ -129,29 +129,33 @@ const tests = {
       queue.add('b', false, job('b-1')), queue.add('c', false, job('c-1'))];
     const settle = async () => { while (gates.length) { gates.shift()(); await new Promise((r) => setTimeout(r, 0)); } };
     await new Promise((r) => setTimeout(r, 0));
-    assert.deepEqual(order, ['a-old-1', 'b-1'], 'a\'s second job waits for its first; c waits for a slot');
+    assert.deepEqual(order, ['a-old-1', 'b-1'], 'a\'s second job waits for its first; c waits: the last slot is kept for a just-finished reply');
     for (let i = 0; i < 10 && order.length < 5; i++) await settle();
     await settle();
     assert.deepEqual(order, ['a-old-1', 'b-1', 'a-new', 'c-1', 'a-old-2']);
-    assert.equal(most, 2);
+    assert.equal(most, 3);
     assert.deepEqual(await Promise.all(done), ['a-old-1', 'a-old-2', 'a-new', 'b-1', 'c-1']);
     await assert.rejects(queue.add('a', true, async () => { throw new Error('boom'); }), /boom/);
   },
-  async 'sort queue: a new reply in another chat doesn\'t wait behind two chats\' older replies; chats take turns'() {
-    const queue = createSortQueue(2);
+  async 'sort queue: a new reply starts at once even while older replies fill the slots they may use; chats take turns'() {
+    const queue = createSortQueue(3);
     const order = [];
     const gates = [];
     const job = (name) => () => new Promise((resolve) => { order.push(name); gates.push(() => resolve(name)); });
     const tick = () => new Promise((r) => setTimeout(r, 0));
     for (let i = 1; i <= 4; i++) { void queue.add('a', false, job(`a${i}`)); void queue.add('c', false, job(`c${i}`)); }
     await tick();
+    assert.deepEqual(order, ['a1', 'c1'], 'older replies leave the last slot free');
     const urgent = queue.add('b', true, job('b-new'));
-    gates.shift()(); // a1 ends: b's new reply takes the slot, not a2
-    await tick(); await tick();
-    assert.deepEqual(order, ['a1', 'c1', 'b-new']);
+    await tick();
+    assert.deepEqual(order, ['a1', 'c1', 'b-new'], 'no older reply had to finish first');
     while (gates.length) { gates.shift()(); await tick(); await tick(); }
     assert.equal(await urgent, 'b-new');
     assert.deepEqual(order.slice(3), ['a2', 'c2', 'a3', 'c3', 'a4', 'c4'], 'a and c alternate');
+  },
+  async 'sort queue: with one slot, older replies still run'() {
+    const queue = createSortQueue(1);
+    assert.equal(await queue.add('a', false, async () => 'ran'), 'ran');
   },
   'question answers go into the tool input; unanswered note only when supported'() {
     const input = { questions: [{ question: 'Which?' }] };

@@ -2,6 +2,10 @@
 import { html, Icon, cx } from '../lib.js';
 import { S, newChat, openChat, deleteChat, activeChatId, setLayout, update } from '../state.js';
 import { FileTree } from './file-tree.js';
+import { ImportProgress } from './import-chats.js';
+
+/** Recent lists shows this many chats, newest first (imported Claude Code chats included). */
+const RECENT_LISTS_LIMIT = 100;
 
 const chatIcon = (title) => {
   const t = title.toLowerCase();
@@ -39,7 +43,7 @@ function RailSwitch() {
 
 function RecentLists() {
   const active = activeChatId();
-  const chats = S.app.chats.filter((c) => c.title !== 'New chat').slice(0, 30);
+  const chats = S.app.chats.filter((c) => c.title !== 'New chat').slice(0, RECENT_LISTS_LIMIT);
   if (chats.length === 0) return html`
     <div class="rounded-md border border-dashed border-dark-outline-variant px-3 py-4 flex flex-col items-center text-center gap-1.5">
       <${Icon} name="checklist" size=${20} class="text-dark-on-surface-variant" />
@@ -97,6 +101,7 @@ export function Sidebar() {
           : html`<nav aria-label="Recent lists" class="flex flex-col gap-1.5 min-h-0 overflow-y-auto -mx-1 px-1"><${RecentLists} /></nav>`}
       </div>
 
+      <${ImportProgress} />
       <div class="pt-4 border-t border-dark-outline-variant flex flex-col gap-2">
         <span class="px-2 font-body text-label-md text-dark-on-surface-variant">Project context</span>
         <${ContextButton} icon="folder_open" label=${p ? `Folder: ${p.name}/` : 'Connect folder'} connected=${!!p} onClick=${() => { S.modal = 'folder'; update(); }} />

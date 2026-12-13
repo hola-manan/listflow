@@ -19,6 +19,14 @@ const FILES = {
   'docs/auth.md': '# Auth design\n\nBack to the [README](../README.md).\n\n## Token families\n\nEvery login starts a **family**. Each refresh rotates the token inside it.\n',
 };
 const chats = {};
+let importStatus = 'new';
+async function fakeSortProgress(total) {
+  for (let sorted = 0; sorted < total; sorted += 24) {
+    emit({ type: 'import.progress', sorted, failed: 0, skipped: 0, total });
+    await sleep(400);
+  }
+  emit({ type: 'import.progress', sorted: total, failed: 0, skipped: 0, total });
+}
 const languageOf = (p) => (p.endsWith('.json') ? 'JSON' : p.endsWith('.md') ? 'Markdown' : 'TypeScript');
 
 const REPLY = [
@@ -177,6 +185,13 @@ export function installMock() {
     async deleteChat(id) { delete chats[id]; },
     async getTokens() { return { usage: {}, costUsd: 0 }; },
     async getExchanges() { return []; },
+    async getImportOffer() { return { status: importStatus, chatCount: 12, folderCount: 5, replyCount: 214, canSort: true, progress: { sorted: 0, failed: 0, skipped: 0, total: 0 } }; },
+    async importClaudeCodeChats({ isSortingAll }) {
+      importStatus = 'imported';
+      if (isSortingAll) void fakeSortProgress(214);
+      return { imported: 12 };
+    },
+    async declineImport() { importStatus = 'declined'; },
   };
   window.claude = api;
   window.__mock = { chats, emit, runTurn };

@@ -17,6 +17,11 @@ const BULLET = /^[-*+]\s+(.*)$/;
 
 interface Block { title: string; body: string[] }
 
+const TITLE_MAX_CHARS = 60;
+
+/** A chat's title from its first prompt: one line, at most TITLE_MAX_CHARS. */
+export const titleFromPrompt = (prompt: string) => prompt.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX_CHARS);
+
 export function defaultStructure(text: string, files: FileChange[] = []): StructureResult {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const fenced = fenceMask(lines);

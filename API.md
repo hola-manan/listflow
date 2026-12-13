@@ -29,7 +29,7 @@ these methods (all return promises) and listens for events. In a plain browser
 | Method | |
 |---|---|
 | `createChat({ model?, effort?, permissionMode?, agent? })` | → `ChatInfo` (agent starts on first send). `permissionMode` defaults to the project's access, or `'bypassPermissions'` with no folder |
-| `openChat(chatId)` | → `{ chat, events, running, sorting }`. Replay events to redraw. `sorting`: turn ids being sorted, including older unsorted replies (never sorted, failed or cut off) that opening the chat just queued, oldest first. Show those as sorting; any other reply left with `isSorting` was cut off |
+| `openChat(chatId)` | → `{ chat, events, running, sorting }`. Replay events to redraw. `sorting`: turn ids being sorted, including older unsorted replies (never sorted, failed or cut off) that opening the chat just queued, oldest first. Show those as sorting; any other reply left with `isSorting` was cut off. For an imported chat still waiting in "sort every reply", opening it queues all its unsorted replies, not only the newest 20 |
 | `send(chatId, text, attachments?)` | attachments are project-relative paths |
 | `sideAsk(chatId, text)` | off-record, read-only question, answered by Antigravity (`agy`, if installed) with the chat's whole transcript as context, otherwise by a fork of the chat's own session; events arrive on a side chat whose `chat.updated` has `kind:'side', parentChatId, agent` |
 | `resetSideAsk(chatId)` | |
@@ -37,6 +37,13 @@ these methods (all return promises) and listens for events. In a plain browser
 | `respondPermission(chatId, requestId, 'allow' \| 'allow_always' \| 'deny', extra?)` | `extra` for a question card: `{ answers: { [question]: answer }, annotations?: { [question]: { unanswered: 'skipped' } } }` (skipped answers are `'[No preference]'`); for plan feedback: deny with `{ message }` |
 | `setModel(chatId, id?)`, `setEffort(chatId, 'low'…'max')`, `setPermissionMode(chatId, mode)` | mode: `'default' \| 'acceptEdits' \| 'plan' \| 'bypassPermissions'` |
 | `renameChat`, `closeChat`, `deleteChat`, `listChats`, `getTokens(chatId)`, `getExchanges(chatId)` | |
+
+**Claude Code chats** (offered once per user: docs/spec.md, section 3)
+| Method | |
+|---|---|
+| `getImportOffer()` | `{ status: 'new' \| 'imported' \| 'declined', chatCount, folderCount, replyCount, canSort, progress }`. With `'new'` it reads every Claude Code chat file to count them |
+| `importClaudeCodeChats({ isSortingAll })` | → `{ imported }`. Imports every Claude Code chat Listflow doesn't have; `isSortingAll` queues all their replies for sorting (progress arrives as `import.progress`). Fails if already imported or declined |
+| `declineImport()` | records the answer; the question isn't asked again |
 
 ## Events: `on(type | '*', fn)` → unsubscribe
 
@@ -59,6 +66,7 @@ Every event has `type, seq, at, chatId, sessionId`.
 | `status` | `state: 'idle'\|'running'\|'closed'` |
 | `error` | `message, where` (`claude-stderr` lines are noisy; the UI logs them to the console) |
 | `git.progress` | `line` (no chatId) |
+| `import.progress` | `sorted, failed, skipped, total` (no chatId): imported replies sorted so far, while sorting every imported reply. `skipped`: not tried because sorting was turned off meanwhile (picked up at a later start) |
 | `enterprise.status` | `status`, the same shape as `getAppState().enterprise` (no chatId) |
 
 `ListItem` = `{ id, title, description?, file?, diff?: {added, removed}, facts?: [{label, value}], scores?: {importance?}, category?, kind?, isVerbatim? }`

@@ -49,6 +49,11 @@ export class Store {
     if (ev.type === 'assistant.delta') return; // reconstructible from assistant.message
     this.append(ev.chatId, 'events', JSON.stringify(ev));
   }
+  /** Many events at once (an imported chat): one write. */
+  appendEvents(chatId: string, events: CoreEvent[]) {
+    const lines = events.filter((e) => e.type !== 'assistant.delta').map((e) => JSON.stringify(e));
+    if (lines.length) this.append(chatId, 'events', lines.join('\n'));
+  }
   logExchange(chatId: string, ex: ApiExchange) {
     this.append(chatId, 'api', JSON.stringify(ex));
   }

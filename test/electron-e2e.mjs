@@ -24,6 +24,8 @@ const app = await electron.launch({
   env: {
     ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(tmp, 'config'), LISTFLOW_USER_DATA: path.join(tmp, 'user-data'), ANTHROPIC_API_KEY: 'sk-ant-test-not-real',
     LISTFLOW_UPSTREAM: mock.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
+    // Claude Code's own folder in the temp dir too: the test's chats stay out of ~/.claude, and the app finds no chats to offer importing.
+    CLAUDE_CONFIG_DIR: path.join(tmp, 'claude-config'),
   },
 });
 const win = await app.firstWindow();
@@ -49,7 +51,7 @@ await step('connect a folder through the modal', async () => {
   await access.selectOption('ask'); // the next step needs a permission card
   await win.getByRole('button', { name: 'Attach folder' }).click();
   await win.getByText('Folder: project/').waitFor();
-  assert.equal(await win.locator('[role=tab]').count(), 1, 'empty chat replaced, not duplicated');
+  assert.equal(await win.locator('[aria-label="Open tabs"] [role=tab]').count(), 1, 'empty chat replaced, not duplicated');
 });
 
 await step('send a prompt in a new chat', async () => {
@@ -76,7 +78,7 @@ await step('expand an item and open its file in a tab', async () => {
   await win.getByText('Create notes.md', { exact: true }).click();
   await win.getByRole('button', { name: 'Open notes.md' }).click();
   await win.getByText('3 lines').waitFor();
-  await win.locator('[role=tab]', { hasText: 'Write some notes' }).click();
+  await win.locator('[aria-label="Open tabs"] [role=tab]', { hasText: 'Write some notes' }).click();
 });
 if (shots) await win.screenshot({ path: path.join(shots, 'e3_reply.png') });
 
@@ -95,7 +97,7 @@ await step('Side Ask did not enter the main chat', async () => {
 await step('chat appears in Recent lists', async () => { await win.locator('nav').getByText('Write some notes please').waitFor(); });
 
 await step('closed chat reopens from Recent lists with its list', async () => {
-  await win.locator('[role=tab]', { hasText: 'Write some notes' }).getByRole('button', { name: 'Close tab' }).click();
+  await win.locator('[aria-label="Open tabs"] [role=tab]', { hasText: 'Write some notes' }).getByRole('button', { name: 'Close tab' }).click();
   await win.locator('nav').getByText('Write some notes please').click();
   await win.getByText('I wrote the notes file and checked the project.').waitFor({ timeout: 5000 });
   await win.getByText('notes.md · +3/-0').waitFor();

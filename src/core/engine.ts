@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentAdapter, AgentSession } from './adapter.js';
 import { startCaptureProxy, type CaptureProxy } from './proxy.js';
 import { Store } from './store.js';
-import { defaultStructure, filesFromToolCalls } from './structure.js';
+import { defaultStructure, filesFromToolCalls, titleFromPrompt } from './structure.js';
 import { sideAskPrompt } from './side-context.js';
 import { DEFAULT_PLANS_DIR, planFromChat, PLAN_APPROVAL_TOOL } from './plan.js';
 import { redactSecrets } from './redact.js';
@@ -64,6 +64,13 @@ const MAX_BACKFILL_PER_OPEN = 20;
 /** How long stop() waits for cancelled sorts to report, so an engine restart doesn't race their notes. */
 const SORT_STOP_WAIT_MS = 5_000;
 
+/**
+ * How a queued sort ended. 'stopped': cut off (quit, settings change, chat deleted), not a failed try.
+ * 'skipped': not tried, as sorting was turned off while it waited.
+ */
+export type SortOutcome = 'sorted' | 'failed' | 'stopped' | 'skipped';
+export interface QueuedSort { turnId: string; outcome: Promise<SortOutcome> }
+
 export class Engine {
   private listeners = new Map<string, Set<Listener>>();
   private seq = 0;
@@ -74,7 +81,7 @@ export class Engine {
   /** `${chatId}:${turnId}` of replies a sorter is still working on (outlives closed tabs; aborted on delete and stop). */
   private sortsInFlight = new Map<string, AbortController>();
   /** Every sort until it has reported its result (stop() waits for them). */
-  private sortTasks = new Set<Promise<void>>();
+  private sortTasks = new Set<Promise<SortOutcome>>();
 
   constructor(private settings: EngineSettings, private processors: Processor[], private adapters: AgentAdapter[]) {
     if (!adapters.length) throw new Error('No agent adapters registered');
@@ -132,6 +139,29 @@ export class Engine {
     return { chat: rt.info, events, running: !!rt.turn, sorting };
   }
 
+  /**
+   * Saves a chat that happened elsewhere (a Claude Code chat: src/import/), with its events at their
+   * original times. Processors don't see them; the chat resumes its session on the next send.
+   */
+  addImportedChat(chat: Omit<ChatInfo, 'chatId' | 'kind' | 'agent'>, events: Array<NewEvent & { at: string }>): ChatInfo {
+    const info: ChatInfo = { ...chat, chatId: randomUUID(), kind: 'chat', agent: this.adapters[0].id };
+    // Events before the index entry: a chat cut off by a crash isn't listed (and its session is offered again).
+    this.store.appendEvents(info.chatId, events.map(({ at, ...e }) => ({ ...e, seq: ++this.seq, at, chatId: info.chatId, sessionId: info.sessionId ?? null }) as CoreEvent));
+    this.store.saveChat(info);
+    return info;
+  }
+
+  /** Replies of the chat not sorted yet that would still be tried (fewer than MAX_SORT_ATTEMPTS failures). */
+  unsortedReplyCount(chatId: string): number {
+    return unsortedTurns(this.store.readEvents(chatId)).filter(({ reply }) => (reply.sortAttempts ?? 0) < MAX_SORT_ATTEMPTS).length;
+  }
+
+  /** Queues every reply of the chat that isn't sorted yet (not only the newest few, as opening it does). */
+  sortAllReplies(chatId: string): QueuedSort[] {
+    const rt = this.mustGet(chatId);
+    return this.sortOlderReplies(rt, this.store.readEvents(chatId), Infinity);
+  }
+
   async send(chatId: string, text: string, attachments: string[] = []) {
     const rt = this.mustGet(chatId);
     if (rt.turn) throw new Error('This chat is still replying. Stop it or wait.');
@@ -145,7 +175,7 @@ export class Engine {
     if (attachments.length) sent = `${sent}\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}`;
     const turnId = randomUUID();
     rt.turn = { turnId, original: text, sent, events: [], exchanges: [], proxyUsage: emptyUsage() };
-    if (rt.info.title === 'New chat' && rt.info.kind === 'chat') rt.info.title = text.replace(/\s+/g, ' ').slice(0, 60);
+    if (rt.info.title === 'New chat' && rt.info.kind === 'chat') rt.info.title = titleFromPrompt(text);
     this.touch(rt);
     this.emit(rt, { type: 'turn.start', turnId, text: sent, originalText: text, attachments });
     this.emit(rt, { type: 'status', state: 'running' });
@@ -399,51 +429,60 @@ export class Engine {
 
   /**
    * Every reply ends up sorted: ones that finished unsorted, were cut off, or failed fewer than
-   * MAX_SORT_ATTEMPTS times are queued (the newest MAX_BACKFILL_PER_OPEN), oldest first.
+   * MAX_SORT_ATTEMPTS times are queued (the newest `limit`), oldest first. Returns the queued sorts.
    */
-  private sortOlderReplies(rt: ChatRuntime, events: CoreEvent[]) {
+  private sortOlderReplies(rt: ChatRuntime, events: CoreEvent[], limit = MAX_BACKFILL_PER_OPEN): QueuedSort[] {
     const chatKey = `${rt.info.chatId}:`;
     const alreadyQueued = [...this.sortsInFlight.keys()].filter((key) => key.startsWith(chatKey)).length;
-    const room = Math.max(0, MAX_BACKFILL_PER_OPEN - alreadyQueued);
+    const room = Math.max(0, limit - alreadyQueued);
     const waiting = unsortedTurns(events).filter(({ summary, reply }) =>
       summary.turnId !== rt.turn?.turnId && !this.sortsInFlight.has(chatKey + summary.turnId) && (reply.sortAttempts ?? 0) < MAX_SORT_ATTEMPTS);
+    const queued: QueuedSort[] = [];
     for (const { summary, reply } of room ? waiting.slice(-room) : []) {
       const sorter = this.sorterFor(rt, summary);
       if (!sorter) continue;
       const { sortError: _previousError, ...shown } = reply;
-      this.startSort(rt, sorter, summary, { ...shown, isSorting: true });
+      queued.push({ turnId: summary.turnId, outcome: this.startSort(rt, sorter, summary, { ...shown, isSorting: true }) });
     }
+    return queued;
   }
 
   private abortSorts(matches: (key: string) => boolean) {
     for (const [key, controller] of this.sortsInFlight) if (matches(key)) controller.abort();
   }
 
-  private startSort(rt: ChatRuntime, sorter: Processor, summary: TurnSummary, shown: StructuredReply) {
+  private startSort(rt: ChatRuntime, sorter: Processor, summary: TurnSummary, shown: StructuredReply): Promise<SortOutcome> {
     const task = this.sortReply(rt, sorter, summary, shown);
     this.sortTasks.add(task);
     void task.finally(() => this.sortTasks.delete(task));
+    return task;
   }
 
   /** Runs after the chat is free again; replaces the shown list, or notes why it couldn't. */
-  private async sortReply(rt: ChatRuntime, sorter: Processor, summary: TurnSummary, shown: StructuredReply) {
+  private async sortReply(rt: ChatRuntime, sorter: Processor, summary: TurnSummary, shown: StructuredReply): Promise<SortOutcome> {
     const base = { ...shown, isSorting: false };
     const key = `${rt.info.chatId}:${shown.turnId}`;
     const controller = new AbortController();
     this.sortsInFlight.set(key, controller);
     let reply: StructuredReply;
+    let isSkipped = false;
     try {
       const sorted = await sorter.refine!(summary, this.ctx(rt, sorter), shown, controller.signal);
+      isSkipped = !sorted;
       reply = sorted ? { ...base, ...sorted, turnId: shown.turnId, by: sorter.name } : base;
     } catch (e) {
       reply = { ...base, sortError: (e as Error).message, sortAttempts: (shown.sortAttempts ?? 0) + 1 };
     } finally {
       this.sortsInFlight.delete(key);
     }
-    // A stop (engine restart, app quit) must not leave the reply spinning in an open window. It isn't a failed attempt.
-    if (controller.signal.aborted) reply = { ...base, sortError: SORT_STOPPED };
+    // A stop (engine restart, app quit, chat deleted) must not leave the reply spinning in an open window. It isn't a failed attempt.
+    const isStopped = controller.signal.aborted;
+    if (isStopped) reply = { ...base, sortError: SORT_STOPPED };
     // Deleted chats stay deleted: logging would recreate the folder.
     if (this.store.getChat(rt.info.chatId)) this.emit(rt, { type: 'reply.structured', reply });
+    if (isStopped) return 'stopped';
+    if (isSkipped) return 'skipped';
+    return reply.isSorted ? 'sorted' : 'failed';
   }
 
   private handleExchange(rt: ChatRuntime, ex: ApiExchange) {

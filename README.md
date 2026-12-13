@@ -61,6 +61,7 @@ npm run test:app     # drives the real app window (Linux: prefix with xvfb-run -
 | **Side Ask** | Off-record questions in the right drawer, answered by Antigravity (`agy`). Its first question carries the chat's whole transcript (prompts, replies, tool calls and results); follow-ups carry only what the chat added since. It runs read-only, and nothing goes back into the chat. |
 | **Connect folder** | Sets the folder new chats work in, with ignore patterns and an access level (Full access by default). |
 | **Connect Git** | Clones from GitHub, GitLab, Bitbucket or SSH using your own git credentials, into `~/Listflow/repos/<name>`. You choose the branch, and recent repos are remembered. |
+| **Claude Code chats** | The first time the app starts, it offers (once) to bring in the chats you had in Claude Code (`~/.claude/projects`). They appear in Recent lists with their titles and folders, and sending a message continues one where it left off. You choose whether every imported reply is sorted right away (three replies at a time across chats, so your live chats keep a free place; progress in the left rail) or as you open each chat. |
 | **Recent lists** | Saved chats. Reopening one redraws it from the logs and resumes its Claude session. |
 
 ## Your processing (the point of all this)

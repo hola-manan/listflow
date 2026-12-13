@@ -5,19 +5,21 @@ import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } fr
 /** After switching project: an empty chat moves to the new folder. */
 const moveEmptyChat = async () => { if (activeChat()?.turns.length === 0) await newChat(); };
 
-const close = () => { S.modal = null; S.gitProgress = null; update(); };
+export const close = () => { S.modal = null; S.gitProgress = null; update(); };
 const inputCls = 'w-full px-3 py-2 rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant focus:border-dark-primary focus:ring-2 focus:ring-dark-primary/20 focus:outline-none font-mono text-mono-md';
 const selectCls = 'w-full px-3 py-2 pr-8 rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant focus:border-dark-primary focus:ring-2 focus:ring-dark-primary/20 focus:outline-none font-body text-body-sm';
 const ACCESS = [['full', 'Full access'], ['edit', 'Read + Edit'], ['ask', 'Ask before shell'], ['read', 'Read & reference']];
 
-function Modal({ icon, title, sub, children, footer }) {
+/** `onClose` runs on Esc, the backdrop and the X; `isClosable` false (while something runs) keeps the dialog up. */
+export function Modal({ icon, title, sub, children, footer, onClose = close, isClosable = true }) {
+  const dismiss = () => isClosable && onClose();
   useEffect(() => {
-    const k = (e) => e.key === 'Escape' && close();
+    const k = (e) => e.key === 'Escape' && dismiss();
     document.addEventListener('keydown', k);
     return () => document.removeEventListener('keydown', k);
-  }, []);
+  }, [isClosable, onClose]);
   return html`
-  <div role="dialog" aria-modal="true" onMouseDown=${(e) => e.target === e.currentTarget && close()}
+  <div role="dialog" aria-modal="true" onMouseDown=${(e) => e.target === e.currentTarget && dismiss()}
     class="no-drag fixed inset-0 z-50 bg-dark-surface-dim/80 backdrop-blur-[2px] flex items-center justify-center p-4">
     <div class="w-full max-w-md rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant p-5 flex flex-col gap-4 animate-enter max-h-full overflow-y-auto">
       <div class="flex items-start justify-between gap-3 pb-3 border-b border-dark-outline-variant">
@@ -28,8 +30,8 @@ function Modal({ icon, title, sub, children, footer }) {
             <p class="font-body text-body-sm text-dark-on-surface-variant">${sub}</p>
           </div>
         </div>
-        <button type="button" aria-label="Close" onClick=${close}
-          class="inline-flex items-center justify-center w-8 h-8 rounded text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
+        <button type="button" aria-label="Close" onClick=${dismiss} disabled=${!isClosable}
+          class="disabled:opacity-40 inline-flex items-center justify-center w-8 h-8 rounded text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
           <${Icon} name="close" />
         </button>
       </div>
@@ -41,7 +43,7 @@ function Modal({ icon, title, sub, children, footer }) {
 
 const Cancel = () => html`<button type="button" onClick=${close}
   class="px-3.5 py-2 rounded bg-dark-surface-container-low text-dark-on-surface hover:bg-dark-surface-container border border-dark-outline-variant font-body text-label-lg transition-colors duration-state-change">Cancel</button>`;
-const Primary = ({ icon, label, onClick, busy, disabled }) => html`<button type="button" onClick=${onClick} disabled=${busy || disabled}
+export const Primary = ({ icon, label, onClick, busy, disabled }) => html`<button type="button" onClick=${onClick} disabled=${busy || disabled}
   class="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-dark-primary text-dark-on-primary hover:bg-dark-primary-container disabled:opacity-60 font-body text-label-lg transition-colors duration-state-change">
   <${Icon} name=${busy ? 'progress_activity' : icon} class=${busy ? 'animate-spin' : ''} />${label}</button>`;
 

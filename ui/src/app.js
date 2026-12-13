@@ -9,6 +9,8 @@ import { FileView } from './components/file.js';
 import { SidePanel } from './components/side.js';
 import { Modals } from './components/modals.js';
 import { refreshTreeOnTurnEnd } from './workspace.js';
+import { offerImport } from './claude-code-import.js';
+import { ImportModal } from './components/import-chats.js';
 
 function Toast() {
   if (!S.toast) return null;
@@ -37,6 +39,7 @@ function App() {
     ${S.layout.right && html`<${SidePanel} />`}
   </div>
   <${Modals} />
+  <${ImportModal} />
   <${Toast} />`;
 }
 
@@ -50,4 +53,4 @@ if (!window.claude) {
   const { installMock } = await import('./mock.js');
   installMock();
 }
-init().then(refreshTreeOnTurnEnd).catch((e) => { console.error(e); root.textContent = `Failed to start: ${e.message}`; });
+init().then(refreshTreeOnTurnEnd).then(offerImport).catch((e) => { console.error(e); root.textContent = `Failed to start: ${e.message}`; });

@@ -1,12 +1,15 @@
-// Browser-style tab strip: chat tabs, file tabs, Side Ask toggle. The window
-// has no title bar, so the strip's empty space moves it; with Side Ask closed,
-// the system's window buttons sit over its right end.
+// Browser-style tab strip: chat tabs, file tabs, Side Ask toggle. On Windows
+// and Linux the window has no title bar, so the strip's empty space moves it;
+// with Side Ask closed, the system's window buttons sit over its right end.
 import { html, Icon, cx } from '../lib.js';
 import { S, newChat, closeTab, setLayout, update } from '../state.js';
 
+/** Fixed so the system's window buttons line up with it: WINDOW_CONTROLS.height in src/electron/main.ts is this minus the 1px bottom line. */
+const TAB_STRIP_HEIGHT = 'h-[43px]';
+
 export function TabBar() {
   return html`
-  <header class="drag-region bg-dark-surface-container-low border-b border-dark-outline-variant pl-3 flex items-stretch justify-between gap-2 shrink-0">
+  <header class="${TAB_STRIP_HEIGHT} drag-region bg-dark-surface-container-low border-b border-dark-outline-variant pl-3 flex items-stretch justify-between gap-2 shrink-0">
     <div class="no-drag flex items-end gap-1 min-w-0 overflow-x-auto pt-2" role="tablist" aria-label="Open tabs">
       ${!S.layout.left && html`
         <button type="button" aria-label="Show left sidebar" onClick=${() => setLayout({ left: true })}

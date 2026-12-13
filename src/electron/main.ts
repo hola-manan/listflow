@@ -13,6 +13,7 @@ import { adapters, antigravityAdapter } from '../adapters/index.js';
 import { Enterprise, type EnterpriseStatus } from '../enterprise/index.js';
 import { KeychainStateStorage } from './enterprise-storage.js';
 import * as ws from '../workspace/index.js';
+import { createClaudeCodeImport, type ClaudeCodeImport } from '../import/index.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // Lets tests keep their data out of the real app's: on Windows, Electron finds
@@ -24,10 +25,11 @@ const accessToMode: Record<Access, PermissionMode> = { read: 'plan', ask: 'defau
 // New chats never ask unless the folder says otherwise (decided 2026-12-13).
 const DEFAULT_ACCESS: Access = 'full';
 /**
- * No title bar or menu bar: Windows' own minimize / maximize / close (snap layouts included) sit over the
- * top-right corner, in the tab strip's colors, and the page leaves room for them (styles.css, `.clear-window-controls`).
- * Colors are the design tokens dark-surface-container-low and dark-on-surface-variant; the height is the tab strip's
- * without its 1px bottom line, so the line runs under the buttons too.
+ * On Windows and Linux there's no title bar or menu bar: the system's own minimize / maximize / close (Windows 11
+ * snap layouts included) sit over the top-right corner in the tab strip's colors, and the page leaves room for them
+ * (styles.css, `.clear-window-controls`). Colors are the design tokens dark-surface-container-low and
+ * dark-on-surface-variant; the height is the tab strip's (ui/src/components/tabs.js, TAB_STRIP_HEIGHT) without its
+ * 1px bottom line, so the line runs under the buttons too. Change them together.
  * macOS keeps its usual title bar.
  */
 const WINDOW_CONTROLS = { color: '#292A2D', symbolColor: '#BDC1C6', height: 42 };
@@ -57,6 +59,9 @@ const decryptKey = (s: Settings) => (s.apiKeyEnc && safeStorage.isEncryptionAvai
 
 let win: BrowserWindow | null = null;
 let engine: Engine;
+/** Bringing in Claude Code chats (once per user); made again with each engine. */
+let claudeCodeImport: ClaudeCodeImport;
+const claudeConfigDir = () => process.env.CLAUDE_CONFIG_DIR ?? path.join(app.getPath('home'), '.claude');
 /** Null when the enterprise layer is off: everything then runs as it always did. */
 let enterprise: Enterprise | null = null;
 
@@ -85,7 +90,11 @@ async function connectEnterprise() {
 /** With the enterprise layer on, every agent session is policy-checked and recorded. */
 const guarded = <A extends (typeof adapters)[number]>(adapter: A) => (enterprise ? enterprise.guard(adapter) : adapter);
 
+/** Whether replies get sorted at all: Antigravity installed, and (with the enterprise layer) the license allows it. */
+const isSortingOn = () => canSortReplies() && (enterprise?.hasStructurer() ?? true);
+
 async function startEngine() {
+  claudeCodeImport?.dispose();
   await engine?.stop();
   const s = readSettings();
   engine = new Engine(
@@ -108,6 +117,17 @@ async function startEngine() {
   );
   engine.on('*', (ev) => send('claude:event', ev));
   await engine.start();
+  claudeCodeImport = createClaudeCodeImport({
+    engine,
+    projectsDir: path.join(claudeConfigDir(), 'projects'),
+    tempDir: app.getPath('temp'),
+    // Resumed chats start with the access a new chat gets, within what the organization allows.
+    permissionMode: enterprise?.clampMode('claude', accessToMode[DEFAULT_ACCESS]) ?? accessToMode[DEFAULT_ACCESS],
+    canSort: isSortingOn,
+    onProgress: (progress) => send('claude:event', { type: 'import.progress', ...progress }),
+  });
+  // After startup, so sorting old replies never delays the window opening.
+  setTimeout(() => claudeCodeImport.resume(), 0);
 }
 
 function createWindow() {
@@ -203,7 +223,11 @@ handle('createChat', (opts: { model?: string; effort?: Effort; permissionMode?: 
   return engine.createChat({ cwd: p?.path ?? app.getPath('home'), ...opts, permissionMode });
 });
 handle('listChats', () => engine.listChats());
-handle('openChat', (chatId: string) => engine.openChat(chatId));
+handle('openChat', (chatId: string) => {
+  // An imported chat still waiting in "sort everything" sorts all its replies in order first.
+  claudeCodeImport.sortChatNow(chatId);
+  return engine.openChat(chatId);
+});
 handle('send', (chatId: string, text: string, attachments?: string[]) => engine.send(chatId, text, attachments));
 handle('sideAsk', (chatId: string, text: string) => engine.sideAsk(chatId, text));
 handle('resetSideAsk', (chatId: string) => engine.resetSideAsk(chatId));
@@ -225,6 +249,11 @@ handle('deleteChat', (chatId: string) => engine.deleteChat(chatId));
 handle('getTokens', (chatId: string) => engine.getTokens(chatId));
 handle('getExchanges', (chatId: string) => engine.getStore().readExchanges(chatId));
 
+// ── Claude Code chats (docs/spec.md, section 3) ──
+handle('getImportOffer', async () => ({ ...(await claudeCodeImport.offer()), canSort: isSortingOn(), progress: claudeCodeImport.progress() }));
+handle('importClaudeCodeChats', (opts: { isSortingAll?: unknown }) => claudeCodeImport.run({ isSortingAll: opts?.isSortingAll === true }));
+handle('declineImport', () => claudeCodeImport.decline());
+
 // ── enterprise (null / no-ops while the layer is off) ──
 handle('enterpriseSignIn', async () => {
   if (!enterprise) throw new Error('No organization server is set up.');
@@ -241,6 +270,7 @@ app.whenReady().then(async () => {
   createWindow();
 });
 app.on('window-all-closed', async () => {
+  claudeCodeImport?.dispose();
   await engine?.stop();
   // After the engine: closing its sessions records their end, and this sends what's queued.
   await enterprise?.close();

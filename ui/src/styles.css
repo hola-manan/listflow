@@ -89,7 +89,7 @@ details summary::-webkit-details-marker { display: none; }
 }
 .md-doc ul:has(> li > input[type='checkbox']) { list-style: none; padding-left: 0.25rem; }
 
-/* No title bar: the tab strip's empty space moves the window; anything clickable in it opts out. */
+/* On Windows and Linux there's no title bar: the tab strip's empty space moves the window; anything clickable in it opts out. */
 .drag-region { -webkit-app-region: drag; }
 .no-drag { -webkit-app-region: no-drag; }
 /*
@@ -98,7 +98,7 @@ details summary::-webkit-details-marker { display: none; }
  * same bottom line, holds them. Without the overlay (macOS, a browser) the env() values are missing, so
  * no room is taken and the band has no height or line.
  */
-.clear-window-controls { padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); }
+.clear-window-controls { padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + theme('spacing.2')); }
 .window-controls-band {
   height: calc(env(titlebar-area-height, 0px) + min(1px, env(titlebar-area-height, 0px)));
   border-bottom: min(1px, env(titlebar-area-height, 0px)) solid theme('colors.dark-outline-variant');

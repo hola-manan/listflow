@@ -21,7 +21,7 @@ Every reply is sorted; there is no switch and no per-reply "sort this" button. A
 
 - Up to the 20 newest unsorted replies per open, oldest first; the next open takes the next ones.
 - A sort that fails is tried twice in all, then the reply keeps its note. A sort cut off by quitting or a settings change doesn't count as a try.
-- One sort at a time per chat and two across all chats. The reply you just got goes ahead of older ones waiting in the same chat.
+- One sort at a time per chat and four across all chats (two before 2026-12-13; raised for importing Claude Code chats). The reply you just got goes ahead of older ones waiting in the same chat.
 - An older reply sorted late is shown only the open items of replies before it, so it can't settle questions asked after it.
 - A chat whose folder no longer exists isn't sorted.
 
@@ -64,6 +64,17 @@ Narration ("Let me read X…") is left out. Nothing is lost: **See original repl
 ### Privacy
 
 Sorting sends every finished turn to Google, including file contents and command output Claude saw. It is always on when `agy` is installed (decided 2026-12-13; it used to be opt-in). Opening an older chat sends its unsorted turns too (see the limits above). The sorter connects to Google (signs in and opens a conversation) as each turn begins, so it is ready when the turn ends; nothing from the turn is sent until then, and turns that end up unsorted send nothing. Secrets in the prompt and the tool output are masked only by a simple pattern match. Deleting a chat deletes the sorter's files for it.
+
+## 3. Bringing in your Claude Code chats (decided 2026-12-13)
+
+Listflow can show the chats you had with Claude Code before (or beside) Listflow, not only the ones started in it. It is offered once per user (per Listflow data folder): the first time the app starts and finds Claude Code chats on the computer, it asks.
+
+- **What comes in:** every Claude Code chat on this computer (`~/.claude/projects`). Chats Listflow already has (it runs Claude Code itself) are skipped, and so are chats in the system's temp folder (test runs). Chats from the claude.ai website or app aren't on the computer and aren't included.
+- **What a chat looks like:** each prompt you typed (or slash command you ran) starts a turn; Claude's notes, tool calls and their results, and its final reply follow, as in a Listflow chat. System messages, command output, compaction summaries and subagent work are left out. A background-task notice isn't a turn of its own: what Claude does after it joins the turn in progress. Prompts Claude never answered are left out.
+- **Title and folder:** the title you gave the chat in Claude Code (`/rename`), else Claude Code's own title, else the first prompt; its folder, and its dates. They appear in Recent lists.
+- **Keep going:** sending a message in an imported chat resumes that Claude Code session in its folder, as `claude --resume` would. New imported chats get the default permission level (Full access).
+- **Sorting:** you choose when accepting: sort every reply now, or leave them to be sorted as each chat is opened (as older replies are). Sorting everything sends every imported turn to Google (see Privacy). Replies of one chat are sorted in order (each one needs the open items before it); different chats sort side by side, up to four replies at a time. A reply you just got in a live chat never waits for imported ones: older replies use at most three of the four places. Opening an imported chat that is still waiting sorts all its replies first, in order. If sorting is turned off meanwhile (organization license), the rest waits ("Sorting paused") and carries on at a later start once it's back; nothing counts as failed. Progress shows in the left rail; quitting pauses it and the next start carries on.
+- **Once:** after you import or decline, Listflow doesn't ask again. Closing the question without answering asks again at the next start. Chats imported and then deleted in Listflow aren't brought back.
 
 ## Enterprise layer (optional)
 
