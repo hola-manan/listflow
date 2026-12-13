@@ -26,6 +26,8 @@ const app = await electron.launch({
     LISTFLOW_UPSTREAM: mock.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
     // Claude Code's own folder in the temp dir too: the test's chats stay out of ~/.claude, and the app finds no chats to offer importing.
     CLAUDE_CONFIG_DIR: path.join(tmp, 'claude-config'),
+    // The fake agy, so Side Ask and sorting never reach the real Antigravity.
+    LISTFLOW_AGY_COMMAND: JSON.stringify([process.execPath, path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agy.mjs')]),
   },
 });
 const win = await app.firstWindow();

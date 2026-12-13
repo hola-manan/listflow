@@ -117,7 +117,41 @@ export interface ChatInfo {
   sessionId?: string;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Each agent this chat has run on before its current one: that agent's session (resumed when the
+   * chat goes back to it), its model and mode, and how many of the chat's stored events it had seen.
+   */
+  agentHistory?: Record<string, AgentStint>;
+  /**
+   * The chat's stored events from this index on were never seen by its current agent: they go with
+   * the next prompt as a transcript (src/core/handoff.ts). Cleared once a turn with them succeeds.
+   */
+  handoffFrom?: number;
+  /** Set while the chat runs on another agent because its own agent hit a usage limit. */
+  failover?: FailoverState;
 }
+
+export interface AgentStint {
+  sessionId?: string;
+  model?: string;
+  permissionMode?: PermissionMode;
+  /** How many of the chat's stored events this agent had seen when the chat left it. */
+  seenEvents: number;
+}
+
+export interface FailoverState {
+  /** The agent that hit its limit, and that the chat goes back to once the limit resets. */
+  from: string;
+  at: string;
+  /** What the agent said, e.g. "You've hit your limit · resets 3pm". */
+  message: string;
+  /** ISO time the limit resets, when the agent said. */
+  resetsAt?: string;
+}
+
+/** Why an agent stopped: it hit a usage or rate limit, or ran out of credits. */
+export type AgentLimitKind = 'usage' | 'rate' | 'billing';
+export type AgentSwitchReason = 'limit' | 'limit_reset' | 'manual';
 
 interface Base {
   seq: number;
@@ -135,12 +169,20 @@ export type AgentEvent =
   | { type: 'tool.result'; toolUseId: string; content: unknown; isError: boolean; subagent: boolean }
   | { type: 'turn.end'; ok: boolean; resultText: string; usage: TokenUsage | null; cumulativeCostUsd: number | null; durationMs: number; numTurns: number; raw: unknown }
   | { type: 'error'; message: string; where: string }
+  /** The agent can't go on because of a usage or rate limit (or credits). Sent before the turn's turn.end. */
+  | { type: 'agent.limit'; kind: AgentLimitKind; message: string; resetsAt?: string }
   | { type: 'agent.other'; agentType: string; raw: unknown };
 
 export type CoreEvent = Base &
   (
     | Exclude<AgentEvent, { type: 'turn.end' }>
-    | { type: 'turn.start'; turnId: string; text: string; originalText: string; attachments: string[] }
+    | {
+        type: 'turn.start'; turnId: string; text: string; originalText: string; attachments: string[];
+        /** The prompt carried the chat's earlier events as a transcript (the agent hadn't seen them). */
+        handoff?: { fromAgent?: string; events: number };
+        /** This turn retries an earlier one on another agent (after a usage limit). */
+        retryOf?: string;
+      }
     | { type: 'turn.end'; turnId: string; ok: boolean; resultText: string; usage: TokenUsage; costUsd: number; durationMs: number; numTurns: number; files: FileChange[]; raw: unknown }
     | { type: 'reply.structured'; reply: StructuredReply }
     | { type: 'permission.request'; requestId: string; toolName: string; input: unknown; title?: string; /** Plan approval: the plan, found in the turn. */ plan?: string }
@@ -150,6 +192,18 @@ export type CoreEvent = Base &
     | { type: 'processor.output'; processor: string; data: unknown }
     | { type: 'status'; state: 'idle' | 'running' | 'closed' }
     | { type: 'chat.updated'; chat: ChatInfo }
+    | {
+        /** The chat moved to another agent. A notice for the user; the chat's info follows in chat.updated. */
+        type: 'agent.switched'; from: string; to: string; reason: AgentSwitchReason;
+        /** For a limit: what the agent said, and when the limit resets if it said. */
+        message?: string; resetsAt?: string;
+        /** The chat's mode on the new agent (may be lower than before, when the policy or the agent allows less). */
+        permissionMode: PermissionMode;
+        /** The mode the user had picked, when the new agent runs at a lower one. */
+        requestedPermissionMode?: PermissionMode;
+        /** The turn that hit the limit is being retried on the new agent. */
+        isRetrying: boolean;
+      }
   );
 
 export type CoreEventType = CoreEvent['type'];
@@ -179,4 +233,20 @@ export interface EngineSettings {
   claudeExecutable?: string;
   /** Claude Code's plans folder (CLAUDE_CONFIG_DIR/plans when that's set). Defaults to ~/.claude/plans. */
   plansDir?: string;
+  /** Moving a chat to another agent when its own hits a usage limit. Left out: no automatic switch. */
+  failover?: FailoverSettings;
+  /**
+   * The mode a chat runs at on `agent` when it moves there wanting `mode` (e.g. the organization's policy
+   * allows less on that agent). Default: `mode`.
+   */
+  permissionModeFor?: (agent: string, mode: PermissionMode) => PermissionMode;
+}
+
+export interface FailoverSettings {
+  /** The agent to move to (an adapter id, e.g. 'antigravity'). */
+  to: string;
+  /** Read on every limit, so a settings change applies at once. Default: on. */
+  isEnabled?: () => boolean;
+  /** Move the chat back to its own agent on the first message after the limit resets. Default: on. */
+  switchBack?: () => boolean;
 }

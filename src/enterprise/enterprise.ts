@@ -154,12 +154,13 @@ export class Enterprise implements SessionGate {
   }
 
   /**
-   * Why the policy refuses a chat with this change (model or mode), or undefined. Checked before the
+   * Why the policy refuses a chat with this change (agent, model or mode), or undefined. Checked before the
    * engine stores the change. No policy yet (signed out): nothing to refuse, the next start checks it.
    */
-  chatRefusal(chat: Pick<ChatInfo, 'agent' | 'cwd' | 'model' | 'permissionMode' | 'kind'>, change: Partial<Pick<ChatInfo, 'model' | 'permissionMode'>>): string | undefined {
+  chatRefusal(chat: Pick<ChatInfo, 'agent' | 'cwd' | 'model' | 'permissionMode' | 'kind'>, change: Partial<Pick<ChatInfo, 'agent' | 'model' | 'permissionMode'>>): string | undefined {
     if (!(this.client.signedIn && this.client.entitlements)) return undefined;
-    const reasons = this.refusals(describeSession(chat.agent, { ...chat, ...change, readOnly: chat.kind === 'side' }));
+    const { agent = chat.agent, ...rest } = change;
+    const reasons = this.refusals(describeSession(agent, { ...chat, ...rest, readOnly: chat.kind === 'side' }));
     return reasons.length ? reasons.join(' ') : undefined;
   }
 

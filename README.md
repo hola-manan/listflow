@@ -22,10 +22,13 @@ that goes in or out is yours to process. What it shows and why: `docs/spec.md`.
 
 ## Run it
 
-You need Node 20+ and git. For Side Ask on Antigravity and for sorted replies,
-have the Antigravity CLI (`agy`) on your PATH and signed in when the app
-starts. Without it, Side Ask runs on a read-only fork of the Claude session
-instead, and replies stay as a plain split list.
+You need Node 20+ and git. For Side Ask on Antigravity, sorted replies and
+switching to Antigravity when Claude hits its limit, have the Antigravity CLI
+(`agy`) on your PATH and signed in when the app starts. Without it, Side Ask
+runs on a read-only fork of the Claude session instead, replies stay as a plain
+split list, and a chat that hits Claude's limit just stops with the error.
+To use an agy that isn't on your PATH, set `LISTFLOW_AGY_COMMAND` to its path
+(or a JSON array, such as `["node", "test/fake-agy.mjs"]` for the test fake).
 
 ```bash
 npm install
@@ -55,7 +58,9 @@ npm run test:app     # drives the real app window (Linux: prefix with xvfb-run -
 | **Sorted replies** | When a turn ends, its reply shows straight away as a split list. Antigravity then reads the whole turn (prompt, notes between steps, tool calls, their results, final reply) and the reply switches to categories: **Needs you**, **What it built**, **Findings** (discoveries folded), **What's next**, **Bugs & fixes** (its own fixed mistakes folded to a count). Each item quotes the turn; a quote not found word for word is labelled. **See original reply** is always at the bottom. Every reply is sorted whenever agy is installed; replies that finished unsorted (or whose sort failed) are sorted when you open their chat. Sorting sends each turn to Google. |
 | **Importance sliders** | One per category in every reply, 1–5. They apply forward only: moving one changes that reply, and the value becomes the default for replies after it; earlier replies keep theirs. The whole-chat view shows and sets the current defaults. Items without a score always show. |
 | **Whole chat** | Switch at the top of a chat: everything built and found so far, plus the questions and next steps no later turn has settled. |
-| **Composer** | Attach files from the connected folder, pick model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
+| **Agents** | Pick Claude Code or Antigravity per chat in the composer's agent menu. The new agent gets the chat so far as a transcript; going back to one the chat ran on before resumes its own session, model and permissions, and it gets only what happened while it was away. |
+| **Switch at Claude's limit** | When Claude Code stops at its usage limit, a rate limit (after Claude Code's own retries) or out of credits, the chat moves to Antigravity with the chat so far and your cut-off request runs again there. A note in the chat says why and when Claude's limit resets. While Claude is known to be at its limit, other chats start on Antigravity without trying Claude first. Your first message after the reset time moves the chat back to Claude. Both are on by default and can be turned off in ⚙ Settings (`autoSwitchToAgy`, `switchBackToClaude` in `settings.json`). Moving sends the chat to Google. |
+| **Composer** | Attach files from the connected folder, pick agent, model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
 | **Permission card** | In Read + Edit, Ask before shell or Read-only mode, when Claude wants to run a command or edit a file, you get Allow / Always allow / Deny, right in the chat. |
 | **Question and plan cards** | When Claude asks mid-task (`AskUserQuestion`), pick an option, type your own, or Skip; your answer goes back to Claude. When it asks to approve a plan (`ExitPlanMode`), read the plan, then Approve or Keep planning with feedback. Only you answer these, in every permission mode. |
 | **Side Ask** | Off-record questions in the right drawer, answered by Antigravity (`agy`). Its first question carries the chat's whole transcript (prompts, replies, tool calls and results); follow-ups carry only what the chat added since. It runs read-only, and nothing goes back into the chat. |
@@ -123,7 +128,7 @@ Listflow can run under a company's enterprise server (`../../enterprise-layer`; 
 When it's on (all in `src/enterprise/`, which wraps the agent adapters; the engine and Claude Code run as before):
 - **Sign-in:** Settings, Organization. A short code, confirmed in the browser with the company's single sign-on. The refresh token is encrypted with your OS keychain in `enterprise-state.json` in the user-data folder.
 - **Policy before each agent session:** the server checks the agent, model, permission level, repository and limits on the first message of each session (main chats, Side Ask and the sorter). A refused session never starts the agent, and the turn ends with the reason. Later turns re-check the cached policy, so policy changes and sign-out apply from the next message. The permission picker only offers the levels the policy allows, and new chats start at the most it allows.
-- **Policy before each command:** a Claude Code `PreToolUse` hook checks every shell command against the policy's blocked commands, in every permission mode including Full access. Antigravity always runs read-only in Listflow, so it can't run commands.
+- **Policy before each command:** a Claude Code `PreToolUse` hook checks every shell command against the policy's blocked commands, in every permission mode including Full access. Antigravity has no such hook, so under the enterprise layer it runs no commands at all (`command(*)` is denied, and Full access runs as Read + Edit). A chat that moves to Antigravity, by hand or at Claude's limit, goes through the same session check, at the most the policy allows for Antigravity.
 - **Reply sorting is licensed:** the structurer runs only when the license includes `structurer` (and the org's admin hasn't switched it off).
 - **What's sent:** session details only: who signed in, each session's agent, model, permission level, repository id (`host/owner/name` from the git remote, or `local/<folder>`) and outcome, permission and model changes, and per-turn tokens, cost and duration. Never prompts, replies, commands, file paths or file contents, whatever the org's prompt-capture setting is. Token counts leave out cache reads, so a daily token budget measures new work.
 
@@ -134,13 +139,15 @@ Where this departs from the layer's integration guide, and why:
 
 Limits: the server URL comes from an environment variable or the user's own `settings.json`, so a user can remove it and switch the layer off; IT-managed config that users can't change (registry, macOS profile) isn't done. A turn is refused when the session is refused, so a daily token budget or the concurrent-session limit stops new sessions, not turns in a running one.
 
-## Antigravity (Side Ask)
+## Antigravity
 
 `src/adapters/antigravity.ts` runs `agy --input-format stream-json
---output-format stream-json -p ""`: one process per side thread, one turn per
-stdin line, so follow-ups keep the conversation. agy can't fork a Claude
-session, so the engine sends the main chat as a transcript
-(`src/core/side-context.ts`). The transcript goes through your processors'
+--output-format stream-json -p ""`: one process per chat or side thread, one
+turn per stdin line, so follow-ups keep the conversation. It runs Side Ask, the
+reply sorter, and main chats (picked by hand, or after Claude's limit). agy
+can't fork a Claude session, so the engine sends the main chat as a transcript
+(`src/core/side-context.ts` for Side Ask, `src/core/handoff.ts` when a chat
+moves to another agent). The transcript goes through your processors'
 `onPrompt` first, so `redact-secrets` runs over it. That only masks key
 patterns (`sk-…`, `AKIA…`). Everything else the main agent saw goes to Google,
 including the full output of every file read and command.
@@ -151,13 +158,44 @@ transcript is saved to `chats/<sideChatId>/main-chat-*.md`; agy is told to read
 that file for anything left out.
 
 agy has no live permission prompts here, so permissions are fixed per process
-with deny rules in `--settings`. Side Ask denies `write_file(*)`, `command(*)`,
-`mcp(*)` and `execute_url(*)` (checked against agy 1.5.8: new files, edits
-of existing files, deletes and commands are all refused). File reads and web
+with deny rules in `--settings`. Side Ask, Read-only and Ask before shell deny
+`write_file(*)`, `command(*)`, `mcp(*)` and `execute_url(*)` (checked against
+agy 1.5.8: new files, edits of existing files, deletes and commands are all
+refused), so in Ask before shell Antigravity can only read. Read + Edit runs
+`--mode accept-edits` and denies commands, MCP and URLs. Full access runs
+`--dangerously-skip-permissions` with no deny rules. File reads and web
 searches still work. agy applies deny rules before any allow rules you have.
 agy sometimes fails to open a conversation ("empty conversation id"), and the
 adapter retries that up to twice. Each answer can take 20–40 s, which is mostly
 agy starting up.
+
+### How the switch at Claude's limit works
+
+- **Spotting the limit** (`src/adapters/claude-limits.ts`): the assistant
+  message Claude Code writes in place of a reply carries `error: 'rate_limit'`
+  or `'billing_error'`; its text is matched against the SDK's own list of usage
+  limit messages (`USAGE_LIMIT_ERROR_PREFIXES`) for older versions; the reset
+  time comes from the SDK's `rate_limit_event`. Overloaded servers (529) aren't
+  limits: Claude Code retries those. The adapter emits `agent.limit`.
+- **Moving** (`src/core/engine.ts`): when a main chat's turn ends at a limit,
+  the engine closes the Claude session, points the chat at Antigravity, emits
+  `agent.switched` and sends the cut-off request again (`turn.start.retryOf`)
+  with the chat so far. The cut-off reply isn't sorted. A usage limit with a
+  reset time is remembered (store state `agent-limits`), so other chats go to
+  Antigravity first until then.
+- **Going back**: the first message after the reset time moves the chat back
+  to Claude, which resumes its own session with a transcript of what
+  Antigravity did meanwhile. A limit with no reset time (an API rate limit) is
+  not remembered and the chat stays on Antigravity; pick Claude in the agent
+  menu to go back.
+- **Permissions**: each agent keeps the chat's mode it had there. Under the
+  enterprise layer, Antigravity never runs above what the policy allows it
+  (never Full access); the note in the chat says so.
+
+Tested with the fake agy (`test/fake-agy.mjs`), a scripted stand-in for Claude
+that reports a usage limit with a reset time, and the real Claude Code runtime
+against a fake API that answers 429 (`test/failover.test.mjs`). Not tested
+against the real `agy` or a real claude.ai plan limit.
 
 ## Adding Codex or Cursor later
 
@@ -184,7 +222,8 @@ their permissions set before they start.
   and chats. You can turn traffic capture off in ⚙.
 - **Side Ask sends the chat to Google:** with agy installed, every side
   question sends the main chat's transcript (prompts, replies, tool inputs and
-  outputs, including file contents) to Antigravity.
+  outputs, including file contents) to Antigravity. So does moving a chat to
+  Antigravity, by hand or when Claude hits its limit (turn that off in ⚙).
 - **Distribution:** before sharing the app, use API-key-only sign-in.
   Anthropic doesn't allow third-party apps to offer claude.ai login unless
   approved. If you package it with electron-builder, unpack the SDK from the

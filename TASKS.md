@@ -58,7 +58,8 @@ Follow-ups:
 
 ## 5. Tech debt
 
-- [ ] The Electron UI test (`npm run test:app`) runs the real `agy`, so its two Side Ask steps fail (they expect the fake's "Side answer: yes."), and sorting in that test goes to real Antigravity. Add a way for the app to use `test/fake-agy.mjs` (e.g. an env var read in `src/adapters/index.ts`). Since 2026-12-13 the test keeps its data in a temp folder (`LISTFLOW_USER_DATA`); before that it wrote to the real app data on Windows.
+- [ ] The Electron UI test (`npm run test:app`) now passes `LISTFLOW_AGY_COMMAND` so the app runs `test/fake-agy.mjs` instead of the real `agy` (2026-12-13, not run yet: Electron couldn't run where it was written). Run it once and tick this. Since 2026-12-13 the test keeps its data in a temp folder (`LISTFLOW_USER_DATA`); before that it wrote to the real app data on Windows.
+- [ ] Try the switch at Claude's limit against the real `agy` and a real claude.ai plan limit (only fakes so far: `test/failover.test.mjs`). Check that agy honours the deny rules in Read + Edit, and how its own usage limit shows (the adapter doesn't detect agy limits; a chat on agy that hits one just stops with agy's error).
 - [ ] `send()` can double-send if called twice quickly (pre-existing race in `src/core/engine.ts`).
 - [ ] Make `npm test` strip inherited `CLAUDE*` env vars itself. Running from inside a Claude Code session makes nested Claude report "Not logged in".
 - [ ] First `npm run dev` exited with code 4 after "Downloading Electron binary…" and no logs. `npx electron .` worked. Find out why.

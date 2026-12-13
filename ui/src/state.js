@@ -37,7 +37,7 @@ export const update = () => {
   requestAnimationFrame(() => { queued = false; renderFn(); });
 };
 
-const newChatState = (info) => ({ info, turns: [], status: 'idle', permissions: [], error: null });
+const newChatState = (info) => ({ info, turns: [], switches: [], status: 'idle', permissions: [], error: null });
 
 const curTurn = (c) => c.turns.at(-1);
 
@@ -45,7 +45,7 @@ const curTurn = (c) => c.turns.at(-1);
 function reduce(c, ev) {
   switch (ev.type) {
     case 'turn.start':
-      c.turns.push({ turnId: ev.turnId, prompt: ev.originalText, attachments: ev.attachments ?? [], live: '', texts: [], tools: [], subagentTools: 0, running: true, reply: null, end: null, errors: [] });
+      c.turns.push({ turnId: ev.turnId, retryOf: ev.retryOf, prompt: ev.originalText, attachments: ev.attachments ?? [], live: '', texts: [], tools: [], subagentTools: 0, running: true, reply: null, end: null, errors: [] });
       c.status = 'running';
       break;
     case 'assistant.delta': {
@@ -100,6 +100,9 @@ function reduce(c, ev) {
       break;
     case 'chat.updated':
       c.info = ev.chat;
+      break;
+    case 'agent.switched': // shown before the turn that comes next
+      (c.switches ??= []).push({ ...ev, beforeTurn: c.turns.length });
       break;
   }
 }
@@ -254,6 +257,14 @@ export async function setChatOption(key, value) {
   const fn = { model: 'setModel', effort: 'setEffort', permissionMode: 'setPermissionMode' }[key];
   // Refused (e.g. by the organization's policy): show the setting the chat really has.
   try { await api()[fn](c.info.chatId, value); } catch (e) { c.info = { ...c.info, [key]: before }; update(); toast(e.message); }
+}
+
+/** Move the active chat to another agent. Refused (still replying, or the organization's policy): it stays put. */
+export async function setChatAgent(agent) {
+  const c = activeChat();
+  if (!c || c.info.agent === agent) return;
+  if (c.status === 'running') return toast('This chat is still replying. Stop it or wait, then switch.', 'info');
+  try { c.info = await api().setAgent(c.info.chatId, agent); update(); } catch (e) { toast(e.message); }
 }
 
 // ── importance (forward only: docs/spec.md, Filtering) ──

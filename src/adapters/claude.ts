@@ -7,6 +7,7 @@ import type { AgentAdapter, AgentSession, AgentSink, AgentStartOptions } from '.
 import { usageFrom } from '../core/proxy.js';
 import { toPermissionResult, UNANSWERED_CAPABILITY } from './claude-permissions.js';
 import { commandCheckHooks } from './command-hook.js';
+import { limitFromAssistant, limitFromResult, type RateLimitInfo } from './claude-limits.js';
 import type { Effort, PermissionMode } from '../core/types.js';
 
 const READ_ONLY_DISALLOWED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'mcp__*'];
@@ -40,6 +41,10 @@ class ClaudeSession implements AgentSession {
   private closed = false;
   /** Protocol features this Claude Code advertises in its init message. */
   private capabilities: string[] = [];
+  /** The newest claude.ai plan limit info (says when a limit resets). */
+  private rateLimit: RateLimitInfo | undefined;
+  /** A limit was already reported this turn. */
+  private isLimitReported = false;
 
   constructor(opts: AgentStartOptions, private sink: AgentSink) {
     const env = { ...opts.env };
@@ -116,8 +121,13 @@ class ClaudeSession implements AgentSession {
         if (kind) emit({ type: 'assistant.delta', kind, text: d.text ?? d.thinking ?? d.partial_json ?? '', blockIndex: e.index, subagent: sub });
         return;
       }
+      case 'rate_limit_event':
+        this.rateLimit = (m as { rate_limit_info?: RateLimitInfo }).rate_limit_info;
+        emit({ type: 'agent.other', agentType: m.type, raw: m });
+        return;
       case 'assistant': {
         const msg = m.message as any;
+        if (!sub) this.reportLimit(limitFromAssistant(m as { error?: string; message?: { content?: unknown } }, this.rateLimit));
         emit({ type: 'assistant.message', messageId: msg.id, model: msg.model, content: msg.content ?? [], usage: usageFrom(msg.usage), subagent: sub, raw: m });
         for (const b of msg.content ?? []) {
           if (b.type === 'tool_use' || b.type === 'server_tool_use' || b.type === 'mcp_tool_use') {
@@ -135,6 +145,8 @@ class ClaudeSession implements AgentSession {
       }
       case 'result': {
         const r = m as any;
+        this.reportLimit(limitFromResult(r, this.rateLimit));
+        this.isLimitReported = false;
         emit({
           type: 'turn.end', ok: !r.is_error, resultText: r.subtype === 'success' ? r.result : (r.errors?.join('\n') ?? r.subtype),
           usage: usageFrom(r.usage), cumulativeCostUsd: r.total_cost_usd ?? null, durationMs: r.duration_ms, numTurns: r.num_turns, raw: m,
@@ -144,6 +156,13 @@ class ClaudeSession implements AgentSession {
       default:
         emit({ type: 'agent.other', agentType: m.type, raw: m });
     }
+  }
+
+  /** Once per turn, before its turn.end: the engine may move the chat to another agent. */
+  private reportLimit(limit: ReturnType<typeof limitFromAssistant>) {
+    if (!limit || this.isLimitReported) return;
+    this.isLimitReported = true;
+    this.sink.emit({ type: 'agent.limit', ...limit });
   }
 }
 

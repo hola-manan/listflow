@@ -151,7 +151,7 @@ export function installMock() {
     async getAppState() {
       return {
         settings: { ...settings }, project, recentRepos: [{ url: project.git.url, provider: 'github', branch: 'main', name: 'you/acme-api' }, { url: 'https://github.com/you/worker-pool.git', provider: 'github', branch: 'feat/ws-lock', name: 'you/worker-pool' }],
-        agents: [{ id: 'claude', label: 'Claude Code', models: [{ id: 'opus', label: 'Opus', note: 'Most capable' }, { id: 'sonnet', label: 'Sonnet', note: 'Fast and capable' }, { id: 'haiku', label: 'Haiku', note: 'Fastest' }], capabilities: { efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } }],
+        agents: [{ id: 'claude', label: 'Claude Code', models: [{ id: 'opus', label: 'Opus', note: 'Most capable' }, { id: 'sonnet', label: 'Sonnet', note: 'Fast and capable' }, { id: 'haiku', label: 'Haiku', note: 'Fastest' }], capabilities: { efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } }, { id: 'antigravity', label: 'Antigravity', models: [], capabilities: { efforts: ['low', 'medium', 'high'] } }],
         chats: Object.values(chats).filter((c) => c.kind === 'chat'),
       };
     },
@@ -179,6 +179,7 @@ export function installMock() {
     async respondPermission(id, requestId) { const p = chats[id]?.pending; if (p?.requestId === requestId) { chats[id].pending = null; p.r(); } },
     async setPermissionMode(id, m) { chats[id].permissionMode = m; },
     async setModel(id, m) { chats[id].model = m; },
+    async setAgent(id, agent) { chats[id].agent = agent; return chatInfo(chats[id]); },
     async setEffort(id, e) { chats[id].effort = e; },
     async renameChat(id, t) { chats[id].title = t; },
     async closeChat() {},

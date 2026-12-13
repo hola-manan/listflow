@@ -50,6 +50,10 @@ interface Settings {
   userName?: string;
   /** The organization's enterprise server. Left out (and no LISTFLOW_ENTERPRISE_URL): the enterprise layer is off. */
   enterpriseUrl?: string;
+  /** Move a chat to Antigravity when Claude hits its usage limit. Default: on. */
+  autoSwitchToAgy?: boolean;
+  /** Move it back to Claude on the first message after the limit resets. Default: on. */
+  switchBackToClaude?: boolean;
 }
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -105,6 +109,14 @@ async function startEngine() {
       upstream: process.env.LISTFLOW_UPSTREAM,
       claudeExecutable: process.env.LISTFLOW_CLAUDE_EXECUTABLE,
       plansDir: process.env.CLAUDE_CONFIG_DIR ? path.join(process.env.CLAUDE_CONFIG_DIR, 'plans') : undefined,
+      // Claude at its usage limit: the chat goes on in Antigravity (decided 2026-12-13; Settings can turn it off).
+      failover: {
+        to: antigravityAdapter.id,
+        isEnabled: () => readSettings().autoSwitchToAgy ?? true,
+        switchBack: () => readSettings().switchBackToClaude ?? true,
+      },
+      // A chat moving to another agent: the organization may allow less there (Antigravity never gets Full access).
+      permissionModeFor: (agent, mode) => enterprise?.clampMode(agent, mode) ?? mode,
     },
     createProcessors({
       // Every main-chat reply is sorted whenever Antigravity is installed (no opt-in: decided 2026-12-13).
@@ -155,6 +167,7 @@ handle('getAppState', () => {
   return {
     settings: {
       hasApiKey: !!s.apiKeyEnc || !!process.env.ANTHROPIC_API_KEY, userName: s.userName ?? '', captureTraffic: s.captureTraffic ?? true,
+      autoSwitchToAgy: s.autoSwitchToAgy ?? true, switchBackToClaude: s.switchBackToClaude ?? true,
     },
     project: project(),
     recentRepos: recentRepos(),
@@ -163,9 +176,13 @@ handle('getAppState', () => {
     enterprise: enterprise?.status() ?? null,
   };
 });
-handle('saveSettings', async (patch: { apiKey?: string; userName?: string; captureTraffic?: boolean }) => {
-  const { apiKey, userName, captureTraffic } = patch;
-  const s: Settings = { ...readSettings(), ...(userName !== undefined ? { userName } : {}), ...(captureTraffic !== undefined ? { captureTraffic } : {}) };
+handle('saveSettings', async (patch: { apiKey?: string; userName?: string; captureTraffic?: boolean; autoSwitchToAgy?: boolean; switchBackToClaude?: boolean }) => {
+  const { apiKey, userName, captureTraffic, autoSwitchToAgy, switchBackToClaude } = patch;
+  const s: Settings = {
+    ...readSettings(), ...(userName !== undefined ? { userName } : {}), ...(captureTraffic !== undefined ? { captureTraffic } : {}),
+    // Read on every limit: no restart needed.
+    ...(autoSwitchToAgy !== undefined ? { autoSwitchToAgy } : {}), ...(switchBackToClaude !== undefined ? { switchBackToClaude } : {}),
+  };
   if (apiKey !== undefined) {
     if (!apiKey) delete s.apiKeyEnc;
     else if (safeStorage.isEncryptionAvailable()) s.apiKeyEnc = safeStorage.encryptString(apiKey).toString('base64');
@@ -235,7 +252,7 @@ handle('interrupt', (chatId: string) => engine.interrupt(chatId));
 handle('respondPermission', (chatId: string, requestId: string, decision: unknown, extra?: unknown) =>
   engine.respondPermission(chatId, requestId, permissionInput(decision, extra)));
 /** With the enterprise layer on, a change the policy refuses is refused before the engine stores it. */
-const refuseChange = (chatId: string, change: { model?: string; permissionMode?: PermissionMode }) => {
+const refuseChange = (chatId: string, change: { agent?: string; model?: string; permissionMode?: PermissionMode }) => {
   const chat = engine.getStore().getChat(chatId);
   const refusal = chat && enterprise?.chatRefusal(chat, change);
   if (refusal) throw new Error(refusal);
@@ -243,6 +260,14 @@ const refuseChange = (chatId: string, change: { model?: string; permissionMode?:
 handle('setPermissionMode', (chatId: string, m: PermissionMode) => { refuseChange(chatId, { permissionMode: m }); return engine.setPermissionMode(chatId, m); });
 handle('setModel', (chatId: string, m?: string) => { refuseChange(chatId, { model: m }); return engine.setModel(chatId, m); });
 handle('setEffort', (chatId: string, e: Effort) => engine.setEffort(chatId, e));
+handle('setAgent', (chatId: string, agent: string) => {
+  const chat = engine.getStore().getChat(chatId);
+  if (!chat) throw new Error(`Unknown chat ${chatId}`);
+  // The mode the engine will pick there (see Engine.setAgent), checked against the policy before anything moves.
+  const wanted = chat.agentHistory?.[agent]?.permissionMode ?? chat.permissionMode;
+  refuseChange(chatId, { agent, model: chat.agentHistory?.[agent]?.model, permissionMode: enterprise?.clampMode(agent, wanted) ?? wanted });
+  return engine.setAgent(chatId, agent);
+});
 handle('renameChat', (chatId: string, title: string) => engine.renameChat(chatId, title));
 handle('closeChat', (chatId: string) => engine.closeChat(chatId));
 handle('deleteChat', (chatId: string) => engine.deleteChat(chatId));

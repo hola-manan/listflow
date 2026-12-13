@@ -10,7 +10,7 @@ these methods (all return promises) and listens for events. In a plain browser
 | Method | |
 |---|---|
 | `getAppState()` | `{ settings, project, recentRepos, agents, chats, enterprise }`. `enterprise` is `null` when the enterprise layer is off, else `{ serverUrl, isSignedIn, user?, org?, licenseState?, hasStructurer, allowedPermissionModes, signIn?: { userCode, url }, problem? }` |
-| `saveSettings({ apiKey?, userName?, captureTraffic? })` | API key is encrypted with your OS keychain |
+| `saveSettings({ apiKey?, userName?, captureTraffic?, autoSwitchToAgy?, switchBackToClaude? })` | API key is encrypted with your OS keychain. `autoSwitchToAgy` (default on): move a chat to Antigravity when Claude hits its limit. `switchBackToClaude` (default on): move it back on the first message after the limit resets. Both apply from the next turn, without restarting agents |
 | `enterpriseSignIn()` | Device-flow sign-in to the organization: opens the browser and resolves once approved there (the code arrives in `enterprise.status`). Rejects with `aborted` after `enterpriseCancelSignIn()` |
 | `enterpriseCancelSignIn()`, `enterpriseSignOut()` | |
 
@@ -36,6 +36,7 @@ these methods (all return promises) and listens for events. In a plain browser
 | `interrupt(chatId)` | stop the current turn |
 | `respondPermission(chatId, requestId, 'allow' \| 'allow_always' \| 'deny', extra?)` | `extra` for a question card: `{ answers: { [question]: answer }, annotations?: { [question]: { unanswered: 'skipped' } } }` (skipped answers are `'[No preference]'`); for plan feedback: deny with `{ message }` |
 | `setModel(chatId, id?)`, `setEffort(chatId, 'low'…'max')`, `setPermissionMode(chatId, mode)` | mode: `'default' \| 'acceptEdits' \| 'plan' \| 'bypassPermissions'` |
+| `setAgent(chatId, agentId)` | move a main chat to another agent (`'claude'`, `'antigravity'`) → `ChatInfo`. Rejects while it's replying, or when the organization's policy refuses that agent. The new agent gets the chat so far with the next message; an agent the chat ran on before resumes its session, model and mode |
 | `renameChat`, `closeChat`, `deleteChat`, `listChats`, `getTokens(chatId)`, `getExchanges(chatId)` | |
 
 **Claude Code chats** (offered once per user: docs/spec.md, section 3)
@@ -52,7 +53,7 @@ Every event has `type, seq, at, chatId, sessionId`.
 | type | fields |
 |---|---|
 | `chat.updated` | `chat` (ChatInfo) |
-| `turn.start` | `turnId, text` (as sent), `originalText`, `attachments` |
+| `turn.start` | `turnId, text` (as sent), `originalText`, `attachments`, `handoff?: { fromAgent?, events }` (the prompt carried a transcript of that many events the agent missed), `retryOf?` (the turn id of a request cut off by a limit, sent again on the new agent) |
 | `assistant.delta` | `kind: 'text'\|'thinking'\|'tool_input', text, blockIndex, subagent` |
 | `assistant.message` | `messageId, model, content[], usage, subagent` |
 | `tool.call` / `tool.result` | `toolUseId, name, input` / `toolUseId, content, isError` |
@@ -63,11 +64,15 @@ Every event has `type, seq, at, chatId, sessionId`.
 | `tokens.update` | `turn, session` (TokenUsage), `sessionCostUsd` |
 | `api.exchange` | `exchange: { request, response, rawStream?, usage, model, … }` |
 | `processor.output` | `processor, data` |
+| `agent.limit` | `kind: 'usage'\|'rate'\|'billing', message, resetsAt?` (ISO). The agent stopped at a limit; arrives before that turn's `turn.end` |
+| `agent.switched` | `from, to, reason: 'limit'\|'limit_reset'\|'manual', message?, resetsAt?, permissionMode` (what the new agent runs at), `requestedPermissionMode?` (when the policy lowered it), `isRetrying` (the cut-off request is being sent again) |
 | `status` | `state: 'idle'\|'running'\|'closed'` |
 | `error` | `message, where` (`claude-stderr` lines are noisy; the UI logs them to the console) |
 | `git.progress` | `line` (no chatId) |
 | `import.progress` | `sorted, failed, skipped, total` (no chatId): imported replies sorted so far, while sorting every imported reply. `skipped`: not tried because sorting was turned off meanwhile (picked up at a later start) |
 | `enterprise.status` | `status`, the same shape as `getAppState().enterprise` (no chatId) |
+
+`ChatInfo` also has `agentHistory?: { [agent]: { sessionId?, model?, permissionMode?, seenEvents } }` (where each other agent left off), `handoffFrom?` (events from here go to the agent with the next prompt) and `failover?: { from, at, message, resetsAt? }` (the chat moved because `from` hit its limit).
 
 `ListItem` = `{ id, title, description?, file?, diff?: {added, removed}, facts?: [{label, value}], scores?: {importance?}, category?, kind?, isVerbatim? }`
 

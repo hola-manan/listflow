@@ -33,7 +33,7 @@ export interface SideAskInput {
 }
 
 export function sideAskPrompt({ events, question, isFollowUp, saveFullTranscript }: SideAskInput): string {
-  const entries = events.map(entryOf).filter((entry): entry is string => !!entry);
+  const entries = transcriptEntries(events);
   const fit = fitNewest(entries, INLINE_TRANSCRIPT_BYTES);
   const transcript = fit.entries.join(ENTRY_SEPARATOR);
   const overflow = fit.isShortened
@@ -66,9 +66,16 @@ function cutToBytes(text: string, budget: number): string {
   return bytes.toString('utf8').replace(/�$/, '') + marker;
 }
 
+/** A chat's events as transcript entries: prompts, replies, tool calls and results, failed turns. */
+export function transcriptEntries(events: CoreEvent[]): string[] {
+  return events.map(entryOf).filter((entry): entry is string => !!entry);
+}
+
 function entryOf(e: CoreEvent): string | null {
   switch (e.type) {
     case 'turn.start':
+      // A prompt that carried a transcript itself: its transcript is already in this one, so only what the user wrote.
+      if (e.handoff) return `## User\n${e.originalText}${e.attachments.length ? `\n\nAttached files: ${e.attachments.join(', ')}` : ''}`;
       return `## User\n${e.text}`;
     case 'assistant.message': {
       const text = e.subagent ? '' : textOf(e.content);
@@ -80,6 +87,8 @@ function entryOf(e: CoreEvent): string | null {
       return e.subagent ? null : `## Tool result${e.isError ? ' (error)' : ''}\n${toolResultText(e.content)}`;
     case 'turn.end':
       return e.ok ? null : `## Turn ended with an error\n${e.resultText}`;
+    case 'agent.switched':
+      return `## The chat moved from ${e.from} to ${e.to}${e.message ? ` (${e.message})` : ''}`;
     default:
       return null;
   }

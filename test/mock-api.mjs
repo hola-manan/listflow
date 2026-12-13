@@ -4,6 +4,7 @@
 // "Plan it" asks for plan approval (ExitPlanMode); one with "Run the forbidden
 // command" runs FORBIDDEN_COMMAND with Bash. All of them then reply
 // "Got: <tool result>", so a test can see what came back to the model.
+// A chat that says "Use up the limit" gets a 429 rate-limit error instead.
 // Side Ask: a short answer. Anything else (titles etc.): a short text.
 import http from 'node:http';
 import path from 'node:path';
@@ -12,6 +13,7 @@ export const QUESTION = { question: 'Which color?', header: 'Color', multiSelect
 export const PLAN = '1. Write the file\n2. Test it';
 /** Creates pwned.txt if it ever runs. */
 export const FORBIDDEN_COMMAND = 'echo pwned > pwned.txt';
+export const RATE_LIMIT_MESSAGE = 'Number of request tokens has exceeded your per-minute rate limit';
 
 const toolUse = (name, input) => [
   { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Math.random().toString(36).slice(2)}`, name, input: {} } },
@@ -47,6 +49,11 @@ export async function startMockApi(work, { delayMs = 150 } = {}) {
       if (!req.url.startsWith('/v1/messages') || req.url.includes('count_tokens')) {
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ input_tokens: 10 }));
+      }
+      // "Use up the limit": every main-agent request gets a 429, as the API sends at a rate limit.
+      if (JSON.stringify(json.messages ?? []).includes('Use up the limit') && json.tools?.some((t) => t.name === 'Write')) {
+        res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0', 'x-should-retry': 'false' });
+        return res.end(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: RATE_LIMIT_MESSAGE } }));
       }
       const isMain = Array.isArray(json.tools) && json.tools.some((t) => t.name === 'Write');
       const isSide = JSON.stringify(json.messages?.filter((m) => m.role === 'user').at(-1) ?? '').includes('off-record side question');
