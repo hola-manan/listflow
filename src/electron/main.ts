@@ -2,7 +2,7 @@
  * Electron main process: owns the Engine and workspace services and exposes
  * them to the window as `window.claude` (see preload.cjs and API.md).
  */
-import { app, BrowserWindow, ipcMain, dialog, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, Menu, ipcMain, dialog, safeStorage, shell, type MenuItemConstructorOptions } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -149,6 +149,23 @@ async function startEngine() {
   });
   // After startup, so sorting old replies never delays the window opening.
   setTimeout(() => claudeCodeImport.resume(), 0);
+}
+
+/**
+ * The app's menu: Electron's default without Close Window, whose Cmd+W (Ctrl+W on Windows and Linux) would close
+ * Listflow and stop every chat. The page uses that key to close a tab (ui/src/keys.js). Its other keys (copy and
+ * paste, undo, zoom, reload, developer tools, minimize, quit) stay as they were. Windows and Linux show no menu bar
+ * (titleBarStyle above), but its keys still work.
+ */
+function setAppMenu() {
+  const isMac = process.platform === 'darwin';
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac ? [{ role: 'appMenu' as const }] : []),
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const }] : [])] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function createWindow() {
@@ -320,6 +337,7 @@ app.whenReady().then(async () => {
   try { enterprise = await connectEnterprise(); }
   catch (e) { dialog.showErrorBox('Organization sign-in unavailable', `Listflow couldn't start its connection to ${enterpriseUrl()}: ${(e as Error).message}`); app.quit(); return; }
   await startEngine();
+  setAppMenu();
   createWindow();
 });
 app.on('window-all-closed', async () => {

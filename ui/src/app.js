@@ -11,6 +11,7 @@ import { Modals } from './components/modals.js';
 import { refreshTreeOnTurnEnd } from './workspace.js';
 import { offerImport } from './claude-code-import.js';
 import { ImportModal } from './components/import-chats.js';
+import { installShortcuts } from './shortcuts.js';
 
 function Toast() {
   if (!S.toast) return null;
@@ -42,6 +43,8 @@ function App() {
   <${ImportModal} />
   <${Toast} />`;
 }
+
+installShortcuts();
 
 const root = document.getElementById('app');
 const draw = () => render(html`<${App} />`, root);

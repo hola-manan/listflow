@@ -1,6 +1,8 @@
-// Connect folder, Connect Git, and Settings dialogs.
+// Connect folder, Connect Git, Settings and Keyboard shortcuts dialogs.
 import { html, Icon, cx, useState, useEffect, fmtSize, fileIcon } from '../lib.js';
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
+import { SHORTCUTS, SHORTCUT_GROUPS, keyParts } from '../keys.js';
+import { isMac } from '../shortcuts.js';
 
 /** After switching project: an empty chat moves to the new folder. */
 const moveEmptyChat = async () => { if (activeChat()?.turns.length === 0) await newChat(); };
@@ -15,7 +17,7 @@ const selectCls = 'w-full px-3 py-2 pr-8 rounded bg-dark-surface-container-low t
 const ACCESS = [['full', 'Full access'], ['edit', 'Read + Edit'], ['ask', 'Ask before shell'], ['read', 'Read & reference']];
 
 /** `onClose` runs on Esc, the backdrop and the X; `isClosable` false (while something runs) keeps the dialog up. */
-export function Modal({ icon, title, sub, children, footer, onClose = close, isClosable = true }) {
+export function Modal({ icon, title, sub, children, footer, onClose = close, isClosable = true, width = 'max-w-md' }) {
   const dismiss = () => isClosable && onClose();
   useEffect(() => {
     const k = (e) => e.key === 'Escape' && dismiss();
@@ -25,7 +27,7 @@ export function Modal({ icon, title, sub, children, footer, onClose = close, isC
   return html`
   <div role="dialog" aria-modal="true" onMouseDown=${(e) => e.target === e.currentTarget && dismiss()}
     class="no-drag fixed inset-0 z-50 bg-dark-surface-dim/80 backdrop-blur-[2px] flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant p-5 flex flex-col gap-4 animate-enter max-h-full overflow-y-auto">
+    <div class=${`w-full ${width} rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant p-5 flex flex-col gap-4 animate-enter max-h-full overflow-y-auto`}>
       <div class="flex items-start justify-between gap-3 pb-3 border-b border-dark-outline-variant">
         <div class="flex items-center gap-3">
           <span class="inline-flex items-center justify-center w-9 h-9 rounded bg-dark-primary text-dark-on-primary shrink-0"><${Icon} name=${icon} size=${20} /></span>
@@ -279,7 +281,32 @@ function OrganizationSection({ ent }) {
   </div>`;
 }
 
+/** One key, as keycaps: ⌘ ⇧ G on a Mac, Ctrl + Shift + G elsewhere. */
+export const Keys = ({ keys }) => html`
+  <span class="inline-flex items-center gap-0.5">
+    ${keyParts(keys, isMac).map((p) => html`<kbd class="inline-flex items-center justify-center min-w-[1.5rem] px-1.5 py-0.5 rounded bg-dark-surface-container border border-dark-outline-variant font-mono text-mono-md text-dark-on-surface">${p}</kbd>`)}
+  </span>`;
+
+function ShortcutsModal() {
+  return html`
+  <${Modal} icon="keyboard" title="Keyboard shortcuts" sub=${isMac ? 'Cmd (⌘) shortcuts also work while you type' : 'Ctrl shortcuts also work while you type'} width="max-w-xl"
+    footer=${html`<${Primary} icon="check" label="Done" onClick=${close} />`}>
+    ${SHORTCUT_GROUPS.map((g) => html`
+      <section class="flex flex-col gap-1.5">
+        <h3 class="font-headline text-label-lg text-dark-on-surface-variant">${g}</h3>
+        ${SHORTCUTS.filter((s) => s.group === g).map((s) => html`
+          <div class="flex items-center justify-between gap-4 py-1">
+            <span class="font-body text-body-md text-dark-on-surface">${s.label}${s.note && html`<span class="text-dark-on-surface-variant"> · ${s.note}</span>`}</span>
+            <span class="flex items-center gap-2 shrink-0">
+              ${(s.shownKeys ?? s.keys).map((k, i) => html`${i > 0 && html`<span class="font-body text-body-sm text-dark-on-surface-variant">or</span>`}<${Keys} keys=${k} />`)}
+            </span>
+          </div>`)}
+      </section>`)}
+  <//>`;
+}
+
 export function Modals() {
+  if (S.modal === 'shortcuts') return html`<${ShortcutsModal} />`;
   if (S.modal === 'folder') return html`<${FolderModal} />`;
   if (S.modal === 'git') return html`<${GitModal} />`;
   if (S.modal === 'settings') return html`<${SettingsModal} />`;

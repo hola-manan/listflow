@@ -70,6 +70,29 @@ npm run test:app     # drives the real app window (Linux: prefix with xvfb-run -
 | **Connect Git** | Clones from GitHub, GitLab, Bitbucket or SSH using your own git credentials, into `~/Listflow/repos/<name>` (`<owner>-<name>` when another repo already has that name), with submodules. The repo's default branch is picked first, or you choose one. Connecting a repo again brings it up to date; uncommitted changes and local commits are never touched. Closing the dialog stops a clone. Recent repos are remembered. |
 | **Claude Code chats** | The first time the app starts, it offers (once) to bring in the chats you had in Claude Code (`~/.claude/projects`). They appear in Recent lists with their titles and folders, and sending a message continues one where it left off. You choose whether every imported reply is sorted right away (three replies at a time across chats, so your live chats keep a free place; progress in the left rail) or as you open each chat. |
 | **Recent lists** | Saved chats. Reopening one redraws it from the logs and resumes its Claude session. |
+| **Keyboard shortcuts** | New chat, closing and switching tabs, the prompt box, Stop, moving through a reply's items, the sidebars and the dialogs. **?** or Ctrl+/ (⌘/ on a Mac) lists them, and so does the keyboard button next to ⚙ Settings. See [Keyboard shortcuts](#keyboard-shortcuts). |
+
+## Keyboard shortcuts
+
+Mod is ⌘ on a Mac and Ctrl on Windows and Linux. Shortcuts with Mod work while you type; the plain keys (J, K, /, ?) only when you're not in a text box, so they still type there. While a dialog is open, only its own keys work (Esc closes it).
+
+| Keys | What it does |
+|---|---|
+| Mod+N or Mod+T | New chat |
+| Mod+W | Close tab. A chat that's still working or waiting for you asks first, because closing its tab stops it. Holding the keys down closes one tab, not all. |
+| Ctrl+Tab / Ctrl+Shift+Tab, or Mod+Shift+] / Mod+Shift+[ | Next / previous tab |
+| Mod+1 … Mod+8, Mod+9 | Go to tab 1 to 8, or the last tab |
+| Mod+L or / | Go to the prompt box |
+| Enter / Shift+Enter | Send / new line (in the prompt box) |
+| Mod+. or Esc | Stop the reply in progress (Esc only in the prompt box, and not while one of its menus is open) |
+| J / K | Next / previous item in the replies. With no item chosen, J starts at the first one on screen. Enter or Space opens or closes it. |
+| Mod+B | Show or hide the left sidebar |
+| Mod+Shift+E | Switch the left sidebar between Lists and Files |
+| Mod+J | Open Side Ask and type in it; press again while typing there to close it |
+| Mod+O / Mod+Shift+G / Mod+, | Connect folder / Connect Git / Settings |
+| ? or Mod+/ | The shortcuts list |
+
+They're defined in `ui/src/keys.js` and run by `ui/src/shortcuts.js`. The app's menu (`setAppMenu` in `src/electron/main.ts`) is Electron's default without Close Window, whose Cmd+W / Ctrl+W used to close the whole app and stop every chat; copy, paste, undo, zoom, reload, developer tools, minimize and quit keep their usual keys. Copy, paste, undo, select all and moving by word in text boxes are never taken over.
 
 ## Your processing (the point of all this)
 
