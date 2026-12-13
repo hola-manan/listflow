@@ -87,50 +87,210 @@ export function repoUrl(provider: GitProvider, input: string) {
   return provider === 'ssh' ? `git@${host}:${s.replace(/\.git$/, '')}.git` : `https://${host}/${s.replace(/\.git$/, '')}.git`;
 }
 
+/** A name that is safe as one folder name: never empty, "." or "..". */
+const safeSegment = (s: string) => {
+  const clean = s.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return !clean || /^\.+$/.test(clean) ? 'repo' : clean;
+};
+
 export function repoName(url: string) {
-  return url.replace(/\/$/, '').split(/[/:]/).pop()!.replace(/\.git$/, '') || 'repo';
+  return safeSegment(url.replace(/\/+$/, '').split(/[/:]/).pop()!.replace(/\.git$/, ''));
 }
 
-function git(args: string[], cwd?: string, onLine?: (l: string) => void): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const p = spawn('git', args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-    let out = '', err = '';
-    p.stdout.on('data', (d) => (out += d));
-    p.stderr.on('data', (d) => { err += d; onLine?.(String(d).trim()); });
-    p.on('error', (e) => reject(new Error(e.message.includes('ENOENT') ? 'git is not installed or not on PATH' : e.message)));
-    p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(err.trim().split('\n').pop() || `git exited with ${code}`))));
-  });
-}
-
-/** Remote branch names (default branch first). */
-export async function listBranches(url: string) {
-  const out = await git(['ls-remote', '--symref', '--heads', url]);
-  const head = out.match(/^ref: refs\/heads\/(\S+)\s+HEAD/m)?.[1];
-  const branches = [...out.matchAll(/refs\/heads\/(\S+)$/gm)].map((m) => m[1]);
-  return head ? [head, ...branches.filter((b) => b !== head)] : branches;
+/** The owner part of a remote ("octocat" in github.com/octocat/repo), or null. */
+export function repoOwner(url: string) {
+  const parts = remoteKey(url).split('/');
+  return parts.length >= 3 ? safeSegment(parts[parts.length - 2]) : null;
 }
 
 /**
- * Clone into <reposDir>/<name>, or reuse an existing clone of the same remote
- * (fetch + checkout the branch). Returns the local folder.
+ * One spelling for one repository: "github.com/owner/repo" for HTTPS and SSH
+ * remotes (with or without .git, a user name or a trailing slash), the folder
+ * for local paths. Lower case, since hosts and GitHub paths ignore case.
  */
-export async function cloneRepo(opts: { url: string; branch?: string; reposDir?: string; onProgress?: (l: string) => void }) {
+export function remoteKey(url: string) {
+  let s = url.trim().replace(/\/+$/, '').replace(/\.git$/, '');
+  let m: RegExpMatchArray | null;
+  if ((m = s.match(/^file:\/\/(.*)$/))) return path.resolve(m[1]);
+  if (s.startsWith('/')) return path.resolve(s);
+  if ((m = s.match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/(.*)$/i))) s = `${m[1]}/${m[2]}`;
+  else if ((m = s.match(/^(?:[^@/]+@)?([^/:]+):(.*)$/))) s = `${m[1]}/${m[2]}`;
+  return s.replace(/\/+/g, '/').toLowerCase();
+}
+
+/** True when two remotes point at the same repository. */
+export const sameRepo = (a: string, b: string) => remoteKey(a) === remoteKey(b);
+
+/**
+ * Turn git's stderr into one sentence a person can act on. `url` and `branch`
+ * name what was asked for.
+ */
+export function explainGitError(stderr: string, ctx: { url?: string; branch?: string } = {}) {
+  const lines = stderr.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
+  const text = lines.join('\n');
+  const where = ctx.url ? ` ${ctx.url}` : ' the repository';
+  if (/could not read (Username|Password)|terminal prompts disabled|Authentication failed|Repository not found|Permission denied \(publickey\)|returned error: 40[134]|access denied|not authorized/i.test(text))
+    return `Couldn't open${where}. It doesn't exist, or it's private and your git has no saved login for it. Check the address, or sign in with git (for example \`gh auth login\` or your credential manager) and try again.`;
+  if (/Remote branch (\S+) not found|pathspec '([^']+)' did not match|couldn't find remote ref|invalid reference: /i.test(text))
+    return `Branch "${ctx.branch ?? text.match(/Remote branch (\S+)|pathspec '([^']+)'/)?.slice(1).find(Boolean) ?? '?'}" doesn't exist in${where}.`;
+  if (/Could not resolve host|unable to access .*(Could not resolve|Failed to connect|Connection refused|timed out)|CONNECT tunnel failed|Network is unreachable/i.test(text))
+    return `Couldn't reach${where}. Check the address and your network connection.`;
+  if (/does not appear to be a git repository|not found$|No such file or directory/i.test(text))
+    return `${ctx.url ?? 'That address'} isn't a git repository. Check the address.`;
+  if (/Host key verification failed/i.test(text))
+    return `SSH doesn't trust the server for${where} yet. Connect to it once with ssh in a terminal to accept its key, then try again.`;
+  const fatal = [...lines].reverse().find((l) => /^(fatal|error):/i.test(l));
+  return (fatal ?? lines[lines.length - 1] ?? 'git failed').replace(/^(fatal|error):\s*/i, '');
+}
+
+export class GitError extends Error {
+  constructor(message: string, readonly stderr = '', readonly cancelled = false) { super(message); }
+}
+
+interface GitOpts { cwd?: string; onLine?: (l: string) => void; signal?: AbortSignal; ctx?: { url?: string; branch?: string } }
+
+function git(args: string[], o: GitOpts = {}): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (o.signal?.aborted) return reject(new GitError('Cancelled', '', true));
+    const p = spawn('git', args, { cwd: o.cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    let out = '', err = '';
+    const abort = () => p.kill('SIGTERM');
+    o.signal?.addEventListener('abort', abort, { once: true });
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => {
+      err += d;
+      // Progress redraws its line with \r: pass on only the newest state.
+      const last = String(d).split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).pop();
+      if (last) o.onLine?.(last);
+    });
+    p.on('error', (e) => {
+      o.signal?.removeEventListener('abort', abort);
+      reject(new GitError(e.message.includes('ENOENT') ? 'git is not installed or not on PATH' : e.message));
+    });
+    p.on('close', (code) => {
+      o.signal?.removeEventListener('abort', abort);
+      if (o.signal?.aborted) return reject(new GitError('Cancelled', err, true));
+      if (code === 0) resolve(out);
+      else reject(new GitError(explainGitError(err || `git exited with ${code}`, o.ctx), err));
+    });
+  });
+}
+
+const ok = (args: string[], cwd: string) => git(args, { cwd }).then(() => true, () => false);
+
+/** Remote branch names, the repository's default branch first. */
+export async function listBranches(url: string) {
+  // `--heads` would hide HEAD, and with it which branch is the default.
+  const out = await git(['ls-remote', '--symref', url, 'HEAD', 'refs/heads/*'], { ctx: { url } });
+  const head = out.match(/^ref: refs\/heads\/(\S+)\s+HEAD$/m)?.[1];
+  const branches = [...out.matchAll(/\trefs\/heads\/(\S+)$/gm)].map((m) => m[1]);
+  return head && branches.includes(head) ? [head, ...branches.filter((b) => b !== head)] : branches;
+}
+
+/** The branch a folder is on; a tag or short commit when detached; works in a repo with no commits yet. */
+async function currentRef(dir: string) {
+  for (const args of [['symbolic-ref', '--short', '-q', 'HEAD'], ['describe', '--tags', '--exact-match'], ['rev-parse', '--short', 'HEAD']]) {
+    try { const r = (await git(args, { cwd: dir })).trim(); if (r) return r; } catch { /* try the next */ }
+  }
+  return 'HEAD';
+}
+
+/** Check out submodules too. A submodule that can't be fetched leaves a warning, not a failed connect. */
+async function updateSubmodules(dir: string, o: GitOpts) {
+  if (!fs.existsSync(path.join(dir, '.gitmodules'))) return null;
+  try {
+    await git(['submodule', 'update', '--init', '--recursive', '--progress'], { ...o, cwd: dir });
+    return null;
+  } catch (e) {
+    if ((e as GitError).cancelled) throw e;
+    return `Some submodules couldn't be checked out: ${(e as Error).message}`;
+  }
+}
+
+/**
+ * Where a repository lives: an existing clone of it under <name> or
+ * <owner>-<name>(-2, -3…), else the first of those folders that is free.
+ */
+async function findFolder(reposDir: string, url: string) {
+  const name = repoName(url);
+  const base = repoOwner(url) ? `${repoOwner(url)}-${name}` : name;
+  const candidates = [name, ...(base !== name ? [base] : [])];
+  for (let n = 2; n <= 50; n++) candidates.push(`${base}-${n}`);
+  for (const c of candidates) {
+    const dir = path.join(reposDir, c);
+    if (!fs.existsSync(dir)) return { dir, existing: false };
+    if (!fs.existsSync(path.join(dir, '.git'))) continue;
+    const remote = await git(['remote', 'get-url', 'origin'], { cwd: dir }).then((r) => r.trim(), () => null);
+    if (remote && sameRepo(remote, url)) return { dir, existing: true };
+  }
+  throw new GitError(`Too many folders named like ${name} in ${reposDir}`);
+}
+
+export interface CloneResult { path: string; branch: string; warning?: string }
+
+/**
+ * Bring an existing clone up to date: fetch, switch to `branch` if asked, and
+ * fast-forward. Never throws away work: with uncommitted changes it only
+ * switches nothing and says so; with local commits it doesn't move the branch.
+ */
+async function updateClone(dest: string, url: string, branch: string | undefined, o: GitOpts): Promise<CloneResult> {
+  const ctx = { url, branch };
+  await git(['fetch', '--prune', '--progress', 'origin'], { ...o, cwd: dest, ctx });
+  const current = await currentRef(dest);
+  const target = branch || current;
+  const dirty = (await git(['status', '--porcelain', '--untracked-files=no'], { cwd: dest })).trim() !== '';
+  const warnings: string[] = [];
+
+  if (target !== current) {
+    if (dirty) throw new GitError(`${dest} has uncommitted changes on ${current}. Commit or stash them, then connect ${target} again. Nothing was changed.`);
+    const local = await ok(['show-ref', '--verify', '--quiet', `refs/heads/${target}`], dest);
+    const remote = await ok(['show-ref', '--verify', '--quiet', `refs/remotes/origin/${target}`], dest);
+    const tag = !local && !remote && (await ok(['show-ref', '--verify', '--quiet', `refs/tags/${target}`], dest));
+    if (!local && !remote && !tag) throw new GitError(`Branch "${target}" doesn't exist in ${url}.`);
+    const args = local || tag ? ['checkout', target] : ['checkout', '-b', target, '--track', `origin/${target}`];
+    await git(args, { ...o, cwd: dest, ctx });
+  }
+
+  const onBranch = await ok(['symbolic-ref', '-q', 'HEAD'], dest);
+  const upstream = onBranch && (await ok(['rev-parse', '--verify', '--quiet', '@{u}'], dest));
+  if (upstream) {
+    if (dirty) warnings.push(`Kept your uncommitted changes in ${dest}, so it wasn't updated from the remote.`);
+    else {
+      const behind = Number((await git(['rev-list', '--count', 'HEAD..@{u}'], { cwd: dest })).trim());
+      const ahead = Number((await git(['rev-list', '--count', '@{u}..HEAD'], { cwd: dest })).trim());
+      if (behind > 0 && ahead > 0) warnings.push(`${target} has local commits that aren't on the remote, so it wasn't updated. Nothing was changed.`);
+      else if (behind > 0) await git(['merge', '--ff-only', '@{u}'], { ...o, cwd: dest, ctx });
+    }
+  }
+  if (!dirty) { const w = await updateSubmodules(dest, o); if (w) warnings.push(w); }
+  return { path: dest, branch: await currentRef(dest), ...(warnings.length ? { warning: warnings.join(' ') } : {}) };
+}
+
+/**
+ * Clone into <reposDir>/<name>, or update an existing clone of the same
+ * repository. Another repository with the same name goes into
+ * <reposDir>/<owner>-<name>. Pass `signal` to cancel: a cancelled new clone
+ * leaves no folder behind.
+ */
+export async function cloneRepo(opts: { url: string; branch?: string; reposDir?: string; onProgress?: (l: string) => void; signal?: AbortSignal }): Promise<CloneResult> {
   const reposDir = opts.reposDir ?? path.join(os.homedir(), 'Listflow', 'repos');
   fs.mkdirSync(reposDir, { recursive: true });
-  const dest = path.join(reposDir, repoName(opts.url));
-  if (fs.existsSync(path.join(dest, '.git'))) {
-    const remote = (await git(['remote', 'get-url', 'origin'], dest)).trim();
-    if (remote !== opts.url) throw new Error(`${dest} already holds a different repository (${remote})`);
-    await git(['fetch', '--progress', 'origin'], dest, opts.onProgress);
-    if (opts.branch) await git(['checkout', opts.branch], dest, opts.onProgress);
-  } else {
-    await git(['clone', '--progress', ...(opts.branch ? ['--branch', opts.branch] : []), opts.url, dest], undefined, opts.onProgress);
+  const o: GitOpts = { onLine: opts.onProgress, signal: opts.signal };
+  const { dir: dest, existing } = await findFolder(reposDir, opts.url);
+  if (existing) return updateClone(dest, opts.url, opts.branch, o);
+
+  try {
+    await git(['clone', '--progress', ...(opts.branch ? ['--branch', opts.branch] : []), '--', opts.url, dest], { ...o, ctx: { url: opts.url, branch: opts.branch } });
+    const warning = await updateSubmodules(dest, o);
+    return { path: dest, branch: await currentRef(dest), ...(warning ? { warning } : {}) };
+  } catch (e) {
+    // The folder didn't exist before: whatever is there now is this clone's.
+    fs.rmSync(dest, { recursive: true, force: true });
+    throw e;
   }
-  const branch = (await git(['rev-parse', '--abbrev-ref', 'HEAD'], dest)).trim();
-  return { path: dest, branch };
 }
 
 /** Current branch of a local folder, or null if it's not a git repo. */
 export async function currentBranch(folder: string) {
-  try { return (await git(['rev-parse', '--abbrev-ref', 'HEAD'], folder)).trim(); } catch { return null; }
+  try { return (await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: folder })).trim(); } catch { return null; }
 }

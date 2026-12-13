@@ -14,7 +14,7 @@ ipcRenderer.on('claude:enterprise', (_e, status) => dispatch({ type: 'enterprise
 
 const methods = [
   'getAppState', 'saveSettings',
-  'pickFolder', 'previewFolder', 'connectFolder', 'disconnectProject', 'listBranches', 'connectGit', 'listFiles', 'readFile',
+  'pickFolder', 'previewFolder', 'connectFolder', 'disconnectProject', 'listBranches', 'connectGit', 'cancelGit', 'listFiles', 'readFile',
   'createChat', 'listChats', 'openChat', 'send', 'sideAsk', 'resetSideAsk', 'interrupt', 'respondPermission',
   'setPermissionMode', 'setModel', 'setEffort', 'setAgent', 'renameChat', 'closeChat', 'deleteChat', 'getTokens', 'getExchanges',
   'getImportOffer', 'importClaudeCodeChats', 'declineImport',
