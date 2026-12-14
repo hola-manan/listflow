@@ -77,7 +77,7 @@ await step('structured reply renders as a list', async () => {
 await step('the agent really wrote the file', async () => { assert.equal(fs.readFileSync(path.join(work, 'notes.md'), 'utf8'), 'a\nb\nc'); });
 
 await step('expand an item and open its file in a tab', async () => {
-  await win.getByText('Create notes.md', { exact: true }).click();
+  await win.getByText('Created notes.md', { exact: true }).click();
   await win.getByRole('button', { name: 'Open notes.md' }).click();
   await win.getByText('3 lines').waitFor();
   await win.locator('[aria-label="Open tabs"] [role=tab]', { hasText: 'Write some notes' }).click();

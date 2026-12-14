@@ -1,12 +1,17 @@
 // Actions for the connected folder's files: file tabs, the Markdown
 // preview / source switch, and the sidebar's folder tree.
-import { S, update, setLayout } from './state.js';
+import { S, update, setLayout, toast } from './state.js';
 import { treeKeyOf } from './files.js';
 
 const api = () => window.claude;
 
 /** Reads the file every time it's opened (Claude may have changed it); a cached copy shows meanwhile. */
 export async function openFile(path) {
+  // A host with its own editor (the IDE extension) opens the file there.
+  if (api().openInEditor) {
+    try { await api().openInEditor(path); } catch (e) { toast(e.message); }
+    return;
+  }
   const id = `file:${path}`;
   if (!S.tabs.find((t) => t.id === id)) S.tabs.push({ id, kind: 'file', path });
   S.activeTab = id;

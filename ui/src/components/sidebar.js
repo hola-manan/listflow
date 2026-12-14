@@ -1,5 +1,5 @@
 // Left thread rail: brand, New Chat, Recent lists or the folder's file tree, Project context, user card.
-import { html, Icon, cx } from '../lib.js';
+import { html, Icon, cx, confirmAction } from '../lib.js';
 import { S, newChat, openChat, deleteChat, activeChatId, setLayout, update } from '../state.js';
 import { FileTree } from './file-tree.js';
 import { ImportProgress } from './import-chats.js';
@@ -59,7 +59,7 @@ function RecentLists() {
       <${Icon} name=${chatIcon(c.title)} size=${16} class=${cx('shrink-0', on && 'text-dark-primary')} />
       <span class="font-body text-body-md truncate flex-1">${c.title}</span>
       <button type="button" aria-label="Delete chat" class="hidden group-hover:inline-flex text-dark-on-surface-variant hover:text-accent"
-        onClick=${(e) => { e.stopPropagation(); if (confirm(`Delete "${c.title}"? Its logs are deleted too.`)) deleteChat(c.chatId); }}>
+        onClick=${async (e) => { e.stopPropagation(); if (await confirmAction(`Delete "${c.title}"? Its logs are deleted too.`)) deleteChat(c.chatId); }}>
         <${Icon} name="delete" size=${16} />
       </button>
     </div>`;

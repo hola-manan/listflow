@@ -1,0 +1,129 @@
+{
+  "name": "listflow",
+  "displayName": "Listflow",
+  "description": "Claude Code as sorted, filterable lists: what needs you, what was built, findings, next steps and fixes. Runs in VS Code, Antigravity, Cursor and other VS Code-based editors.",
+  "version": "0.1.0",
+  "publisher": "pygarv",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "listflow.open",
+        "title": "Listflow: Open",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "listflow.newChat",
+        "title": "Listflow: New Chat"
+      },
+      {
+        "command": "listflow.addSelection",
+        "title": "Listflow: Add Selection to Chat"
+      },
+      {
+        "command": "listflow.addFile",
+        "title": "Listflow: Add File to Chat"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "listflow",
+          "title": "Listflow",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "listflow": [
+        {
+          "id": "listflow.launcher",
+          "name": "Listflow",
+          "type": "webview"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Listflow",
+      "properties": {
+        "listflow.claudePath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the `claude` executable (Claude Code). Leave empty to find it on your PATH."
+        },
+        "listflow.defaultAccess": {
+          "type": "string",
+          "enum": [
+            "read",
+            "ask",
+            "edit",
+            "full"
+          ],
+          "enumDescriptions": [
+            "Read-only",
+            "Ask before shell commands",
+            "Read and edit files",
+            "Full access"
+          ],
+          "default": "full",
+          "description": "What new chats may do in your workspace. You can change it per chat in the composer."
+        }
+      }
+    },
+    "menus": {
+      "editor/context": [
+        {
+          "command": "listflow.addSelection",
+          "when": "editorHasSelection",
+          "group": "9_listflow"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "listflow.addFile",
+          "when": "!explorerResourceIsFolder",
+          "group": "9_listflow"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "listflow.addSelection",
+          "when": "editorHasSelection"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "listflow.addSelection",
+        "key": "ctrl+alt+l",
+        "mac": "cmd+alt+l",
+        "when": "editorHasSelection"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "5.9.3"
+  }
+}

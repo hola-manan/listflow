@@ -1,5 +1,5 @@
 // App state + actions. All talk to the engine goes through window.claude.
-import { persist } from './lib.js';
+import { persist, confirmAction } from './lib.js';
 import { defaultImportance, defaultsAt, recordDefaults, replyImportance } from './categories.js';
 
 const api = () => window.claude;
@@ -34,8 +34,28 @@ export const onChange = (fn) => { renderFn = fn; };
 export const update = () => {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; renderFn(); });
+  requestAnimationFrame(() => { queued = false; saveTabs(); renderFn(); });
 };
+
+/** A host that keeps the screen's tabs for the next time it opens (the IDE extension) sets `window.claude.restoreTabs`. */
+let savedTabs = '';
+function saveTabs() {
+  if (!window.claude?.restoreTabs || !S.ready) return;
+  const state = JSON.stringify({ ids: S.tabs.filter((t) => t.kind === 'chat').map((t) => t.chatId), active: activeChatId() });
+  if (state === savedTabs) return;
+  savedTabs = state;
+  persist.set('openChats', JSON.parse(state));
+}
+
+async function restoreTabs() {
+  const { ids = [], active = null } = persist.get('openChats', {});
+  for (const id of ids) {
+    if (!S.app.chats.some((c) => c.chatId === id)) continue;
+    try { await openChat(id); } catch (e) { console.warn('Could not reopen chat', id, e); }
+  }
+  const tab = S.tabs.find((t) => t.kind === 'chat' && t.chatId === active);
+  if (tab) S.activeTab = tab.id;
+}
 
 const newChatState = (info) => ({ info, turns: [], switches: [], status: 'idle', permissions: [], error: null });
 
@@ -107,7 +127,20 @@ function reduce(c, ev) {
   }
 }
 
+/** Text and files the host wants in the active chat's composer (the IDE's "add selection" commands). */
+function compose({ text, attachments }) {
+  const chatId = activeChatId() ?? S.tabs.find((t) => t.kind === 'chat')?.chatId;
+  if (!chatId) return;
+  const d = draftOf(chatId);
+  if (text) d.text = d.text.trim() ? `${d.text.replace(/\s+$/, '')}\n\n${text}` : text;
+  for (const a of attachments ?? []) if (!d.attachments.includes(a)) d.attachments.push(a);
+  S.activeTab = `chat:${chatId}`;
+  update();
+  setTimeout(() => document.getElementById('composer-input')?.focus(), 50);
+}
+
 function handleEvent(ev) {
+  if (ev.type === 'host.compose') return compose(ev);
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
   if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
@@ -135,8 +168,10 @@ export async function init() {
   api().on('*', handleEvent);
   S.app = await api().getAppState();
   S.ready = true;
+  if (api().restoreTabs) await restoreTabs();
   if (!S.tabs.length) await newChat();
   update();
+  window.claude.ready?.(); // a host that sends things to the screen waits for this
 }
 
 export const activeChatId = () => S.tabs.find((t) => t.id === S.activeTab && t.kind === 'chat')?.chatId ?? null;
@@ -166,10 +201,11 @@ export async function newChat(opts = {}) {
 export async function openChat(chatId) {
   const existing = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
   if (existing) { S.activeTab = existing.id; return update(); }
-  const { chat, events, sorting = [] } = await api().openChat(chatId);
+  const { chat, events, running = false, sorting = [] } = await api().openChat(chatId);
   const c = newChatState(chat);
   for (const ev of events) reduce(c, ev);
-  for (const t of c.turns) if (t.running && !t.reply) { t.running = false; t.interrupted = true; }
+  // A turn still running in the engine goes on; any other turn without a reply was cut off.
+  c.turns.forEach((t, i) => { if (t.running && !t.reply && !(running && i === c.turns.length - 1)) { t.running = false; t.interrupted = true; } });
   // `sorting` includes older replies that opening the chat queued for sorting; anything else still marked sorting was cut off.
   for (const t of c.turns) {
     if (!t.reply) continue;
@@ -177,8 +213,8 @@ export async function openChat(chatId) {
     if (sorting.includes(t.turnId)) t.reply = { ...reply, isSorting: true };
     else if (t.reply.isSorting) t.reply = { ...reply, isSorting: false, sortError: 'Sorting stopped before it finished.' };
   }
-  c.status = 'idle';
-  c.permissions = [];
+  c.status = running ? 'running' : 'idle';
+  if (!running) c.permissions = [];
   S.chats[chatId] = c;
   const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
   S.tabs.push(tab);
@@ -187,9 +223,13 @@ export async function openChat(chatId) {
 }
 
 export async function closeTab(tabId) {
-  const i = S.tabs.findIndex((t) => t.id === tabId);
+  let i = S.tabs.findIndex((t) => t.id === tabId);
   if (i < 0) return;
   const tab = S.tabs[i];
+  if (tab.kind === 'chat' && S.chats[tab.chatId]?.status === 'running'
+    && !(await confirmAction('This chat is still working. Close it and stop the agent?'))) return;
+  i = S.tabs.findIndex((t) => t.id === tabId);
+  if (i < 0) return;
   S.tabs.splice(i, 1);
   if (S.activeTab === tabId) S.activeTab = (S.tabs[i] ?? S.tabs[i - 1])?.id ?? null;
   if (tab.kind === 'chat') {
