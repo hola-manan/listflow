@@ -1,8 +1,7 @@
-// Connect folder, Connect Git, Settings and Keyboard shortcuts dialogs.
+// Connect folder, Connect Git and Settings dialogs, and the Modal they (and the Keyboard shortcuts dialog) share.
 import { html, Icon, cx, useState, useEffect, useRef, fmtSize, fileIcon } from '../lib.js';
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
-import { SHORTCUTS, SHORTCUT_GROUPS, keyParts } from '../keys.js';
-import { isMac } from '../shortcuts.js';
+import { ShortcutsModal } from './shortcuts-modal.js';
 
 /** After switching project: an empty chat moves to the new folder. */
 const moveEmptyChat = async () => { if (activeChat()?.turns.length === 0) await newChat(); };
@@ -287,30 +286,6 @@ function OrganizationSection({ ent }) {
       <button type="button" onClick=${() => run(() => window.claude.enterpriseSignIn())} disabled=${busy} class=${link}>Sign in with your company account</button>`}
     ${ent.problem && html`<span class=${muted}>${ent.problem}</span>`}
   </div>`;
-}
-
-/** One key, as keycaps: ⌘ ⇧ G on a Mac, Ctrl + Shift + G elsewhere. */
-export const Keys = ({ keys }) => html`
-  <span class="inline-flex items-center gap-0.5">
-    ${keyParts(keys, isMac).map((p) => html`<kbd class="inline-flex items-center justify-center min-w-[1.5rem] px-1.5 py-0.5 rounded bg-dark-surface-container border border-dark-outline-variant font-mono text-mono-md text-dark-on-surface">${p}</kbd>`)}
-  </span>`;
-
-function ShortcutsModal() {
-  return html`
-  <${Modal} icon="keyboard" title="Keyboard shortcuts" sub=${isMac ? 'Cmd (⌘) shortcuts also work while you type' : 'Ctrl shortcuts also work while you type'} width="max-w-xl"
-    footer=${html`<${Primary} icon="check" label="Done" onClick=${close} />`}>
-    ${SHORTCUT_GROUPS.map((g) => html`
-      <section class="flex flex-col gap-1.5">
-        <h3 class="font-headline text-label-lg text-dark-on-surface-variant">${g}</h3>
-        ${SHORTCUTS.filter((s) => s.group === g).map((s) => html`
-          <div class="flex items-center justify-between gap-4 py-1">
-            <span class="font-body text-body-md text-dark-on-surface">${s.label}${s.note && html`<span class="text-dark-on-surface-variant"> · ${s.note}</span>`}</span>
-            <span class="flex items-center gap-2 shrink-0">
-              ${(s.shownKeys ?? s.keys).map((k, i) => html`${i > 0 && html`<span class="font-body text-body-sm text-dark-on-surface-variant">or</span>`}<${Keys} keys=${k} />`)}
-            </span>
-          </div>`)}
-      </section>`)}
-  <//>`;
 }
 
 export function Modals() {
