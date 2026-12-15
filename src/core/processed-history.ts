@@ -20,7 +20,8 @@
  *   exactly the bytes this one cached and pays only for the new entry.
  * - Entries are plain text: no tool_use without its tool_result, ever.
  * - If anything doesn't line up (an earlier turn isn't processed yet, the
- *   turn's first message can't be found), the turn goes out raw, as Claude
+ *   turn's first message can't be found, or it holds a tool's result because
+ *   it was sent while Claude was working), the turn goes out raw, as Claude
  *   Code built it. Raw is always correct, just bigger.
  */
 import { createHash } from 'node:crypto';
@@ -291,6 +292,11 @@ export class TurnRewriter {
     if (!entries.length) return { ...base, history: 'raw', reason: this.plan.rawReason ?? 'no earlier turns' };
     // Claude Code started this session without the chat's history (a fresh session); don't add history it never had.
     if (openingIndex === 0) return { ...base, history: 'raw', reason: 'Claude’s session has no earlier messages' };
+    // A message sent while Claude was working arrives in the same message as the running tool's result. Cutting
+    // there would leave the result without its call (the prefix ends in plain text), and the API refuses that.
+    if (blocksOf(messages[openingIndex]).some((b) => b.type === 'tool_result')) {
+      return { ...base, history: 'raw', reason: 'the message was sent while Claude was working, next to a tool’s result' };
+    }
     return { ...base, history: 'processed', prefix: historyMessages(entries, preamble(messages, openingIndex)), entries: entries.length };
   }
 }

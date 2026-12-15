@@ -19,7 +19,7 @@ import type { Processor, ProcessorContext, TurnSummary } from './processor.js';
 import {
   addUsage, emptyUsage,
   type AgentEvent, type AgentSwitchReason, type ApiExchange, type CacheTtl, type ChatInfo, type FailoverState, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
-  type NewChatOptions, type NewEvent, type PermissionDecision, type PermissionMode, type PermissionResponse, type StructuredReply, type TokenUsage,
+  type NewChatOptions, type NewEvent, type PermissionDecision, type PermissionMode, type PermissionResponse, type QueuedMessage, type StructuredReply, type TokenUsage,
 } from './types.js';
 
 type Listener = (ev: CoreEvent) => void;
@@ -38,6 +38,8 @@ interface Turn {
   limit?: Extract<AgentEvent, { type: 'agent.limit' }>;
   /** Rewrites this turn's API calls (processed history, cache TTL), frozen at the turn's start. */
   history?: TurnRewriter;
+  /** The agent started this turn itself (see beginAgentTurn). */
+  startedBy?: 'agent';
 }
 
 /** What Listflow knows about an agent's usage limit, across chats (saved, so it outlives a restart). */
@@ -61,7 +63,26 @@ interface ChatRuntime {
   sideContextSent: number | null;
   /** What sideContextSent becomes if the current side turn succeeds. */
   sideContextPending: number | null;
+  /** Messages sent while a turn ran; they go out together as the next turn (main chats only). */
+  queue: QueuedMessage[];
+  /** The turn ended and the queue is about to go out: a message sent now queues behind it. */
+  isSendingQueue: boolean;
+  /** Changes with each agent session, so events from a session already closed (after a switch) can be told apart. */
+  sessionToken: object | null;
 }
+
+interface SendOptions {
+  retryOf?: string;
+  /** The queue's own turn (see sendQueue). */
+  isFromQueue?: boolean;
+  /** Called once the turn is sure to start, before turn.start. */
+  onStart?: () => void;
+}
+
+/** The queue tried to go out while a turn ran (the agent started one): it stays as it is, for that turn's end. */
+class QueueDeferred extends Error {}
+/** A queued message was taken back while the queue's turn got ready: it goes out again with what's still queued. */
+class QueueChanged extends Error {}
 
 const SIDE_ASK_PROMPT =
   'This is an off-record side question asked alongside the main task. Answer briefly and directly. Do not edit files or run commands that change anything.';
@@ -80,6 +101,9 @@ const SORT_STOP_WAIT_MS = 5_000;
 const AGENT_LIMITS_STATE = 'agent-limits';
 const DEFAULT_CACHE_TTL: CacheTtl = '1h';
 const LIMIT_WHY = 'hit its limit';
+/** What a turn the agent started itself says in place of a prompt (transcripts, history, the sorter). */
+const AGENT_TURN_TEXT = '(No message from the user: the agent carried on by itself, for example after a background task it started finished.)';
+const BUSY = 'This chat is still replying. Stop it or wait.';
 
 /**
  * How a queued sort ended. 'stopped': cut off (quit, settings change, chat deleted), not a failed try.
@@ -156,14 +180,14 @@ export class Engine {
    * Replies not sorted yet start sorting now, which sends those turns to the sorter (Google, for agy):
    * call it only to show the chat to the user. `sorting` lists every turn id being sorted.
    */
-  openChat(chatId: string): { chat: ChatInfo; events: CoreEvent[]; running: boolean; sorting: string[] } {
+  openChat(chatId: string): { chat: ChatInfo; events: CoreEvent[]; running: boolean; sorting: string[]; queued: QueuedMessage[] } {
     const info = this.store.getChat(chatId);
     if (!info) throw new Error(`Unknown chat ${chatId}`);
     const rt = this.chats.get(chatId) ?? this.runtime(info);
     const events = this.store.readEvents(chatId);
     this.sortOlderReplies(rt, events);
     const sorting = [...this.sortsInFlight.keys()].filter((key) => key.startsWith(`${chatId}:`)).map((key) => key.slice(chatId.length + 1));
-    return { chat: rt.info, events, running: !!rt.turn, sorting };
+    return { chat: rt.info, events, running: !!rt.turn || rt.isSendingQueue, sorting, queued: rt.queue.map((q) => ({ ...q })) };
   }
 
   /**
@@ -189,9 +213,20 @@ export class Engine {
     return this.sortOlderReplies(rt, this.store.readEvents(chatId), Infinity);
   }
 
-  async send(chatId: string, text: string, attachments: string[] = [], options: { retryOf?: string } = {}) {
+  /**
+   * Starts a turn with the user's message. While a main chat is busy (a turn is running, or the queue is about to
+   * go out) the message is queued instead, and goes out with the others when the turn ends.
+   */
+  async send(chatId: string, text: string, attachments: string[] = [], options: SendOptions = {}): Promise<{ turnId: string } | { queuedId: string }> {
     const rt = this.mustGet(chatId);
-    if (rt.turn) throw new Error('This chat is still replying. Stop it or wait.');
+    if (this.isBusy(rt, options)) return this.enqueue(rt, text, attachments, options);
+    // Messages still queued (their turn couldn't start) go first: this one joins them.
+    if (rt.queue.length && rt.info.kind === 'chat' && !options.retryOf && !options.isFromQueue) {
+      const queued = this.enqueue(rt, text, attachments, options);
+      rt.isSendingQueue = true;
+      void this.sendQueue(rt);
+      return queued;
+    }
     if (rt.info.kind === 'chat' && !options.retryOf) this.moveForLimits(rt);
     await this.ensureSession(rt);
     // Side Ask and handoff context go in before the processors run, so redact-secrets also cleans the transcript.
@@ -202,6 +237,9 @@ export class Engine {
       if (typeof r === 'string') sent = r;
     }
     if (attachments.length) sent = `${sent}\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}`;
+    // The agent may have started a turn of its own while this one was getting ready.
+    if (this.isBusy(rt, options)) return this.enqueue(rt, text, attachments, options);
+    options.onStart?.();
     const turnId = randomUUID();
     const history = rt.proxy ? new TurnRewriter(this.historyPlan(rt, sent, options.retryOf)) : undefined;
     rt.turn = {
@@ -218,6 +256,80 @@ export class Engine {
     this.emit(rt, { type: 'status', state: 'running' });
     rt.session!.send(sent);
     return { turnId };
+  }
+
+  /** Take a queued message back before it goes out. */
+  cancelQueued(chatId: string, queuedId: string) {
+    const rt = this.chats.get(chatId);
+    if (!rt) return;
+    rt.queue = rt.queue.filter((q) => q.queuedId !== queuedId);
+    this.emitQueue(rt);
+  }
+
+  /** Side Ask answers one question at a time, and a retry never waits: only a main chat's own messages queue. */
+  private isBusy(rt: ChatRuntime, options: SendOptions) {
+    const isBusy = !!rt.turn || (rt.isSendingQueue && !options.isFromQueue);
+    if (isBusy && (rt.info.kind !== 'chat' || options.retryOf)) throw new Error(BUSY);
+    return isBusy;
+  }
+
+  private enqueue(rt: ChatRuntime, text: string, attachments: string[], options: SendOptions) {
+    // The queue's own turn doesn't queue again (it would lose its place and its separate messages): it waits as it is.
+    if (options.isFromQueue) throw new QueueDeferred();
+    const queuedId = randomUUID();
+    rt.queue.push({ queuedId, text, attachments, at: new Date().toISOString() });
+    this.emitQueue(rt);
+    return { queuedId };
+  }
+
+  private emitQueue(rt: ChatRuntime) { this.emit(rt, { type: 'queue.updated', queued: rt.queue.map((q) => ({ ...q })) }); }
+
+  /**
+   * The queued messages, as one turn: the user wrote them while waiting, so they read as one message. They leave
+   * the queue only when that turn starts; a message queued meanwhile waits for the next one.
+   */
+  private async sendQueue(rt: ChatRuntime) {
+    const isOpen = () => this.chats.get(rt.info.chatId) === rt;
+    try {
+      for (;;) {
+        const queued = [...rt.queue];
+        // A turn the agent started meanwhile flushes the queue when it ends.
+        if (!queued.length || rt.turn || !isOpen()) return;
+        const onStart = () => {
+          // What goes out is what's still queued: a message taken back while the turn got ready stays out of it.
+          if (queued.some((q) => !rt.queue.includes(q))) throw new QueueChanged();
+          rt.queue = rt.queue.filter((q) => !queued.includes(q));
+          this.emitQueue(rt);
+        };
+        try {
+          await this.send(rt.info.chatId, queued.map((q) => q.text).join('\n\n'), [...new Set(queued.flatMap((q) => q.attachments))], { isFromQueue: true, onStart });
+          return;
+        } catch (e) {
+          if (!(e instanceof QueueChanged)) throw e;
+        }
+      }
+    } catch (e) {
+      if (!(e instanceof QueueDeferred) && isOpen()) {
+        this.emit(rt, { type: 'error', message: `Your queued message couldn't be sent (${(e as Error).message}). It's still queued.`, where: 'queue' });
+      }
+    } finally {
+      rt.isSendingQueue = false;
+      // A closed or deleted chat gets no event: writing one would bring a deleted chat's folder back.
+      if (!rt.turn && isOpen()) this.emit(rt, { type: 'status', state: 'idle' });
+    }
+  }
+
+  /**
+   * The agent went on working with no message from the user (Claude Code does when a background task it started
+   * finishes). That work gets a turn of its own, so it shows as running, its reply is sorted, and messages sent
+   * meanwhile queue instead of landing in the middle of it.
+   */
+  private beginAgentTurn(rt: ChatRuntime) {
+    const turnId = randomUUID();
+    rt.turn = { turnId, original: '', sent: AGENT_TURN_TEXT, attachments: [], events: [], exchanges: [], proxyUsage: emptyUsage(), startedBy: 'agent' };
+    this.touch(rt);
+    this.emit(rt, { type: 'turn.start', turnId, text: AGENT_TURN_TEXT, originalText: '', attachments: [], startedBy: 'agent' });
+    this.emit(rt, { type: 'status', state: 'running' });
   }
 
   /**
@@ -265,7 +377,7 @@ export class Engine {
     const rt = this.mustGet(chatId);
     if (rt.info.kind !== 'chat') throw new Error('Only a main chat can change agents.');
     if (agent === rt.info.agent) return { ...rt.info };
-    if (rt.turn) throw new Error('This chat is still replying. Stop it or wait.');
+    if (rt.turn) throw new Error(BUSY);
     this.adapterById(agent);
     // The user's pick wins over a remembered limit: if it's still there, the next turn finds out.
     this.forgetLimit(agent);
@@ -361,7 +473,7 @@ export class Engine {
   private runtime(info: ChatInfo): ChatRuntime {
     const rt: ChatRuntime = {
       info, session: null, proxy: null, turn: null, sessionUsage: emptyUsage(), sessionCost: 0, costOffset: 0, pending: new Map(), starting: null,
-      sideContextSent: null, sideContextPending: null,
+      sideContextSent: null, sideContextPending: null, queue: [], isSendingQueue: false, sessionToken: null,
     };
     this.chats.set(info.chatId, rt);
     return rt;
@@ -444,7 +556,9 @@ export class Engine {
       await this.send(rt.info.chatId, t.original, t.attachments, { retryOf: t.turnId });
     } catch (e) {
       this.emit(rt, { type: 'error', message: `Couldn't continue on ${this.labelOf(this.settings.failover!.to)}: ${(e as Error).message}`, where: 'failover' });
-      this.emit(rt, { type: 'status', state: 'idle' });
+      // The queue waited for the retry; with no retry, it goes out now.
+      if (rt.queue.length && !rt.turn && !rt.isSendingQueue) { rt.isSendingQueue = true; await this.sendQueue(rt); }
+      else if (!rt.turn) this.emit(rt, { type: 'status', state: 'idle' });
     }
   }
 
@@ -475,6 +589,8 @@ export class Engine {
     rt.session?.close();
     void rt.proxy?.close();
     rt.session = null;
+    // Events the closed session still sends never start a turn (see isOwnWork).
+    rt.sessionToken = null;
     rt.proxy = null;
     rt.starting = null;
     rt.costOffset = rt.sessionCost;
@@ -523,6 +639,8 @@ export class Engine {
           (body) => rt.turn?.history?.rewrite(body) ?? null,
         );
       }
+      const sessionToken = {};
+      rt.sessionToken = sessionToken;
       rt.session = adapter.start(
         {
           cwd: rt.info.cwd, model: rt.info.model, effort: rt.info.effort, permissionMode: rt.info.permissionMode, readOnly: rt.info.kind === 'side',
@@ -532,7 +650,7 @@ export class Engine {
           baseUrl: rt.proxy?.url, apiKey: this.settings.apiKey, executable: this.settings.claudeExecutable,
         },
         {
-          emit: (e) => this.onAgentEvent(rt, e),
+          emit: (e) => this.onAgentEvent(rt, e, rt.sessionToken === sessionToken),
           askPermission: (req) => this.askPermission(rt, req),
         },
       );
@@ -541,11 +659,23 @@ export class Engine {
     return rt.starting;
   }
 
-  private onAgentEvent(rt: ChatRuntime, e: AgentEvent) {
+  /**
+   * The main agent working (not a subagent reporting) in a main chat, on an agent that can carry on by itself.
+   * The first streamed text counts, so the turn shows as running as soon as the agent starts; a limit counts, so it's
+   * the turn's.
+   */
+  private isOwnWork(rt: ChatRuntime, e: AgentEvent) {
+    if (rt.info.kind !== 'chat' || !this.adapterFor(rt.info).capabilities.continuesOnItsOwn) return false;
+    if (e.type === 'agent.limit') return true;
+    return (e.type === 'assistant.delta' || e.type === 'assistant.message' || e.type === 'tool.call') && !e.subagent;
+  }
+
+  private onAgentEvent(rt: ChatRuntime, e: AgentEvent, isCurrentSession = true) {
     if (e.type === 'session.started') {
       rt.info.sessionId = e.sessionId;
       this.touch(rt);
     }
+    if (!rt.turn && isCurrentSession && this.isOwnWork(rt, e)) this.beginAgentTurn(rt);
     if (e.type === 'agent.limit') {
       if (rt.turn) rt.turn.limit = e;
       if (e.kind === 'usage') this.rememberLimit(rt.info.agent, e);
@@ -591,13 +721,26 @@ export class Engine {
     const shown: StructuredReply = { turnId, ...(await this.quickStructure(rt, summary)), ...(sorter ? { isSorting: true } : {}) };
     this.emit(rt, { type: 'reply.structured', reply: shown });
     rt.turn = null;
+    const isOpen = this.chats.get(rt.info.chatId) === rt;
+    let isFlushing = false;
     // At a limit, the chat goes straight on to the failover agent, so it never shows as idle in between.
-    if (t?.limit && this.chats.get(rt.info.chatId) === rt && this.failoverTarget(rt)) void this.failOver(rt, t);
-    else this.emit(rt, { type: 'status', state: 'idle' });
-    if (sorter) this.startSort(rt, sorter, summary, shown);
-    // Main chats only; a reply cut off by a limit runs again on the failover agent, and that retry gets the entry.
-    if (rt.info.kind === 'chat' && t && !t.limit) this.startProcessing(rt, summary);
-    for (const p of this.processors) await this.safe(rt, p, 'onTurnEnd', () => p.onTurnEnd?.(summary, this.ctx(rt, p)));
+    // A turn the agent started itself has no message to retry.
+    if (t?.limit && !t.startedBy && isOpen && this.failoverTarget(rt)) void this.failOver(rt, t);
+    // Queued messages go out next, so the chat stays running (and new messages queue behind them). One flush at a
+    // time: a turn that started and ended while another flush waits leaves the queue to it.
+    else if (rt.queue.length && isOpen && !rt.isSendingQueue) rt.isSendingQueue = isFlushing = true;
+    else if (!rt.isSendingQueue) this.emit(rt, { type: 'status', state: 'idle' });
+    try {
+      if (sorter) this.startSort(rt, sorter, summary, shown);
+      // Main chats only; a reply cut off by a limit runs again on the failover agent, and that retry gets the entry.
+      const processing = rt.info.kind === 'chat' && t && !t.limit ? this.startProcessing(rt, summary) : undefined;
+      for (const p of this.processors) await this.safe(rt, p, 'onTurnEnd', () => p.onTurnEnd?.(summary, this.ctx(rt, p)));
+      // After this turn's history entry is made, so the queued turn sends processed history rather than the raw one.
+      await processing;
+    } finally {
+      // Whatever went wrong above, the queue goes out (or the chat goes idle): never stuck running.
+      if (isFlushing) await this.sendQueue(rt);
+    }
   }
 
   // ───────────────────────── processed history ─────────────────────────
@@ -606,10 +749,10 @@ export class Engine {
   private cacheTtl(): CacheTtl { return this.settings.cacheTtl?.() ?? DEFAULT_CACHE_TTL; }
 
   /** Make the finished turn's entry in the background (always, so turning processed history on later finds it ready). */
-  private startProcessing(rt: ChatRuntime, summary: TurnSummary) {
+  private startProcessing(rt: ChatRuntime, summary: TurnSummary): Promise<void> {
     const key = `${rt.info.chatId}:${summary.turnId}`;
     this.processing.add(key);
-    void (async () => {
+    return (async () => {
       try {
         let made: { user: string; assistant: string } | undefined;
         let by = 'default';
@@ -786,8 +929,8 @@ export class Engine {
 
   private emit(rt: ChatRuntime, e: NewEvent) {
     const ev = { ...e, seq: ++this.seq, at: new Date().toISOString(), chatId: rt.info.chatId, sessionId: rt.info.sessionId ?? null } as CoreEvent;
-    if (ev.type !== 'chat.updated') this.store.logEvent(ev);
-    if (rt.turn && ev.type !== 'assistant.delta') rt.turn.events.push(ev);
+    if (ev.type !== 'chat.updated' && ev.type !== 'queue.updated') this.store.logEvent(ev);
+    if (rt.turn && ev.type !== 'assistant.delta' && ev.type !== 'queue.updated') rt.turn.events.push(ev);
     for (const type of [ev.type, '*']) for (const fn of this.listeners.get(type) ?? []) {
       try { fn(ev); } catch (err) { console.error('listener error', err); }
     }

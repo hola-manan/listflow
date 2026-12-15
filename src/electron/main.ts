@@ -278,6 +278,7 @@ handle('openChat', (chatId: string) => {
   return engine.openChat(chatId);
 });
 handle('send', (chatId: string, text: string, attachments?: string[]) => engine.send(chatId, text, attachments));
+handle('cancelQueued', (chatId: string, queuedId: string) => engine.cancelQueued(chatId, queuedId));
 handle('sideAsk', (chatId: string, text: string) => engine.sideAsk(chatId, text));
 handle('resetSideAsk', (chatId: string) => engine.resetSideAsk(chatId));
 handle('interrupt', (chatId: string) => engine.interrupt(chatId));

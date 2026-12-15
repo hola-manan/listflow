@@ -60,7 +60,10 @@ await step('connect a folder through the modal', async () => {
   await access.selectOption('ask'); // the next step needs a permission card
   await win.getByRole('button', { name: 'Attach folder' }).click();
   await win.getByText('Folder: project/').waitFor();
-  assert.equal(await win.locator('[aria-label="Open tabs"] [role=tab]').count(), 1, 'empty chat replaced, not duplicated');
+  // The swap (remove the empty chat, create one in the folder) finishes after the folder shows: wait for it to settle.
+  const tabs = win.locator('[aria-label="Open tabs"] [role=tab]');
+  for (const startedAt = Date.now(); (await tabs.count()) !== 1 && Date.now() - startedAt < 5000;) await win.waitForTimeout(100);
+  assert.equal(await tabs.count(), 1, 'empty chat replaced, not duplicated');
 });
 
 await step('send a prompt in a new chat', async () => {

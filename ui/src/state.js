@@ -38,7 +38,7 @@ export const update = () => {
   requestAnimationFrame(() => { queued = false; renderFn(); });
 };
 
-const newChatState = (info) => ({ info, turns: [], switches: [], status: 'idle', permissions: [], error: null });
+const newChatState = (info) => ({ info, turns: [], switches: [], status: 'idle', permissions: [], error: null, queued: [] });
 
 const curTurn = (c) => c.turns.at(-1);
 
@@ -46,7 +46,7 @@ const curTurn = (c) => c.turns.at(-1);
 function reduce(c, ev) {
   switch (ev.type) {
     case 'turn.start':
-      c.turns.push({ turnId: ev.turnId, retryOf: ev.retryOf, prompt: ev.originalText, attachments: ev.attachments ?? [], live: '', texts: [], tools: [], subagentTools: 0, running: true, reply: null, end: null, errors: [] });
+      c.turns.push({ turnId: ev.turnId, retryOf: ev.retryOf, startedBy: ev.startedBy, prompt: ev.originalText, attachments: ev.attachments ?? [], live: '', texts: [], tools: [], subagentTools: 0, running: true, reply: null, end: null, errors: [] });
       c.status = 'running';
       break;
     case 'assistant.delta': {
@@ -101,6 +101,9 @@ function reduce(c, ev) {
       break;
     case 'chat.updated':
       c.info = ev.chat;
+      break;
+    case 'queue.updated':
+      c.queued = ev.queued;
       break;
     case 'agent.switched': // shown before the turn that comes next
       (c.switches ??= []).push({ ...ev, beforeTurn: c.turns.length });
@@ -167,10 +170,12 @@ export async function newChat(opts = {}) {
 export async function openChat(chatId) {
   const existing = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
   if (existing) { S.activeTab = existing.id; return update(); }
-  const { chat, events, sorting = [] } = await api().openChat(chatId);
+  const { chat, events, sorting = [], running = false, queued = [] } = await api().openChat(chatId);
   const c = newChatState(chat);
   for (const ev of events) reduce(c, ev);
-  for (const t of c.turns) if (t.running && !t.reply) { t.running = false; t.interrupted = true; }
+  // A turn the engine still runs (after the window reloads) shows as running, not cut off.
+  const live = running ? c.turns.at(-1) : null;
+  for (const t of c.turns) if (t.running && !t.reply && t !== live) { t.running = false; t.interrupted = true; }
   // `sorting` includes older replies that opening the chat queued for sorting; anything else still marked sorting was cut off.
   for (const t of c.turns) {
     if (!t.reply) continue;
@@ -178,8 +183,9 @@ export async function openChat(chatId) {
     if (sorting.includes(t.turnId)) t.reply = { ...reply, isSorting: true };
     else if (t.reply.isSorting) t.reply = { ...reply, isSorting: false, sortError: 'Sorting stopped before it finished.' };
   }
-  c.status = 'idle';
+  c.status = running ? 'running' : 'idle';
   c.permissions = [];
+  c.queued = queued;
   S.chats[chatId] = c;
   const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
   S.tabs.push(tab);
@@ -194,6 +200,13 @@ export async function closeTab(tabId) {
   S.tabs.splice(i, 1);
   if (S.activeTab === tabId) S.activeTab = (S.tabs[i] ?? S.tabs[i - 1])?.id ?? null;
   if (tab.kind === 'chat') {
+    // Closing stops the chat's agent, and its queue with it: the queued messages go back to the draft, not lost.
+    const queued = S.chats[tab.chatId]?.queued ?? [];
+    if (queued.length) {
+      const d = draftOf(tab.chatId);
+      d.text = [...queued.map((q) => q.text), d.text].filter((x) => x.trim()).join('\n\n');
+      d.attachments = [...new Set([...queued.flatMap((q) => q.attachments), ...d.attachments])];
+    }
     await api().closeChat(tab.chatId);
     delete S.chats[tab.chatId];
     delete S.side[tab.chatId];
@@ -208,6 +221,8 @@ export async function closeTab(tabId) {
 export async function deleteChat(chatId) {
   const tab = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
   if (tab) await closeTab(tab.id);
+  // Closing put any queued messages back in its draft; the chat is going, so they go with it.
+  delete S.drafts[chatId];
   await api().deleteChat(chatId);
   S.app.chats = S.app.chats.filter((c) => c.chatId !== chatId);
   forgetReplyImportance(chatId);
@@ -228,6 +243,11 @@ export async function send() {
 }
 
 export const stop = (chatId = activeChatId()) => chatId && api().interrupt(chatId);
+
+/** Take back a message queued while the chat was busy. */
+export async function cancelQueued(chatId, queuedId) {
+  try { await api().cancelQueued(chatId, queuedId); } catch (e) { toast(e.message); }
+}
 
 /** `extra`: { answers, annotations } for a question card, { message } for plan feedback. */
 export async function respondPermission(chatId, requestId, decision, extra) {
