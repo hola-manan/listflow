@@ -1,6 +1,6 @@
 {
-  "name": "listflow",
-  "displayName": "Listflow",
+  "name": "weft",
+  "displayName": "Weft",
   "description": "Claude Code as sorted, filterable lists: what needs you, what was built, findings, next steps and fixes. Runs in VS Code, Antigravity, Cursor and other VS Code-based editors.",
   "version": "0.1.0",
   "publisher": "weftcode",
@@ -21,51 +21,51 @@
   "contributes": {
     "commands": [
       {
-        "command": "listflow.open",
-        "title": "Listflow: Open",
+        "command": "weft.open",
+        "title": "Weft: Open",
         "icon": "$(checklist)"
       },
       {
-        "command": "listflow.newChat",
-        "title": "Listflow: New Chat"
+        "command": "weft.newChat",
+        "title": "Weft: New Chat"
       },
       {
-        "command": "listflow.addSelection",
-        "title": "Listflow: Add Selection to Chat"
+        "command": "weft.addSelection",
+        "title": "Weft: Add Selection to Chat"
       },
       {
-        "command": "listflow.addFile",
-        "title": "Listflow: Add File to Chat"
+        "command": "weft.addFile",
+        "title": "Weft: Add File to Chat"
       }
     ],
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "listflow",
-          "title": "Listflow",
+          "id": "weft",
+          "title": "Weft",
           "icon": "media/activity.svg"
         }
       ]
     },
     "views": {
-      "listflow": [
+      "weft": [
         {
-          "id": "listflow.launcher",
-          "name": "Listflow",
+          "id": "weft.launcher",
+          "name": "Weft",
           "type": "webview"
         }
       ]
     },
     "configuration": {
-      "title": "Listflow",
+      "title": "Weft",
       "properties": {
-        "listflow.claudePath": {
+        "weft.claudePath": {
           "type": "string",
           "scope": "machine",
           "default": "",
           "markdownDescription": "Path to the `claude` executable (Claude Code). Leave empty to find it on your PATH."
         },
-        "listflow.defaultAccess": {
+        "weft.defaultAccess": {
           "type": "string",
           "scope": "machine",
           "enum": [
@@ -88,28 +88,28 @@
     "menus": {
       "editor/context": [
         {
-          "command": "listflow.addSelection",
+          "command": "weft.addSelection",
           "when": "editorHasSelection",
-          "group": "9_listflow"
+          "group": "9_weft"
         }
       ],
       "explorer/context": [
         {
-          "command": "listflow.addFile",
+          "command": "weft.addFile",
           "when": "!explorerResourceIsFolder",
-          "group": "9_listflow"
+          "group": "9_weft"
         }
       ],
       "commandPalette": [
         {
-          "command": "listflow.addSelection",
+          "command": "weft.addSelection",
           "when": "editorHasSelection"
         }
       ]
     },
     "keybindings": [
       {
-        "command": "listflow.addSelection",
+        "command": "weft.addSelection",
         "key": "ctrl+alt+l",
         "mac": "cmd+alt+l",
         "when": "editorHasSelection"

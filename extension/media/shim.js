@@ -1,4 +1,4 @@
-// Gives the Listflow screen its `window.claude` inside a VS Code webview (API.md): every method is a message to the
+// Gives the Weft screen its `window.claude` inside a VS Code webview (API.md): every method is a message to the
 // extension, which runs the engine. Loaded before the screen's own scripts.
 (() => {
   const vscode = acquireVsCodeApi();

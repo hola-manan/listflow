@@ -5,10 +5,10 @@ import path from 'node:path';
 import type { Access, HostPlatform } from '../../src/host/service.js';
 import { findOnPath } from './paths.js';
 
-const SECRET_KEY = 'listflow.anthropicApiKey';
+const SECRET_KEY = 'weft.anthropicApiKey';
 
 export function createPlatform(context: vscode.ExtensionContext, emit: HostPlatform['emit']): HostPlatform {
-  const config = () => vscode.workspace.getConfiguration('listflow');
+  const config = () => vscode.workspace.getConfiguration('weft');
   return {
     version: String(context.extension.packageJSON.version),
     homeDir: os.homedir(),

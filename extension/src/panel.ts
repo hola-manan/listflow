@@ -1,10 +1,10 @@
-/** The Listflow screen in an editor tab: the app's own UI in a webview, talking to the service through messages. */
+/** The Weft screen in an editor tab: the app's own UI in a webview, talking to the service through messages. */
 import * as vscode from 'vscode';
 import fs from 'node:fs';
 import type { ListflowService } from '../../src/host/service.js';
 
-const VIEW_TYPE = 'listflow.panel';
-const STORE_KEY = 'listflow.ui';
+const VIEW_TYPE = 'weft.panel';
+const STORE_KEY = 'weft.ui';
 
 export interface PanelDeps {
   context: vscode.ExtensionContext;
@@ -31,7 +31,7 @@ export class ListflowPanel {
   /** Shows the panel, creating it if needed. */
   static show(deps: PanelDeps) {
     if (ListflowPanel.current) { ListflowPanel.current.panel.reveal(); return ListflowPanel.current; }
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, 'Listflow', vscode.ViewColumn.Active, ListflowPanel.options(deps.context));
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, 'Weft', vscode.ViewColumn.Active, ListflowPanel.options(deps.context));
     return new ListflowPanel(panel, deps);
   }
 
@@ -80,8 +80,8 @@ export class ListflowPanel {
       // Closing the tab doesn't stop the agents: say so, so a long task isn't forgotten.
       const n = deps.service().runningChats();
       if (n > 0) {
-        void vscode.window.showInformationMessage(`${n === 1 ? 'A Listflow chat is' : `${n} Listflow chats are`} still working in the background.`, 'Reopen')
-          .then((pick) => { if (pick) void vscode.commands.executeCommand('listflow.open'); });
+        void vscode.window.showInformationMessage(`${n === 1 ? 'A Weft chat is' : `${n} Weft chats are`} still working in the background.`, 'Reopen')
+          .then((pick) => { if (pick) void vscode.commands.executeCommand('weft.open'); });
       }
     });
     panel.webview.onDidReceiveMessage((m) => this.onMessage(m));
