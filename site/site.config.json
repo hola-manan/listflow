@@ -1,0 +1,21 @@
+{
+  "name": "Weft",
+  "tagline": "Less to read for you. Less to send for the model.",
+  "domain": "",
+  "contactEmail": "hello@example.com",
+  "repoUrl": "https://github.com/hola-manan/listflow",
+  "downloadUrl": "https://github.com/hola-manan/listflow/releases",
+  "extensionUrl": "",
+  "demoUrl": "",
+  "checkout": {
+    "soloTrial": "",
+    "soloBuy": "",
+    "teamTrial": "",
+    "teamBuy": ""
+  },
+  "prices": {
+    "solo": "",
+    "team": "",
+    "enterprise": ""
+  }
+}

@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{name}}: your coding agent, sorted</title>
+<meta name="claude:search" content="Landing page for {{name}}, a desktop app and VS Code extension around coding agents. It shows a dark app mock-up of a sorted agent reply, how the product works, its features, and Solo, Team and Enterprise plans. Also called a product site, marketing page or homepage.">
+<meta name="description" content="{{name}} sorts every coding-agent reply into what needs you, what was built and what's next, and sends the model a short record of earlier turns instead of the whole raw history. Desktop app and VS Code extension.">
+<meta property="og:title" content="{{name}}: your coding agent, sorted">
+<meta property="og:description" content="{{tagline}}">
+<meta property="og:type" content="website">
+{{canonical}}
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Work+Sans:wght@400;500;600&family=Fira+Code:wght@500&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="top band">
+  <a class="brand" href="#top" aria-label="{{name}} home">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><g stroke-linecap="round" stroke-width="3"><path d="M11 6v20M21 6v20" stroke="#5f6368"/><path d="M6 10h4m2 0h8m2 0h4M6 16h20" stroke="#8AB4F8"/><path d="M6 22h4m2 0h8m2 0h4" stroke="#F28B82"/></g></svg>
+    <span>{{name}}</span>
+  </a>
+  <nav class="links" aria-label="Sections">
+    <a href="#how">How it works</a>
+    <a href="#features">Features</a>
+    <a href="#plans">Plans</a>
+    <a href="#enterprise">Enterprise</a>
+    <a href="{{repoUrl}}">GitHub</a>
+  </nav>
+  <a class="btn small" href="#start">Get {{name}}</a>
+</header>
+
+<main id="top">
+
+<section class="hero band">
+  <div class="hero-copy">
+    <h1>{{tagline}}</h1>
+    <p class="lead">{{name}} runs your coding agent as it is and changes what comes out of it. Every reply is sorted into what needs you, what was built and what's next. From the second turn on, the model gets a short record of earlier turns instead of the whole raw history.</p>
+    <div class="cta">
+      <a class="btn" href="#start">Get {{name}}</a>
+      <a class="btn ghost" href="#plans">See plans</a>
+    </div>
+    <p class="fine">Desktop app and VS Code extension. Works with Claude Code and Antigravity, with your own Anthropic API key.</p>
+  </div>
+
+  <figure class="app" aria-label="Example of a sorted reply in {{name}}">
+    <div class="chrome">
+      <span class="tab on">Fix login redirect</span>
+      <span class="tab">Add rate limits <i class="dot" title="Waiting for you"></i></span>
+      <span class="tab">README.md</span>
+    </div>
+    <div class="convo">
+      <p class="you">Fix the redirect loop after login and add a test for it.</p>
+      <div class="reply">
+        <p class="sum">Fixed the loop and added a regression test. One choice is left to you.</p>
+
+        <div class="cat need">
+          <h3>Needs you <span class="n">1</span><span class="imp" title="Importance filter">≥ 3</span></h3>
+          <div class="item open">
+            <b>Where should expired sessions land?</b>
+            <q>I sent expired sessions to /login for now. Say if /welcome is better.</q>
+          </div>
+        </div>
+
+        <div class="cat">
+          <h3>What it built <span class="n">2</span><span class="imp">≥ 3</span></h3>
+          <div class="item"><b>Redirect runs once after sign-in</b><span class="tag ok">tests passed</span></div>
+          <div class="item"><b>Regression test for the redirect loop</b></div>
+        </div>
+
+        <div class="cat">
+          <h3>Findings <span class="n">1</span><span class="imp">≥ 3</span></h3>
+          <div class="item"><b>The loop came from a stale cookie check</b></div>
+          <p class="fold">2 discoveries folded</p>
+        </div>
+
+        <div class="cat">
+          <h3>What's next <span class="n">1</span><span class="imp">≥ 3</span></h3>
+          <div class="item"><b>Remove the old cookie helper</b></div>
+        </div>
+
+        <p class="fold">Bugs &amp; fixes: 1 of its own fixes, folded</p>
+        <p class="orig">See original reply</p>
+      </div>
+    </div>
+    <figcaption>Sample reply</figcaption>
+  </figure>
+</section>
+
+<section class="band how" id="how">
+  <h2>How it works</h2>
+  <ol class="steps">
+    <li>
+      <h3>Your agent works as usual</h3>
+      <p>Claude Code runs with the same prompt, tools and loop as in your terminal. {{name}} changes only what you see and what's sent to the model.</p>
+    </li>
+    <li>
+      <h3>Each reply is sorted</h3>
+      <p>When a turn ends, Antigravity reads the whole turn and files it under Needs you, What it built, Findings, What's next, and Bugs &amp; fixes. Every item quotes the turn, and each quote is checked word for word.</p>
+    </li>
+    <li>
+      <h3>The next turn carries less</h3>
+      <p>Earlier turns go to the model as short entries: what you asked, its answer, and a log of what it read, ran and changed. The turn in progress is never touched, and the prompt cache is kept for an hour.</p>
+    </li>
+  </ol>
+  <p class="note">How much this saves depends on your chats. So far it has been tested against a stand-in API, not measured on real accounts, so we don't quote a number yet.</p>
+</section>
+
+<section class="band features" id="features">
+  <h2>What's in it</h2>
+  <div class="grid">
+    <div><h3>Sorted replies</h3><p>Five categories, with what needs you on top. Importance sliders from 1 to 5 hide the small stuff, and the original reply is always one click away.</p></div>
+    <div><h3>Whole-chat view</h3><p>Everything built and found so far, plus the questions and next steps no later turn has settled.</p></div>
+    <div><h3>Switch at Claude's limit</h3><p>When Claude Code hits a usage or rate limit, the chat moves to Antigravity with everything so far and runs your request again. It moves back after the limit resets.</p></div>
+    <div><h3>Side Ask</h3><p>Ask a quick question in a side drawer without touching the main chat. Nothing from it goes back into the conversation.</p></div>
+    <div><h3>Many chats at once</h3><p>Tabs for chats and files, a file tree, Markdown preview, and a dot on any chat that's waiting for you.</p></div>
+    <div><h3>You stay in control</h3><p>Allow or deny commands and edits, answer the agent's questions and approve its plans right in the chat, at the permission level you pick.</p></div>
+    <div><h3>Your Claude Code chats</h3><p>Bring in the chats you already had in Claude Code and carry on where you left off.</p></div>
+    <div><h3>Connect Git</h3><p>Clone from GitHub, GitLab, Bitbucket or SSH with your own credentials, and keep repos up to date without touching local changes.</p></div>
+    <div><h3>Keyboard first</h3><p>New chat, switch tabs, stop a reply, step through items with J and K, open Side Ask. Press ? for the full list.</p></div>
+    <div><h3>Your own processing</h3><p>TypeScript hooks to restructure replies, rewrite prompts, watch every API call and token, and decide what the model gets of each turn.</p></div>
+  </div>
+
+  <div class="data">
+    <h3>Where your data goes</h3>
+    <ul>
+      <li>It runs on your computer. The traffic proxy listens only on your own machine and never stores your API key.</li>
+      <li>Sorting, and moving a chat to Antigravity, send the chat to Google through Antigravity. So does Side Ask when Antigravity is installed.</li>
+      <li>Key-shaped secrets are masked before a chat goes to Antigravity. Other text goes as it is.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band plans" id="plans">
+  <h2>Plans</h2>
+  <p class="sub">Solo and Team are self-serve: start a trial, buy, and your license key arrives by email. Enterprise starts with a conversation.</p>
+  <div class="plan-row">
+    <article class="plan">
+      <h3>Solo</h3>
+      <p class="price">{{priceSolo}}</p>
+      <p>For one developer.</p>
+      <ul>
+        <li>Desktop app and VS Code extension</li>
+        <li>Sorted replies and the whole-chat view</li>
+        <li>Shorter history and the one-hour cache</li>
+        <li>Switch to Antigravity at Claude's limit</li>
+        <li>License key by email after checkout</li>
+      </ul>
+      <div class="plan-cta">
+        <a class="btn" href="{{soloTrial}}">Start free trial</a>
+        <a class="btn ghost" href="{{soloBuy}}">Buy</a>
+      </div>
+    </article>
+
+    <article class="plan pick">
+      <h3>Team</h3>
+      <p class="price">{{priceTeam}}</p>
+      <p>For teams that want admin controls.</p>
+      <ul>
+        <li>Everything in Solo, per seat</li>
+        <li>Admin server you run with Docker</li>
+        <li>Web console: owners, admins, auditors, members</li>
+        <li>Policy over agents, models, permission levels and repos</li>
+        <li>Usage by person, agent, model and day</li>
+      </ul>
+      <div class="plan-cta">
+        <a class="btn" href="{{teamTrial}}">Start team trial</a>
+        <a class="btn ghost" href="{{teamBuy}}">Buy seats</a>
+      </div>
+    </article>
+
+    <article class="plan">
+      <h3>Enterprise</h3>
+      <p class="price">{{priceEnterprise}}</p>
+      <p>For companies with a security review.</p>
+      <ul>
+        <li>Everything in Team</li>
+        <li>Single sign-on with your OIDC provider</li>
+        <li>SCIM: joiners and leavers handled by IT</li>
+        <li>Tamper-evident audit log, sent to your SIEM</li>
+        <li>Self-hosted in your network, licenses checked offline</li>
+      </ul>
+      <div class="plan-cta">
+        <a class="btn" href="{{demoUrl}}">Book a demo</a>
+      </div>
+      <p class="fine">Or write to {{email}}</p>
+    </article>
+  </div>
+</section>
+
+<section class="band ent" id="enterprise">
+  <h2>Answers for your security team</h2>
+  <dl class="qa">
+    <div><dt>Does our code go to your servers?</dt><dd>No. The admin server gets session details only: who signed in, which agent and model, the permission level, a repository id, tokens, cost and outcome. Never prompts, replies, commands, file paths or file contents.</dd></div>
+    <div><dt>Can we limit what the agent does?</dt><dd>Yes. Policy sets which agents, models, permission levels and repositories are allowed, with overrides per group, plus concurrency and daily token limits.</dd></div>
+    <div><dt>Can it run destructive commands?</dt><dd>Every Claude Code shell command is checked against your blocked list before it runs, in every permission mode. Antigravity has no such check, so under policy it runs no commands at all.</dd></div>
+    <div><dt>Can we see what happened?</dt><dd>An append-only, hash-chained audit log shows if anything was changed. Export it as JSONL or stream it to your SIEM.</dd></div>
+    <div><dt>Can it run inside our network?</dt><dd>Yes: one Docker container and one volume, or a Kubernetes manifest. Signed licenses are checked offline, and laptops keep working for 72 hours on a cached policy.</dd></div>
+    <div><dt>Who leaves when someone leaves?</dt><dd>Deactivate them in your identity provider. SCIM signs them out of the app within 15 minutes.</dd></div>
+  </dl>
+</section>
+
+<section class="band start" id="start">
+  <h2>Get {{name}}</h2>
+  <div class="ways">
+    <div>
+      <h3>Desktop app</h3>
+      <p>Download the latest release.</p>
+      <a class="btn" href="{{downloadUrl}}">Download</a>
+    </div>
+    <div>
+      <h3>VS Code extension</h3>
+      <p>The same app inside your editor, with Add Selection to Chat and diffs in the editor.</p>
+      <a class="btn ghost" href="{{extensionUrl}}">Get the extension</a>
+    </div>
+    <div>
+      <h3>From source</h3>
+      <p>Needs Node 20 or later and git.</p>
+<pre><code>git clone {{repoUrl}}
+cd listflow
+npm install
+npm run dev</code></pre>
+    </div>
+  </div>
+  <p class="fine">Sorting and the switch at Claude's limit need the Antigravity CLI (agy) installed and signed in. Without it, replies show as a plain list.</p>
+</section>
+
+<section class="band access" id="get-access"{{accessHidden}}>
+  <h2>Checkout isn't open yet</h2>
+  <p>Trials and license keys are coming soon. Until then, write to <a href="{{accessMail}}">{{email}}</a> for an early trial key or a demo.</p>
+</section>
+
+</main>
+
+<footer class="band foot">
+  <span>© {{year}} {{name}}</span>
+  <a href="{{repoUrl}}">GitHub</a>
+  <a href="#plans">Plans</a>
+  <span>{{email}}</span>
+</footer>
+
+</body>
+</html>
