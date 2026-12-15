@@ -25,6 +25,8 @@ export async function activate(context: vscode.ExtensionContext) {
   /** Concurrent callers (restored panel, launcher, a command) share one start. */
   const ensureService = () => (starting ??= startService().catch((e) => { starting = undefined; throw e; }));
   const open = async () => { await ensureService(); return ListflowPanel.show(deps); };
+  /** The launcher opens Listflow on its own, so nothing else would show a failed start. */
+  const openFromLauncher = () => open().catch((e: Error) => { void vscode.window.showErrorMessage(`Listflow couldn't start: ${e.message}`); });
 
   context.subscriptions.push(
     vscode.commands.registerCommand('listflow.open', open),
@@ -54,9 +56,9 @@ export async function activate(context: vscode.ExtensionContext) {
         view.webview.html = '<body style="padding:12px;font-family:var(--vscode-font-family)"><p>Listflow opens in an editor tab.</p>'
           + '<button id="b" style="width:100%;padding:6px">Open Listflow</button>'
           + '<script>const v=acquireVsCodeApi();document.getElementById("b").onclick=()=>v.postMessage("open")</script></body>';
-        view.webview.onDidReceiveMessage(() => { void open(); });
-        view.onDidChangeVisibility(() => { if (view.visible) void open(); });
-        if (view.visible) void open();
+        view.webview.onDidReceiveMessage(() => { void openFromLauncher(); });
+        view.onDidChangeVisibility(() => { if (view.visible) void openFromLauncher(); });
+        if (view.visible) void openFromLauncher();
       },
     }),
   );
@@ -64,5 +66,7 @@ export async function activate(context: vscode.ExtensionContext) {
 }
 
 export async function deactivate() {
+  // A start still under way would leave its engine running: let it finish, then stop it.
+  await starting?.catch(() => undefined);
   await service?.stop();
 }

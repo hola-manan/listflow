@@ -19,7 +19,13 @@ export class ListflowPanel {
   static readonly calls: string[] = [];
   private static readonly MAX_CALLS = 200;
   private isReady = false;
+  /** Sent to the screen once it's ready: what the user asked to add, in order. */
   private readonly queued: unknown[] = [];
+  /**
+   * App-wide updates (git, import or organization progress) that came while the screen was starting; only the newest
+   * of each kind matters. Chat events aren't held: opening a chat replays them, so holding them would show them twice.
+   */
+  private readonly latestAppEvents = new Map<string, unknown>();
   private readonly handlers: Record<string, (...args: any[]) => unknown>;
 
   /** Shows the panel, creating it if needed. */
@@ -48,8 +54,11 @@ export class ListflowPanel {
 
   /** Sends an engine event to the screen, if it's open. */
   static emit(channel: string, payload: unknown) {
-    const ev = channel === 'claude:gitProgress' ? { type: 'git.progress', line: payload } : payload;
-    void ListflowPanel.current?.panel.webview.postMessage({ type: 'event', ev });
+    const ev = (channel === 'claude:gitProgress' ? { type: 'git.progress', line: payload } : payload) as { type: string; chatId?: string };
+    const panel = ListflowPanel.current;
+    if (!panel) return;
+    if (panel.isReady) void panel.panel.webview.postMessage({ type: 'event', ev });
+    else if (!ev.chatId) panel.latestAppEvents.set(ev.type, ev);
   }
 
   /** Puts text and files in the active chat's composer. Waits if the screen is still starting. */
@@ -81,16 +90,19 @@ export class ListflowPanel {
   private async onMessage(m: { type: string; id?: number; method?: string; args?: unknown[]; key?: string; value?: unknown }) {
     if (m.type === 'uiReady') {
       this.isReady = true;
-      for (const ev of this.queued.splice(0)) void this.panel.webview.postMessage({ type: 'event', ev });
+      const held = [...this.latestAppEvents.values(), ...this.queued.splice(0)];
+      this.latestAppEvents.clear();
+      for (const ev of held) void this.panel.webview.postMessage({ type: 'event', ev });
     } else if (m.type === 'persist' && m.key) {
       const saved = this.deps.context.workspaceState.get<Record<string, unknown>>(STORE_KEY, {});
       await this.deps.context.workspaceState.update(STORE_KEY, { ...saved, [m.key]: m.value });
     } else if (m.type === 'call' && m.method) {
-      const fn = this.handlers[m.method];
+      // Own keys only: `constructor` or `toString` must not be callable from the page.
+      const fn = Object.hasOwn(this.handlers, m.method) ? this.handlers[m.method] : undefined;
       ListflowPanel.record(m.method);
       try {
         if (!fn) throw new Error(`Unknown method ${m.method}`);
-        const value = await fn(...(m.args ?? []));
+        const value = await fn(...(Array.isArray(m.args) ? m.args : []));
         void this.panel.webview.postMessage({ type: 'result', id: m.id, ok: true, value: value ?? null });
       } catch (e) {
         void this.panel.webview.postMessage({ type: 'result', id: m.id, ok: false, error: (e as Error).message });

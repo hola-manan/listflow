@@ -154,7 +154,6 @@ export class ListflowService {
     const ent = this.p.enterprise ?? null;
     /** With the layer on, every agent session is policy-checked and recorded. */
     const guarded = (a: AgentAdapter) => (ent ? ent.guard(a) : a);
-    const canSort = this.canSort();
     this.engine = new Engine(
       {
         apiKey: this.apiKey,
@@ -324,6 +323,7 @@ export class ListflowService {
     const inside = path.relative(path.resolve(proj.path), abs);
     if (inside.startsWith('..') || path.isAbsolute(inside)) throw new Error('File is outside the connected folder');
     if (!fs.existsSync(abs)) throw new Error(`${rel} no longer exists`);
+    if (!fs.statSync(abs).isFile()) throw new Error(`${rel} is not a file`);
     return abs;
   }
 
