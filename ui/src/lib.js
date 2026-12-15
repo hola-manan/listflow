@@ -78,8 +78,12 @@ export const toolIcon = (name) => ({
   WebFetch: 'public', WebSearch: 'travel_explore', Task: 'account_tree', Agent: 'account_tree', TodoWrite: 'checklist',
 }[name] ?? 'build');
 
-/** localStorage that never throws. */
+/** Saved preferences that never throw. A host can provide its own storage (the IDE extension does); else localStorage. */
+const storage = () => window.__listflowStorage ?? localStorage;
 export const persist = {
-  get(key, fallback) { try { const v = localStorage.getItem(`listflow:${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
-  set(key, value) { try { localStorage.setItem(`listflow:${key}`, JSON.stringify(value)); } catch { /* ignore */ } },
+  get(key, fallback) { try { const v = storage().getItem(`listflow:${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
+  set(key, value) { try { storage().setItem(`listflow:${key}`, JSON.stringify(value)); } catch { /* ignore */ } },
 };
+
+/** Asks yes or no. A host that can't show confirm() (a webview) provides `window.claude.confirm`. */
+export const confirmAction = async (message, action) => (window.claude?.confirm ? window.claude.confirm(message, action) : confirm(message));

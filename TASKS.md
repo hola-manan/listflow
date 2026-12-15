@@ -13,8 +13,8 @@ Last updated 2026-12-13. Done so far: the plumbing (engine, IPC, stored events, 
 
 ## 3. Gaps from the frontend vs backend review
 - [ ] Side Ask thread is lost when the tab closes and isn't restored on reopen.
-- [ ] Closing a tab with a running agent stops it without asking.
-- [ ] Reopening a chat forces "idle" and ignores the backend's `running` flag (`state.js`).
+- [x] Closing a tab with a running agent stops it without asking. (Asks first now, 2026-12-14.)
+- [x] Reopening a chat forces "idle" and ignores the backend's `running` flag (`state.js`). (Fixed 2026-12-14.)
 - [ ] Rename chats in the UI (`renameChat` exists in the backend).
 - [x] Keyboard shortcuts (done 2026-12-13; README, Keyboard shortcuts). Ctrl/Cmd+W closes the tab, which asks first when its chat is working; the tab's × button still doesn't ask (the gap above).
 - [ ] Smaller: diff viewer, ignore patterns in the Git modal, data-folder setting, searchable recent lists (capped at 30 today).

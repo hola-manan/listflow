@@ -1,5 +1,5 @@
 // Connect folder, Connect Git and Settings dialogs, and the Modal they (and the Keyboard shortcuts dialog) share.
-import { html, Icon, cx, useState, useEffect, useRef, fmtSize, fileIcon } from '../lib.js';
+import { html, Icon, cx, useState, useEffect, useLayoutEffect, useRef, fmtSize, fileIcon } from '../lib.js';
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
 import { ShortcutsModal } from './shortcuts-modal.js';
 
@@ -18,13 +18,14 @@ const ACCESS = [['full', 'Full access'], ['edit', 'Read + Edit'], ['ask', 'Ask b
 /** `onClose` runs on Esc, the backdrop and the X; `isClosable` false (while something runs) keeps the dialog up. */
 export function Modal({ icon, title, sub, children, footer, onClose = close, isClosable = true, width = 'max-w-md' }) {
   const dismiss = () => isClosable && onClose();
-  useEffect(() => {
+  // Layout effects run as soon as the dialog is on the page, so an Esc pressed right after it appears isn't lost.
+  useLayoutEffect(() => {
     const k = (e) => e.key === 'Escape' && dismiss();
     document.addEventListener('keydown', k);
     return () => document.removeEventListener('keydown', k);
   }, [isClosable, onClose]);
   const panel = useRef(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // A shortcut can open a dialog while you type: without taking focus, Esc and Enter would still reach
     // the prompt box behind it (stopping or sending the chat). Give focus back when the dialog closes.
     const opener = document.activeElement;

@@ -1,6 +1,6 @@
 // Runs the keyboard shortcuts in ui/src/keys.js. One keydown listener for the
 // whole window; dialogs, menus and the prompt box keep their own keys (Esc, Enter).
-import { S, update, newChat, closeTab, setLayout, stop, activeChat, draftOf } from './state.js';
+import { S, update, newChat, closeTab, setLayout, stop, activeChat } from './state.js';
 import { shortcutFor, isTextField, tabAfter, itemAfter } from './keys.js';
 
 export const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || globalThis.navigator?.userAgent || '');
@@ -14,22 +14,10 @@ const showTab = (id) => { if (id && id !== S.activeTab) { S.activeTab = id; upda
 
 const openModal = (name) => { S.modal = name; update(); };
 
-/** Closing a chat's tab stops its agent, so a chat that's working or waiting for you asks first. */
+/** Mod+W: closes the tab on screen. closeTab asks first when that would stop a chat or throw away a typed prompt. */
 export function closeActiveTab() {
   const tab = S.tabs.find((t) => t.id === S.activeTab);
-  if (!tab) return;
-  if (tab.kind === 'chat') {
-    const c = S.chats[tab.chatId];
-    const title = c?.info.title ?? 'This chat';
-    const isWaiting = c?.permissions.length > 0;
-    const isWorking = c?.status === 'running' || S.side[tab.chatId]?.status === 'running';
-    if (isWaiting && !confirm(`"${title}" is waiting for you. Closing its tab turns down what it asked and stops it. Close anyway?`)) return;
-    if (!isWaiting && isWorking && !confirm(`"${title}" is still working. Closing its tab stops it. Close anyway?`)) return;
-    // A chat that never ran is deleted when its tab closes, and the prompt typed in it with it.
-    const isUnsentFirstPrompt = c?.turns.length === 0 && draftOf(tab.chatId).text.trim() !== '';
-    if (isUnsentFirstPrompt && !confirm('Closing this new chat throws away the prompt you typed. Close anyway?')) return;
-  }
-  void closeTab(tab.id);
+  if (tab) void closeTab(tab.id);
 }
 
 /** J / K: the reply items in the chat on screen. Enter or Space on an item opens or closes it. */

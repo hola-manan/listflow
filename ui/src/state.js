@@ -1,5 +1,5 @@
 // App state + actions. All talk to the engine goes through window.claude.
-import { persist } from './lib.js';
+import { persist, confirmAction } from './lib.js';
 import { defaultImportance, defaultsAt, recordDefaults, replyImportance } from './categories.js';
 
 const api = () => window.claude;
@@ -35,8 +35,28 @@ export const onChange = (fn) => { renderFn = fn; };
 export const update = () => {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; renderFn(); });
+  requestAnimationFrame(() => { queued = false; saveTabs(); renderFn(); });
 };
+
+/** A host that keeps the screen's tabs for the next time it opens (the IDE extension) sets `window.claude.restoreTabs`. */
+let savedTabs = '';
+function saveTabs() {
+  if (!window.claude?.restoreTabs || !S.ready) return;
+  const state = JSON.stringify({ ids: S.tabs.filter((t) => t.kind === 'chat').map((t) => t.chatId), active: activeChatId() });
+  if (state === savedTabs) return;
+  savedTabs = state;
+  persist.set('openChats', JSON.parse(state));
+}
+
+async function restoreTabs() {
+  const { ids = [], active = null } = persist.get('openChats', {});
+  for (const id of ids) {
+    if (!S.app.chats.some((c) => c.chatId === id)) continue;
+    try { await openChat(id); } catch (e) { console.warn('Could not reopen chat', id, e); }
+  }
+  const tab = S.tabs.find((t) => t.kind === 'chat' && t.chatId === active);
+  if (tab) S.activeTab = tab.id;
+}
 
 const newChatState = (info) => ({ info, turns: [], switches: [], status: 'idle', permissions: [], error: null, queued: [] });
 
@@ -111,7 +131,20 @@ function reduce(c, ev) {
   }
 }
 
+/** Text and files the host wants in the active chat's composer (the IDE's "add selection" commands). */
+function compose({ text, attachments }) {
+  const chatId = activeChatId() ?? S.tabs.find((t) => t.kind === 'chat')?.chatId;
+  if (!chatId) return;
+  const d = draftOf(chatId);
+  if (text) d.text = d.text.trim() ? `${d.text.replace(/\s+$/, '')}\n\n${text}` : text;
+  for (const a of attachments ?? []) if (!d.attachments.includes(a)) d.attachments.push(a);
+  S.activeTab = `chat:${chatId}`;
+  update();
+  setTimeout(() => document.getElementById('composer-input')?.focus(), 50);
+}
+
 function handleEvent(ev) {
+  if (ev.type === 'host.compose') return compose(ev);
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
   if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
@@ -139,8 +172,10 @@ export async function init() {
   api().on('*', handleEvent);
   S.app = await api().getAppState();
   S.ready = true;
+  if (api().restoreTabs) await restoreTabs();
   if (!S.tabs.length) await newChat();
   update();
+  window.claude.ready?.(); // a host that sends things to the screen waits for this
 }
 
 export const activeChatId = () => S.tabs.find((t) => t.id === S.activeTab && t.kind === 'chat')?.chatId ?? null;
@@ -184,7 +219,7 @@ export async function openChat(chatId) {
     else if (t.reply.isSorting) t.reply = { ...reply, isSorting: false, sortError: 'Sorting stopped before it finished.' };
   }
   c.status = running ? 'running' : 'idle';
-  c.permissions = [];
+  if (!running) c.permissions = [];
   c.queued = queued;
   S.chats[chatId] = c;
   const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
@@ -193,10 +228,30 @@ export async function openChat(chatId) {
   update();
 }
 
-export async function closeTab(tabId) {
-  const i = S.tabs.findIndex((t) => t.id === tabId);
+/**
+ * Closing a chat's tab stops its agent, so a chat that's working or waiting for you asks first, and so does a new chat
+ * whose typed prompt would be thrown away. The one place that asks: the tab's close button and Mod+W both come here.
+ */
+async function confirmClose(chatId) {
+  const c = S.chats[chatId];
+  const title = c?.info.title ?? 'This chat';
+  const isWaiting = c?.permissions.length > 0;
+  const isWorking = c?.status === 'running' || S.side[chatId]?.status === 'running';
+  if (isWaiting) return confirmAction(`"${title}" is waiting for you. Closing its tab turns down what it asked and stops it. Close anyway?`, 'Close tab');
+  if (isWorking) return confirmAction(`"${title}" is still working. Closing its tab stops it. Close anyway?`, 'Close tab');
+  // A chat that never ran is deleted when its tab closes, and the prompt typed in it with it.
+  if (c?.turns.length === 0 && draftOf(chatId).text.trim() !== '') return confirmAction('Closing this new chat throws away the prompt you typed. Close anyway?', 'Close tab');
+  return true;
+}
+
+/** `ask: false` when the user already said yes (deleting the chat asks its own question). */
+export async function closeTab(tabId, { ask = true } = {}) {
+  let i = S.tabs.findIndex((t) => t.id === tabId);
   if (i < 0) return;
   const tab = S.tabs[i];
+  if (ask && tab.kind === 'chat' && !(await confirmClose(tab.chatId))) return;
+  i = S.tabs.findIndex((t) => t.id === tabId);
+  if (i < 0) return;
   S.tabs.splice(i, 1);
   if (S.activeTab === tabId) S.activeTab = (S.tabs[i] ?? S.tabs[i - 1])?.id ?? null;
   if (tab.kind === 'chat') {
@@ -220,7 +275,7 @@ export async function closeTab(tabId) {
 
 export async function deleteChat(chatId) {
   const tab = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
-  if (tab) await closeTab(tab.id);
+  if (tab) await closeTab(tab.id, { ask: false });
   // Closing put any queued messages back in its draft; the chat is going, so they go with it.
   delete S.drafts[chatId];
   await api().deleteChat(chatId);
