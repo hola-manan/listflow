@@ -1,7 +1,9 @@
 /**
- * Side Ask context for agents that can't branch the main chat's session (such
- * as Antigravity): the main chat as a plain-text transcript, built from its
- * stored events and wrapped around the side question.
+ * Side Ask context: the main chat as a plain-text transcript, built from its
+ * stored events and wrapped around the side question. Agents that can't branch
+ * the main chat's session (such as Antigravity) get it from the start; a side
+ * session forked from the main chat's own gets only the update with each
+ * question, for what the main chat added after the fork.
  *
  * The transcript holds what the main agent itself saw: every prompt as sent,
  * every reply, tool call and tool result. Subagent internals are left out,

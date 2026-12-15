@@ -9,7 +9,7 @@ import type { AgentAdapter, AgentSession } from './adapter.js';
 import { startCaptureProxy, type CaptureProxy } from './proxy.js';
 import { Store } from './store.js';
 import { defaultStructure, filesFromToolCalls, titleFromPrompt } from './structure.js';
-import { sideAskPrompt } from './side-context.js';
+import { sideAskPrompt, transcriptEntries } from './side-context.js';
 import { handoffPrompt } from './handoff.js';
 import { DEFAULT_PLANS_DIR, planFromChat, PLAN_APPROVAL_TOOL } from './plan.js';
 import { redactSecrets } from './redact.js';
@@ -57,10 +57,13 @@ interface ChatRuntime {
   pending: Map<string, { toolName: string; resolve: (r: PermissionResponse) => void }>;
   starting: Promise<void> | null;
   /**
-   * Side Ask that gets the main chat as a transcript (see side-context.ts): how many of
-   * the parent's events it has been sent. null when it forked the parent's session instead.
+   * Side Ask: how many of the parent's events the side agent already has, either sent as a
+   * transcript (see side-context.ts) or, when it forked the parent's session, held by the fork.
+   * Later side questions get the parent's events from here on. null for a main chat.
    */
   sideContextSent: number | null;
+  /** Side Ask branched the parent's session instead of starting from a transcript. */
+  sideIsFork: boolean;
   /** What sideContextSent becomes if the current side turn succeeds. */
   sideContextPending: number | null;
   /** Messages sent while a turn ran; they go out together as the next turn (main chats only). */
@@ -335,8 +338,8 @@ export class Engine {
   /**
    * Side Ask: an off-record, read-only question, answered by Antigravity when
    * it's registered. It gets the main chat's whole context: a transcript of it
-   * (or, on the chat's own agent, a fork of its session). Nothing goes back
-   * into the chat.
+   * (or, on the chat's own agent, a fork of its session), and with each later
+   * question what the main chat added since. Nothing goes back into the chat.
    */
   async sideAsk(parentChatId: string, text: string) {
     const parent = this.mustGet(parentChatId);
@@ -353,8 +356,10 @@ export class Engine {
       const rt = this.runtime(info);
       sideId = info.chatId;
       this.sideChatOf.set(parentChatId, sideId);
-      const canFork = isSameAgent && adapter.capabilities.fork && parent.info.sessionId;
-      if (!canFork) rt.sideContextSent = 0;
+      const canFork = !!(isSameAgent && adapter.capabilities.fork && parent.info.sessionId);
+      // A fork already holds the main chat up to now; later questions get only what the main chat adds after this.
+      rt.sideIsFork = canFork;
+      rt.sideContextSent = canFork ? this.store.readEvents(parentChatId).length : 0;
       await this.ensureSession(rt, canFork ? { resume: parent.info.sessionId, fork: true } : undefined);
     }
     await this.send(sideId, text);
@@ -473,7 +478,7 @@ export class Engine {
   private runtime(info: ChatInfo): ChatRuntime {
     const rt: ChatRuntime = {
       info, session: null, proxy: null, turn: null, sessionUsage: emptyUsage(), sessionCost: 0, costOffset: 0, pending: new Map(), starting: null,
-      sideContextSent: null, sideContextPending: null, queue: [], isSendingQueue: false, sessionToken: null,
+      sideContextSent: null, sideContextPending: null, sideIsFork: false, queue: [], isSendingQueue: false, sessionToken: null,
     };
     this.chats.set(info.chatId, rt);
     return rt;
@@ -481,15 +486,18 @@ export class Engine {
 
   /** A side question as the side agent should get it, with the main chat's context it hasn't seen yet. */
   private sideAskText(rt: ChatRuntime, question: string) {
-    // A forked session already holds the context; the instruction travels with the prompt (system-prompt additions don't survive a fork).
-    if (rt.sideContextSent === null) return `[${SIDE_ASK_PROMPT}]\n\n${question}`;
-    const alreadySent = rt.sideContextSent;
+    const alreadySent = rt.sideContextSent ?? 0;
     const events = this.store.readEvents(rt.info.parentChatId!);
     rt.sideContextPending = events.length; // counted as sent only once the turn succeeds
-    return sideAskPrompt({
-      events: events.slice(alreadySent), question, isFollowUp: alreadySent > 0,
-      saveFullTranscript: (transcript) => this.store.saveText(rt.info.chatId, `main-chat-${Date.now()}.md`, redactSecrets(transcript)),
-    });
+    const newEvents = events.slice(alreadySent);
+    const saveFullTranscript = (transcript: string) => this.store.saveText(rt.info.chatId, `main-chat-${Date.now()}.md`, redactSecrets(transcript));
+    if (rt.sideIsFork) {
+      // The fork holds the main chat up to the branch point; it gets what the main chat added since, as an update.
+      // The instruction travels with the prompt (system-prompt additions don't survive a fork).
+      if (!transcriptEntries(newEvents).length) return `[${SIDE_ASK_PROMPT}]\n\n${question}`;
+      return `[${SIDE_ASK_PROMPT}]\n\n${sideAskPrompt({ events: newEvents, question, isFollowUp: true, saveFullTranscript })}`;
+    }
+    return sideAskPrompt({ events: newEvents, question, isFollowUp: alreadySent > 0, saveFullTranscript });
   }
 
   private mustGet(chatId: string): ChatRuntime {
