@@ -35,7 +35,8 @@ interface Entry {
   aiTitle?: string;
   customTitle?: string;
   isApiErrorMessage?: boolean;
-  message?: { id?: string; model?: string; content?: string | ContentBlock[] };
+  subtype?: string;
+  message?: { id?: string; model?: string; content?: string | ContentBlock[]; stop_reason?: string | null };
   /** `type: 'attachment'`: a prompt typed while Claude was working is a `queued_command` in `commandMode: 'prompt'`. */
   attachment?: { type?: string; commandMode?: string; prompt?: string | ContentBlock[] };
 }
@@ -48,7 +49,18 @@ interface Turn {
   events: DatedEvent[];
   texts: string[];
   calls: { name: string; input: unknown }[];
+  /** Tool calls still waiting for their result. */
+  pendingTools: Set<string>;
+  /** Claude's last word in the turn was its answer (text, nothing after it), or Claude Code noted the turn's end. */
+  looksDone: boolean;
 }
+
+/**
+ * Whether to leave out the chat's last turn, as Claude may still be working on it (the file is being written to):
+ * 'always', 'if-open' (only if it doesn't look finished: a tool call without its result, or no answer after the last
+ * step), or 'never'. A turn left out comes in once it's finished; taken in unfinished, the rest of it would be missed.
+ */
+export type HoldLastTurn = 'always' | 'if-open' | 'never';
 
 /** Typed in Claude Code but not a request to Claude: command output, interruption markers. */
 const NOT_A_PROMPT = /^(<local-command-|<bash-|\[Request interrupted)/;
@@ -57,12 +69,26 @@ const SYNTHETIC_MODEL = '<synthetic>';
 
 /** Null when the file has no session, or no prompt that Claude answered. */
 export function readTranscript(text: string): ImportedChat | null {
+  return readTranscriptSoFar(text, 'never').chat;
+}
+
+/**
+ * Like readTranscript, for a chat that may still be going on. `isHolding`: its last turn was left out
+ * (see HoldLastTurn), so the file is worth reading again once that turn is finished.
+ */
+export function readTranscriptSoFar(text: string, hold: HoldLastTurn): { chat: ImportedChat | null; isHolding: boolean } {
   const entries = text.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line) as Entry]; } catch { return []; } });
   const sessionId = entries.find((e) => e.sessionId)?.sessionId;
   const cwd = entries.find((e) => e.cwd)?.cwd;
-  if (!sessionId || !cwd) return null;
-  const turns = answeredTurns(entries, cwd);
-  if (!turns.length) return null;
+  if (!sessionId || !cwd) return { chat: null, isHolding: false };
+  const all = allTurns(entries);
+  const last = all.at(-1);
+  const isHolding = !!last && (hold === 'always' || (hold === 'if-open' && (last.pendingTools.size > 0 || !last.looksDone)));
+  const turns = (isHolding ? all.slice(0, -1) : all).filter((t) => t.texts.length > 0).map((t) => finished(t, cwd));
+  return { chat: turns.length ? chatOf(entries, sessionId, cwd, turns) : null, isHolding };
+}
+
+function chatOf(entries: Entry[], sessionId: string, cwd: string, turns: Turn[]): ImportedChat {
   // A title you set (/rename) wins over Claude Code's own.
   const customTitle = entries.filter((e) => e.type === 'custom-title' && e.customTitle).at(-1)?.customTitle;
   const aiTitle = entries.filter((e) => e.type === 'ai-title' && e.aiTitle).at(-1)?.aiTitle;
@@ -99,7 +125,8 @@ export function promptOf(entry: Entry): string | null {
 const textOf = (content: string | ContentBlock[] | undefined) =>
   typeof content === 'string' ? content : (content ?? []).filter((b) => b.type === 'text').map((b) => String(b.text)).join('\n');
 
-function answeredTurns(entries: Entry[], cwd: string): Turn[] {
+/** Every turn, answered or not, unfinished. */
+function allTurns(entries: Entry[]): Turn[] {
   const turns: Turn[] = [];
   let turn: Turn | null = null;
   let message: { id: string; event: DatedEvent & { type: 'assistant.message' } } | null = null;
@@ -115,15 +142,16 @@ function answeredTurns(entries: Entry[], cwd: string): Turn[] {
     if (!turn || entry.isSidechain) continue;
     if (entry.type === 'assistant' && !isClaudeCodeNotice(entry)) message = addAssistant(turn, entry, at, message);
     else if (entry.type === 'user') addToolResults(turn, entry, at);
+    else if (entry.type === 'system' && entry.subtype === 'turn_duration') turn.looksDone = turn.pendingTools.size === 0;
   }
-  return turns.filter((t) => t.texts.length > 0).map((t) => finished(t, cwd));
+  return turns;
 }
 
 const isClaudeCodeNotice = (entry: Entry) => entry.isApiErrorMessage === true || entry.message?.model === SYNTHETIC_MODEL;
 
 function newTurn(prompt: string, at: string): Turn {
   const turnId = randomUUID();
-  return { turnId, prompt, startedAt: at, endedAt: at, texts: [], calls: [], events: [{ type: 'turn.start', turnId, text: prompt, originalText: prompt, attachments: [], at }] };
+  return { turnId, prompt, startedAt: at, endedAt: at, texts: [], calls: [], pendingTools: new Set(), looksDone: false, events: [{ type: 'turn.start', turnId, text: prompt, originalText: prompt, attachments: [], at }] };
 }
 
 /** Claude Code writes one entry per content block; blocks of one API message become one assistant.message. */
@@ -138,12 +166,15 @@ function addAssistant(turn: Turn, entry: Entry, at: string, previous: { id: stri
   }
   for (const block of blocks) {
     current.event.content.push(block);
-    if (block.type === 'text' && String(block.text).trim()) turn.texts.push(String(block.text));
+    if (block.type === 'text' && String(block.text).trim()) { turn.texts.push(String(block.text)); turn.looksDone = true; }
+    else if (block.type !== 'text') turn.looksDone = false; // thinking or a tool call: more is coming
     if (block.type === 'tool_use') {
+      turn.pendingTools.add(String(block.id));
       turn.calls.push({ name: String(block.name), input: block.input });
       turn.events.push({ type: 'tool.call', toolUseId: String(block.id), name: String(block.name), input: block.input, subagent: false, at });
     }
   }
+  if (entry.message?.stop_reason === 'tool_use') turn.looksDone = false;
   turn.endedAt = at;
   return current;
 }
@@ -152,6 +183,8 @@ function addToolResults(turn: Turn, entry: Entry, at: string) {
   const blocks = Array.isArray(entry.message?.content) ? entry.message.content : [];
   for (const block of blocks) {
     if (block.type !== 'tool_result') continue;
+    turn.pendingTools.delete(String(block.tool_use_id));
+    turn.looksDone = false; // Claude answers the result next
     turn.events.push({ type: 'tool.result', toolUseId: String(block.tool_use_id), content: block.content, isError: block.is_error === true, subagent: false, at });
     turn.endedAt = at;
   }

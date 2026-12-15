@@ -232,6 +232,8 @@ export type CoreEvent = Base &
     | { type: 'processor.output'; processor: string; data: unknown }
     | { type: 'status'; state: 'idle' | 'running' | 'closed' }
     | { type: 'chat.updated'; chat: ChatInfo }
+    /** Turns the chat had elsewhere were added (Engine.appendImportedTurns): redraw it if it's open. Not saved. */
+    | { type: 'chat.synced'; turnIds: string[] }
     /** Messages sent while a turn ran, waiting to go together as the next turn. Not saved (like chat.updated). */
     | { type: 'queue.updated'; queued: QueuedMessage[] }
     | {

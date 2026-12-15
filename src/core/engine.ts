@@ -202,7 +202,38 @@ export class Engine {
     // Events before the index entry: a chat cut off by a crash isn't listed (and its session is offered again).
     this.store.appendEvents(info.chatId, events.map(({ at, ...e }) => ({ ...e, seq: ++this.seq, at, chatId: info.chatId, sessionId: info.sessionId ?? null }) as CoreEvent));
     this.store.saveChat(info);
+    this.broadcast(info, { type: 'chat.updated', chat: { ...info } });
     return info;
+  }
+
+  /**
+   * Adds turns a saved chat had elsewhere since (its Claude Code session went on in the terminal or the editor),
+   * at their original times. Processors don't see them, and they aren't sorted until the chat is opened.
+   * False, with nothing added, while the chat is working here: try again once it's free.
+   * An agent session kept open here is closed, so the next send resumes the session with those turns in it.
+   */
+  appendImportedTurns(chatId: string, events: Array<NewEvent & { at: string }>): boolean {
+    const rt = this.chats.get(chatId);
+    const info = rt?.info ?? this.store.getChat(chatId);
+    if (!info) return false;
+    if (rt && (rt.turn || rt.isSendingQueue || rt.pending.size || (rt.starting && !rt.session))) return false;
+    if (!events.length) return true;
+    if (rt?.session) {
+      rt.session.close();
+      rt.session = null;
+      rt.sessionToken = null;
+      rt.starting = null;
+      rt.costOffset = rt.sessionCost;
+    }
+    const stored = events.map(({ at, ...e }) => ({ ...e, seq: ++this.seq, at, chatId, sessionId: info.sessionId ?? null }) as CoreEvent);
+    this.store.appendEvents(chatId, stored);
+    const lastAt = stored.at(-1)!.at;
+    const next = lastAt > info.updatedAt ? { ...info, updatedAt: lastAt } : info;
+    if (rt) rt.info = next;
+    this.store.saveChat(next);
+    this.broadcast(next, { type: 'chat.updated', chat: { ...next } });
+    this.broadcast(next, { type: 'chat.synced', turnIds: stored.flatMap((e) => (e.type === 'turn.start' ? [e.turnId] : [])) });
+    return true;
   }
 
   /** Replies of the chat not sorted yet that would still be tried (fewer than MAX_SORT_ATTEMPTS failures). */
@@ -933,6 +964,14 @@ export class Engine {
     rt.info.updatedAt = new Date().toISOString();
     this.store.saveChat(rt.info);
     this.emit(rt, { type: 'chat.updated', chat: { ...rt.info } });
+  }
+
+  /** To listeners only (the screen): not saved, not seen by processors. For chats that may have no runtime. */
+  private broadcast(info: ChatInfo, e: NewEvent) {
+    const ev = { ...e, seq: ++this.seq, at: new Date().toISOString(), chatId: info.chatId, sessionId: info.sessionId ?? null } as CoreEvent;
+    for (const type of [ev.type, '*']) for (const fn of this.listeners.get(type) ?? []) {
+      try { fn(ev); } catch (err) { console.error('listener error', err); }
+    }
   }
 
   private emit(rt: ChatRuntime, e: NewEvent) {

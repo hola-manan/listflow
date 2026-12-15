@@ -43,9 +43,12 @@ Last updated 2026-12-13. Done so far: the plumbing (engine, IPC, stored events, 
 Spec in `docs/spec.md` (section 3); code in `src/import/`, `ui/src/claude-code-import.js`, `ui/src/components/import-chats.js`. Offered once per user; imports every Claude Code chat Weft doesn't have (not test runs in temp folders), resumable; sorting everything sorts up to four replies at a time across chats (was two for everything; one place stays free for live replies), queues six chats at a time, and picks up again after a restart. Chat files are read one at a time, so the app stays responsive. A dry run on this computer found 22 chats with 302 replies in 9 folders (0.8 s to find, 1 s to import, 48 MB).
 
 Follow-ups:
-- [ ] No way to run it again later (e.g. for chats made in the terminal since). A "Bring in new Claude Code chats" button in Settings would reuse the same import (it skips chats already in).
+- [x] No way to run it again later (e.g. for chats made in the terminal since). Done 2026-12-15 without a button: after the import, Weft keeps up by itself (watches Claude Code's folder, looks it over every two minutes); new chats come in and chats it has get the turns they had in Claude Code since. Sorted when opened, never all at once.
 - [ ] Imported turns have no token counts or cost (Claude Code's files have usage per message; not added up yet).
-- [ ] A chat still open in a terminal is imported as it was then; continuing it in both places at once would mix the two.
+- [x] A chat still open in a terminal is imported as it was then. Its later turns now come in once each is finished (see above). Still open: typing in both places at the same moment makes two branches of one Claude Code session; Weft shows the turns of both, in the order it found them.
+- [ ] Keeping up doesn't update a chat's title when you rename it in Claude Code later (`/rename`), so a name you gave it in Weft isn't overwritten.
+- [ ] A turn taken in while it looked finished (its file quiet for 30 s, Claude's last step an answer) and that then went on misses the rest; a turn-end mark in Claude Code's file, where present, settles it.
+- [ ] Users who declined aren't offered the import again, so nothing is kept up for them.
 - [ ] If the app crashes mid-import, the chats already in stay, but no answer is saved: the question comes back (offering the rest) and those first chats aren't part of "sort everything" (they're sorted when opened).
 - [ ] Sorting everything keeps each imported chat loaded in the engine after its replies are sorted, so quitting writes a "closed" event into each of them (harmless, but it grows their files a little and sends many events to the window at quit).
 - [ ] Sorting goes to the chat's folder; a chat whose folder is gone or moved can't be sorted (it stays a plain list).

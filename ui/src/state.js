@@ -148,6 +148,8 @@ function handleEvent(ev) {
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
   if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
+  // Turns the chat had in Claude Code since (terminal or editor): an open chat is redrawn with them.
+  if (ev.type === 'chat.synced') { if (S.chats[ev.chatId]) void reloadChat(ev.chatId); return; }
   if (ev.type === 'chat.updated') {
     const info = ev.chat;
     if (info.kind === 'side') {
@@ -205,6 +207,26 @@ export async function newChat(opts = {}) {
 export async function openChat(chatId) {
   const existing = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
   if (existing) { S.activeTab = existing.id; return update(); }
+  S.chats[chatId] = await loadChat(chatId);
+  const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
+  S.tabs.push(tab);
+  S.activeTab = tab.id;
+  update();
+}
+
+/** Redraws an open chat from its stored events (turns it had elsewhere were added). Its tab, draft and views stay. */
+async function reloadChat(chatId) {
+  try {
+    const c = await loadChat(chatId);
+    // Closed meanwhile, or it started working here: the live events keep it right.
+    if (!S.chats[chatId] || S.chats[chatId].status === 'running') return;
+    S.chats[chatId] = c;
+    update();
+  } catch (e) { console.warn('Could not redraw chat', chatId, e); }
+}
+
+/** A chat's state from its stored events; opening it queues its unsorted replies for sorting. */
+async function loadChat(chatId) {
   const { chat, events, sorting = [], running = false, queued = [] } = await api().openChat(chatId);
   const c = newChatState(chat);
   for (const ev of events) reduce(c, ev);
@@ -221,11 +243,7 @@ export async function openChat(chatId) {
   c.status = running ? 'running' : 'idle';
   if (!running) c.permissions = [];
   c.queued = queued;
-  S.chats[chatId] = c;
-  const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
-  S.tabs.push(tab);
-  S.activeTab = tab.id;
-  update();
+  return c;
 }
 
 /**

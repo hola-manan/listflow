@@ -194,8 +194,8 @@ export class WeftService {
       canSort: () => this.canSort(),
       onProgress: (progress) => this.p.emit('claude:event', { type: 'import.progress', ...progress }),
     });
-    // After startup, so sorting old replies never delays the screen opening.
-    setTimeout(() => this.claudeCodeImport?.resume(), 0);
+    // After startup, so sorting old replies and reading changed Claude Code chats never delay the screen opening.
+    setTimeout(() => { this.claudeCodeImport?.resume(); this.claudeCodeImport?.keepUp(); }, 0);
   }
 
   // ── the window.claude methods ──
@@ -291,7 +291,11 @@ export class WeftService {
       },
       renameChat: (chatId: string, title: string) => e().renameChat(chatId, title),
       closeChat: (chatId: string) => e().closeChat(chatId),
-      deleteChat: (chatId: string) => e().deleteChat(chatId),
+      deleteChat: (chatId: string) => {
+        // A chat deleted here stays deleted, even as its Claude Code session goes on elsewhere.
+        this.claudeCodeImport?.forgetChat(chatId);
+        return e().deleteChat(chatId);
+      },
       getTokens: (chatId: string) => e().getTokens(chatId),
       getExchanges: (chatId: string) => e().getStore().readExchanges(chatId),
 
