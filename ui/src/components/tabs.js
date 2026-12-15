@@ -20,7 +20,7 @@ export function TabBar() {
         const on = t.id === S.activeTab;
         const chat = t.kind === 'chat' ? S.chats[t.chatId] : null;
         const needsYou = chat && chat.permissions.length > 0 && !on;
-        const running = chat?.status === 'running';
+        const running = chat?.status === 'running' || chat?.status === 'waiting';
         return html`
         <div key=${t.id} role="tab" aria-selected=${on} onClick=${() => { S.activeTab = t.id; update(); }}
           onAuxClick=${(e) => e.button === 1 && closeTab(t.id)}

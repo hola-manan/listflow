@@ -1,7 +1,13 @@
 // Unit tests for processed history (src/core/processed-history.ts): how a finished turn is processed, how a
 // turn's requests are rewritten, and where the cache markers go.
 import assert from 'node:assert/strict';
-import { processTurn, storedTurns, historyMessages, applyCacheTtl, TurnRewriter, HISTORY_NOTE } from '../dist/core/processed-history.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  processTurn, storedTurns, historyMessages, applyCacheTtl, TurnRewriter, HISTORY_NOTE, historyCutoffs, keptItems, sortedTurnText, unsortedTurnText,
+} from '../dist/core/processed-history.js';
+import { Store } from '../dist/core/store.js';
 
 const base = { seq: 0, at: '', chatId: 'c', sessionId: null };
 const ev = (fields) => ({ ...base, ...fields });
@@ -45,7 +51,68 @@ const markers = (body) => {
 const strip = (v) => JSON.parse(JSON.stringify(v, (k, x) => (k === 'cache_control' ? undefined : x)));
 const asBlocks = (m) => ({ role: m.role, content: typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content });
 
+// A sorted reply as the sorter (agy) leaves it: one item of each kind, scores 1-5, one unscored.
+const sortedReply = {
+  turnId: 't1', summary: 'Fixed the bug.', by: 'sort-replies', isSorted: true, footer: 'Anything else?',
+  items: [
+    { id: 's1', category: 'built', title: 'Fixed the parser', description: 'I fixed the\n  parser.', file: 'src/parse.ts', facts: [{ label: 'Evidence', value: 'tests passed' }], scores: { importance: 5 } },
+    { id: 's2', category: 'built', title: 'Renamed a helper', description: 'Renamed x to y.', scores: { importance: 3 } },
+    { id: 's3', category: 'needs_you', title: 'Which branch?', description: 'Should I push to main?', scores: { importance: 4 } },
+    { id: 's4', category: 'findings', kind: 'discovery', title: 'Old cache dir', description: 'The cache folder is unused.', scores: { importance: 2 } },
+    { id: 's5', category: 'next', title: 'Add a test', description: 'Next I would add a test.', scores: { importance: 4 } },
+    { id: 's6', category: 'bugs', kind: 'own', title: 'Wrong path', description: 'No such file', scores: { importance: 5 } },
+    { id: 's7', category: 'bugs', kind: 'preexisting', title: 'Off by one', description: 'The loop skipped the last line.', scores: { importance: 5 } },
+    { id: 's8', category: 'findings', kind: 'answer', title: 'No score', description: 'Unscored.' },
+  ],
+};
+
 const tests = {
+  'cutoffs: 4 by default for each category, set values kept within 1-5'() {
+    assert.deepEqual(historyCutoffs(), { needs_you: 4, built: 4, findings: 4, next: 4 });
+    assert.deepEqual(historyCutoffs({ findings: 2, next: 9, built: 'x', bugs: 1 }), { needs_you: 4, built: 4, findings: 2, next: 5 });
+  },
+  'kept items: 4 and 5 only by default; bugs and unscored items never'() {
+    assert.deepEqual(keptItems(sortedReply.items).map((i) => i.id), ['s1', 's3', 's5']);
+    assert.deepEqual(keptItems(sortedReply.items, { findings: 1, built: 3, next: 5 }).map((i) => i.id), ['s1', 's2', 's3', 's4']);
+    assert(!keptItems(sortedReply.items, { needs_you: 1, built: 1, findings: 1, next: 1, bugs: 1 }).some((i) => i.category === 'bugs' || !i.scores));
+  },
+  'a sorted turn is the user’s message, then the kept items by category, nothing else'() {
+    const [t] = storedTurns(turnEvents('t1', 'Fix the bug', { final: 'Fixed the bug.' }));
+    const p = sortedTurnText(t.summary, sortedReply);
+    assert.equal(p.user, 'Fix the bug');
+    assert.equal(p.assistant, [
+      'Needs you:\n- Which branch?: Should I push to main?',
+      'Built:\n- Fixed the parser (src/parse.ts; evidence: tests passed): I fixed the parser.',
+      'Next steps:\n- Add a test: Next I would add a test.',
+    ].join('\n\n'));
+    for (const left of ['Renamed', 'Old cache', 'Wrong path', 'Off by one', 'Unscored', 'Fixed the bug.', 'Work log', 'npm test', 'Anything else?']) assert(!p.assistant.includes(left), left);
+  },
+  'a sorted turn with nothing above the cutoff says so; the user’s own answers during the turn stay'() {
+    const events = [
+      ...turnEvents('t1', 'Pick a colour').slice(0, -1),
+      ev({ type: 'permission.request', requestId: 'r1', toolName: 'AskUserQuestion', input: {} }),
+      ev({ type: 'permission.resolved', requestId: 'r1', decision: 'allow', by: 'ui', answers: { 'Which colour?': 'Blue' } }),
+      ...turnEvents('t1', 'Pick a colour').slice(-1),
+    ];
+    const [t] = storedTurns(events);
+    const p = sortedTurnText(t.summary, { ...sortedReply, items: sortedReply.items.filter((i) => i.category === 'bugs') });
+    assert.equal(p.assistant, 'During the turn:\n- The user answered: Which colour? → Blue');
+    const [plain] = storedTurns(turnEvents('t1', 'q'));
+    assert.equal(sortedTurnText(plain.summary, { ...sortedReply, items: [] }).assistant, '(Nothing in this reply passed the importance cutoff.)');
+  },
+  'a turn that couldn’t be sorted is the user’s message and the final reply, without the work log'() {
+    const [t] = storedTurns(turnEvents('t1', 'Fix the bug', { final: 'Fixed it.' }));
+    assert.deepEqual(unsortedTurnText(t.summary), { user: 'Fix the bug', assistant: 'Fixed it.' });
+    assert.match(unsortedTurnText(storedTurns(turnEvents('t1', 'q', { ok: false, final: 'Rate limited' }))[0].summary).assistant, /ended early/);
+  },
+  'entries made before sorted history (by "default") are replaced; current ones never are'() {
+    const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-ph-')));
+    store.saveChat({ chatId: 'c', kind: 'chat', title: 't', agent: 'claude', cwd: '/', permissionMode: 'default', createdAt: '', updatedAt: '' });
+    assert.equal(store.appendProcessedTurn('c', { turnId: 't1', user: 'u', assistant: 'old', by: 'default', at: '' }), true);
+    assert.equal(store.appendProcessedTurn('c', { turnId: 't1', user: 'u', assistant: 'new', by: 'sorted', at: '' }), true);
+    assert.equal(store.appendProcessedTurn('c', { turnId: 't1', user: 'u', assistant: 'newer', by: 'reply', at: '' }), false);
+    assert.deepEqual(store.readProcessedHistory('c').map((e) => e.assistant), ['old', 'new']);
+  },
   'a turn is processed into what was asked, the answer and a short work log'() {
     const [t] = storedTurns(turnEvents('t1', 'Fix the bug', { final: 'Fixed it.' }));
     const p = processTurn(t.summary);

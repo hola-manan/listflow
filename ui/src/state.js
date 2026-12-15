@@ -221,9 +221,13 @@ export async function send() {
   if (!text) return;
   const attachments = d.attachments;
   S.drafts[chatId] = { text: '', attachments: [] };
+  // Shown while the message waits for earlier replies to be sorted (status 'waiting'); it goes once they are.
+  const c = S.chats[chatId];
+  if (c) c.pending = text;
   update();
   try { await api().send(chatId, text, attachments); }
   catch (e) { S.drafts[chatId] = { text, attachments }; toast(e.message); }
+  finally { if (c?.pending === text) { c.pending = null; update(); } }
 }
 
 export const stop = (chatId = activeChatId()) => chatId && api().interrupt(chatId);
@@ -263,7 +267,7 @@ export async function setChatOption(key, value) {
 export async function setChatAgent(agent) {
   const c = activeChat();
   if (!c || c.info.agent === agent) return;
-  if (c.status === 'running') return toast('This chat is still replying. Stop it or wait, then switch.', 'info');
+  if (c.status === 'running' || c.status === 'waiting') return toast('This chat is still replying. Stop it or wait, then switch.', 'info');
   try { c.info = await api().setAgent(c.info.chatId, agent); update(); } catch (e) { toast(e.message); }
 }
 

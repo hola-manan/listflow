@@ -61,7 +61,7 @@ npm run test:app     # drives the real app window (Linux: prefix with xvfb-run -
 | **Whole chat** | Switch at the top of a chat: everything built and found so far, plus the questions and next steps no later turn has settled. |
 | **Agents** | Pick Claude Code or Antigravity per chat in the composer's agent menu. The new agent gets the chat so far as a transcript; going back to one the chat ran on before resumes its own session, model and permissions, and it gets only what happened while it was away. |
 | **Switch at Claude's limit** | When Claude Code stops at its usage limit, a rate limit (after Claude Code's own retries) or out of credits, the chat moves to Antigravity with the chat so far and your cut-off request runs again there. A note in the chat says why and when Claude's limit resets. While Claude is known to be at its limit, other chats start on Antigravity without trying Claude first. Your first message after the reset time moves the chat back to Claude. Both are on by default and can be turned off in ⚙ Settings (`autoSwitchToAgy`, `switchBackToClaude` in `settings.json`). Moving sends the chat to Google. |
-| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, its answer, and a work log of what it read, ran and changed) instead of every message, tool call and tool result. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
+| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, then the items Antigravity sorted from the reply that score 4 or 5; Bugs & fixes and narration left out) instead of every message, tool call and tool result. Your next message waits until the last reply is sorted. The cutoff is set per category in ⚙ Settings. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
 | **Composer** | Attach files from the connected folder, pick agent, model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
 | **Permission card** | In Read + Edit, Ask before shell or Read-only mode, when Claude wants to run a command or edit a file, you get Allow / Always allow / Deny, right in the chat. |
 | **Question and plan cards** | When Claude asks mid-task (`AskUserQuestion`), pick an option, type your own, or Skip; your answer goes back to Claude. When it asks to approve a plan (`ExitPlanMode`), read the plan, then Approve or Keep planning with feedback. Only you answer these, in every permission mode. |
@@ -84,7 +84,7 @@ Each one is an object with any of these hooks (`src/core/processor.ts`):
 | `onEvent(event)` | every event live, including stream chunks | observe |
 | `onApiExchange(ex)` | every raw API request and response, with token usage | observe |
 | `onTurnEnd(turn)` | the whole turn, after structuring | observe (e.g. update project memory) |
-| `processTurn(turn)` | the finished turn (main chats only) | **return `{ user, assistant }`**: what Claude gets of this turn from now on. First processor that returns wins; otherwise the built-in. Runs in the background; keep it deterministic |
+| `processTurn(turn)` | the finished turn (main chats only) | **return `{ user, assistant }`**: what Claude gets of this turn from now on. First processor that returns wins; otherwise the sorted items (see [Processed history](#processed-history)). Runs in the background; keep it deterministic |
 | `onToolRequest(req)` | a permission request (not Claude's questions or plan approval) | return `'allow'` / `'deny'` |
 
 `ctx.publish(data)` sends anything to the UI as a `processor.output` event.
@@ -209,17 +209,33 @@ against the real `agy` or a real claude.ai plan limit.
 Claude Code sends Claude the whole conversation on every call: every earlier
 prompt, reply, tool call and tool result. Listflow sends what matters instead.
 
-- **After each turn**, the finished turn is processed in the background into
-  one entry: your message, Claude's final answer, and a work log (files read,
-  written and edited, commands run and their errors, searches, your answers to
-  its questions and plans). Thinking, tool output and subagent internals are
-  left out. Entries are appended to `processed-history.jsonl` and never edited.
-  A processor's `processTurn` hook can replace the built-in processing.
+- **After each turn is sorted** (decided 2026-12-15), it becomes one entry:
+  your message, then the sorted items whose importance passes the cutoff for
+  their category, grouped as Needs you, Built, Findings and Next steps (title,
+  file, evidence and the quote). The cutoff is 4 (scores 4 and 5) for each,
+  and can be set per category in ⚙ Settings (`historyMinImportance`). Left
+  out entirely: Bugs & fixes (own and preexisting, whatever the score), items
+  with no score, the sorter's one-line summary, and everything the sorter
+  doesn't make an item of (narration, tool calls and output, thinking). Your
+  answers to Claude's questions and plans during the turn stay. Entries are
+  appended to `processed-history.jsonl` and never edited, so a new cutoff
+  applies to replies sorted after it. A processor's `processTurn` hook can
+  replace this.
+- **Waiting for the sort:** a message sent while an earlier reply is still
+  being sorted waits for it (the chat shows "waiting"; Stop cancels the
+  message and puts it back in the composer). Unsorted earlier replies are
+  queued then too, and a failed sort gets its second try. After 5 minutes
+  the message goes anyway, with the raw history.
+- **A turn that can't be sorted** (Antigravity isn't installed, sorting is
+  off for the organization, the reply was empty, or both tries failed) goes as
+  your message and Claude's final reply, without a work log.
+- Entries made before 2026-12-15 (the answer and a work log) are replaced by
+  a new entry once, so each chat's cache is rebuilt once.
 - **At a turn's first call**, the capture proxy swaps the earlier turns in
   Claude Code's request for the processed entries, one user/assistant pair
   per turn, plain text. Claude Code's own start (the `<system-reminder>`
   blocks with CLAUDE.md and the environment message) is kept, and a short
-  note tells Claude that earlier turns are summaries. The history is fixed at
+  note tells Claude that earlier turns are condensed. The history is fixed at
   that moment: every later call of the same turn gets exactly the same
   prefix, and the turn's own messages (tool calls, results, thinking) go
   through untouched. That keeps the cache valid and Claude's thinking blocks
@@ -230,8 +246,8 @@ prompt, reply, tool call and tool result. Listflow sends what matters instead.
   Writing a 1-hour entry costs 2x the input price (5 minutes: 1.25x); reading
   it costs 0.1x either way. Turn **Keep Claude's cache for an hour** off to go
   back to 5 minutes, where Claude Code's own markers are left as they are.
-- **Falls back to the raw history** when the previous turn's entry isn't
-  ready yet, when processed history is off, on a chat's first turn, and on
+- **Falls back to the raw history** when an earlier turn's entry isn't
+  ready yet (its sort didn't finish within 5 minutes, or was stopped), when processed history is off, on a chat's first turn, and on
   Side Ask. `turn.end` says which (`history.mode`, `history.reason`).
 - Only the main agent's calls are changed. Subagents, compaction's own
   summary call and title calls have a different system prompt and pass

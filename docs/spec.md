@@ -80,7 +80,10 @@ Listflow can show the chats you had with Claude Code before (or beside) Listflow
 
 When an organization's server is set, Listflow sends that server session details only: who signed in, each agent session's agent, model, permission level, repository id and outcome, permission and model changes, and tokens, cost and duration. It never sends prompts, replies, commands, file paths or file contents. The organization's policy can refuse a session, a permission level or a shell command, and its license decides whether replies are sorted. Without a server set, none of this happens.
 
+## What Claude gets of earlier turns (decided 2026-12-15)
+
+With processed history on, each earlier turn reaches Claude as your message plus the sorted items scored 4 or 5 (the cutoff is set per category in Settings). Bugs & fixes and everything that isn't an item (narration, tool calls and output) are left out. A message waits until the last reply is sorted; a reply that can't be sorted goes as its final reply. Details: README, Processed history.
+
 ## Out of scope for now
 
-- Choosing what context Claude gets ("send only what matters").
 - Summarized thinking: the API returns empty thinking text, and we won't request summaries.

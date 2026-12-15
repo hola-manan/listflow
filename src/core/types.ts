@@ -6,6 +6,8 @@
  * created) and, once the agent has started, to an agent session (`sessionId`).
  */
 
+import type { HistoryCutoffs } from './processed-history.js';
+
 export interface TokenUsage {
   input: number;
   output: number;
@@ -225,7 +227,8 @@ export type CoreEvent = Base &
     | { type: 'tokens.update'; turn: TokenUsage; session: TokenUsage; sessionCostUsd: number }
     | { type: 'api.exchange'; exchange: ApiExchange }
     | { type: 'processor.output'; processor: string; data: unknown }
-    | { type: 'status'; state: 'idle' | 'running' | 'closed' }
+    /** waiting: a message is held until the sorter finishes the chat's earlier replies (processed history). */
+    | { type: 'status'; state: 'idle' | 'waiting' | 'running' | 'closed' }
     | { type: 'chat.updated'; chat: ChatInfo }
     | {
         /** The chat moved to another agent. A notice for the user; the chat's info follows in chat.updated. */
@@ -280,6 +283,13 @@ export interface EngineSettings {
    * (src/core/processed-history.ts). Read at the start of every turn. Default: on.
    */
   processedHistory?: () => boolean;
+  /**
+   * The lowest importance of a sorted item that goes into processed history, per category (needs_you, built,
+   * findings, next). Bugs & fixes never go. Read when a turn's entry is made. Default: 4 for each.
+   */
+  historyCutoffs?: () => HistoryCutoffs;
+  /** How long a message waits for earlier replies to be sorted before it goes with the full history. Default: 5 minutes. */
+  historySortWaitMs?: number;
   /** How long Claude keeps the main chat's prompt cache. Read at the start of every turn. Default: '1h'. */
   cacheTtl?: () => CacheTtl;
 }

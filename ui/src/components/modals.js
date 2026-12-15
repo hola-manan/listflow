@@ -1,6 +1,11 @@
 // Connect folder, Connect Git, and Settings dialogs.
 import { html, Icon, cx, useState, useEffect, fmtSize, fileIcon } from '../lib.js';
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
+import { CATEGORIES } from '../categories.js';
+
+/** Categories whose sorted items can go into Claude's history (Bugs & fixes never do), and the default cutoff. */
+const HISTORY_CATEGORIES = ['needs_you', 'built', 'findings', 'next'];
+const DEFAULT_HISTORY_MIN = 4;
 
 /** After switching project: an empty chat moves to the new folder. */
 const moveEmptyChat = async () => { if (activeChat()?.turns.length === 0) await newChat(); };
@@ -198,6 +203,7 @@ function SettingsModal() {
   const [switchBack, setSwitchBack] = useState(s.switchBackToClaude ?? true);
   const [processed, setProcessed] = useState(s.processedHistory ?? true);
   const [oneHour, setOneHour] = useState(s.cacheOneHour ?? true);
+  const [historyMin, setHistoryMin] = useState(() => Object.fromEntries(HISTORY_CATEGORIES.map((c) => [c, s.historyMinImportance?.[c] ?? DEFAULT_HISTORY_MIN])));
   const hasAgy = S.app.agents.some((a) => a.id === 'antigravity');
   const [busy, setBusy] = useState(false);
   const save = async () => {
@@ -206,6 +212,7 @@ function SettingsModal() {
       const r = await window.claude.saveSettings({
         userName: name, ...(key ? { apiKey: key } : {}), ...(capture !== s.captureTraffic ? { captureTraffic: capture } : {}),
         autoSwitchToAgy: autoSwitch, switchBackToClaude: switchBack, processedHistory: processed, cacheOneHour: oneHour,
+        historyMinImportance: historyMin,
       });
       await refreshApp(); close();
       const restarted = r?.restarted ?? (key || capture !== s.captureTraffic);
@@ -231,7 +238,22 @@ function SettingsModal() {
       </span>
     </label>
     <${Check} checked=${processed} onChange=${setProcessed} title="Send Claude processed history"
-      sub="Each earlier turn goes to Claude as a short summary of what you asked, what it answered and what it did, instead of every message and tool result. A reply in progress is never changed. Turn off to send the full history." />
+      sub="Each earlier turn goes to Claude as what you asked plus the important items Antigravity sorted from the reply, instead of every message and tool result. Bugs & fixes and narration are left out. Your next message waits until the last reply is sorted. A reply in progress is never changed. Turn off to send the full history." />
+    <div class=${cx('flex flex-col gap-1.5 pl-7', !processed && 'opacity-50')}>
+      <span class="font-body text-label-md text-dark-on-surface">Importance Claude gets, per category</span>
+      <div class="flex flex-wrap gap-3">
+        ${HISTORY_CATEGORIES.map((id) => html`
+          <label key=${id} class="inline-flex items-center gap-1.5 font-body text-body-sm text-dark-on-surface-variant">
+            ${CATEGORIES.find((c) => c.id === id)?.label ?? id}
+            <select disabled=${!processed} value=${historyMin[id]} aria-label=${`Lowest importance for ${CATEGORIES.find((c) => c.id === id)?.label ?? id}`}
+              onChange=${(e) => setHistoryMin({ ...historyMin, [id]: Number(e.currentTarget.value) })}
+              class="rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant py-0.5 pl-2 pr-7 font-body text-body-sm focus:ring-dark-primary">
+              ${[1, 2, 3, 4, 5].map((n) => html`<option value=${n}>${n === 5 ? '5 only' : `${n}+`}</option>`)}
+            </select>
+          </label>`)}
+      </div>
+      <span class="font-body text-body-sm text-dark-on-surface-variant">Applies to replies sorted from now on; earlier turns keep what Claude already has, so its cache stays valid.</span>
+    </div>
     <${Check} checked=${oneHour} onChange=${setOneHour} title="Keep Claude’s cache for an hour"
       sub="Claude reuses the start of the conversation for an hour instead of 5 minutes. Saving it costs a little more (2x instead of 1.25x the input price), and reusing it stays at a tenth." />
     <${Check} checked=${autoSwitch} onChange=${setAutoSwitch} title="Switch to Antigravity when Claude hits its limit"

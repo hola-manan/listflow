@@ -14,7 +14,9 @@ import { handoffPrompt } from './handoff.js';
 import { DEFAULT_PLANS_DIR, planFromChat, PLAN_APPROVAL_TOOL } from './plan.js';
 import { redactSecrets } from './redact.js';
 import { unsortedTurns } from './stored-turns.js';
-import { processTurn, storedTurns, TurnRewriter, type HistoryPlan, type ProcessedTurn } from './processed-history.js';
+import {
+  isCurrentEntry, sortedTurnText, storedTurns, TurnRewriter, unsortedTurnText, type HistoryPlan, type ProcessedTurn, type ProcessedTurnText,
+} from './processed-history.js';
 import type { Processor, ProcessorContext, TurnSummary } from './processor.js';
 import {
   addUsage, emptyUsage,
@@ -61,6 +63,8 @@ interface ChatRuntime {
   sideContextSent: number | null;
   /** What sideContextSent becomes if the current side turn succeeds. */
   sideContextPending: number | null;
+  /** A message waiting for the sorter to finish the chat's earlier replies before it's sent (stop aborts it). */
+  sendWait: AbortController | null;
 }
 
 const SIDE_ASK_PROMPT =
@@ -75,6 +79,9 @@ const SORT_STOPPED = 'Sorting stopped before it finished.';
 const MAX_SORT_ATTEMPTS = 2;
 /** At most this many of a chat's replies wait to be sorted at once (the newest unsorted ones); later opens take the next ones. */
 const MAX_BACKFILL_PER_OPEN = 20;
+/** How long a message waits for the sorter to finish the chat's earlier replies; after that it goes with Claude Code's full history. */
+const HISTORY_SORT_WAIT_MS = 5 * 60_000;
+const STOPPED_WAITING = 'Stopped before sending: Listflow was waiting for Antigravity to sort the earlier replies.';
 /** How long stop() waits for cancelled sorts to report, so an engine restart doesn't race their notes. */
 const SORT_STOP_WAIT_MS = 5_000;
 const AGENT_LIMITS_STATE = 'agent-limits';
@@ -97,6 +104,8 @@ export class Engine {
   private ctxCache = new Map<string, ProcessorContext>();
   /** `${chatId}:${turnId}` of replies a sorter is still working on (outlives closed tabs; aborted on delete and stop). */
   private sortsInFlight = new Map<string, AbortController>();
+  /** The same sorts' results, so a message can wait for them (see waitForSorts). */
+  private sortResults = new Map<string, Promise<SortOutcome>>();
   /** Every sort until it has reported its result (stop() waits for them). */
   private sortTasks = new Set<Promise<SortOutcome>>();
   /** `${chatId}:${turnId}` of finished turns whose processed-history entry is still being made. */
@@ -163,7 +172,7 @@ export class Engine {
     const events = this.store.readEvents(chatId);
     this.sortOlderReplies(rt, events);
     const sorting = [...this.sortsInFlight.keys()].filter((key) => key.startsWith(`${chatId}:`)).map((key) => key.slice(chatId.length + 1));
-    return { chat: rt.info, events, running: !!rt.turn, sorting };
+    return { chat: rt.info, events, running: !!rt.turn || !!rt.sendWait, sorting };
   }
 
   /**
@@ -191,9 +200,11 @@ export class Engine {
 
   async send(chatId: string, text: string, attachments: string[] = [], options: { retryOf?: string } = {}) {
     const rt = this.mustGet(chatId);
-    if (rt.turn) throw new Error('This chat is still replying. Stop it or wait.');
+    if (rt.turn || rt.sendWait) throw new Error('This chat is still replying. Stop it or wait.');
     if (rt.info.kind === 'chat' && !options.retryOf) this.moveForLimits(rt);
     await this.ensureSession(rt);
+    // Processed history is made of the sorter's items: an earlier reply still being sorted is waited for first.
+    if (rt.info.kind === 'chat' && rt.proxy && this.isProcessedHistoryOn()) await this.waitForSorts(rt);
     // Side Ask and handoff context go in before the processors run, so redact-secrets also cleans the transcript.
     const handoff = rt.info.kind === 'chat' ? this.handoffText(rt, text, !!options.retryOf) : null;
     let sent = rt.info.kind === 'side' ? this.sideAskText(rt, text) : handoff?.text ?? text;
@@ -255,7 +266,11 @@ export class Engine {
     if (id) { this.closeChat(id); this.sideChatOf.delete(parentChatId); }
   }
 
-  async interrupt(chatId: string) { await this.chats.get(chatId)?.session?.interrupt(); }
+  async interrupt(chatId: string) {
+    const rt = this.chats.get(chatId);
+    if (rt?.sendWait) { rt.sendWait.abort(); return; }
+    await rt?.session?.interrupt();
+  }
 
   /**
    * Move a chat to another agent (the user picked one). The new agent gets the part of the chat it
@@ -331,6 +346,7 @@ export class Engine {
   closeChat(chatId: string) {
     const rt = this.chats.get(chatId);
     if (!rt) return;
+    rt.sendWait?.abort();
     for (const id of [...rt.pending.keys()]) this.respondPermission(chatId, id, 'deny', 'auto');
     rt.session?.close();
     void rt.proxy?.close();
@@ -361,7 +377,7 @@ export class Engine {
   private runtime(info: ChatInfo): ChatRuntime {
     const rt: ChatRuntime = {
       info, session: null, proxy: null, turn: null, sessionUsage: emptyUsage(), sessionCost: 0, costOffset: 0, pending: new Map(), starting: null,
-      sideContextSent: null, sideContextPending: null,
+      sideContextSent: null, sideContextPending: null, sendWait: null,
     };
     this.chats.set(info.chatId, rt);
     return rt;
@@ -596,7 +612,7 @@ export class Engine {
     else this.emit(rt, { type: 'status', state: 'idle' });
     if (sorter) this.startSort(rt, sorter, summary, shown);
     // Main chats only; a reply cut off by a limit runs again on the failover agent, and that retry gets the entry.
-    if (rt.info.kind === 'chat' && t && !t.limit) this.startProcessing(rt, summary);
+    if (rt.info.kind === 'chat' && t && !t.limit) this.startProcessing(rt, summary, !!sorter);
     for (const p of this.processors) await this.safe(rt, p, 'onTurnEnd', () => p.onTurnEnd?.(summary, this.ctx(rt, p)));
   }
 
@@ -605,14 +621,19 @@ export class Engine {
   private isProcessedHistoryOn() { return this.settings.processedHistory?.() ?? true; }
   private cacheTtl(): CacheTtl { return this.settings.cacheTtl?.() ?? DEFAULT_CACHE_TTL; }
 
-  /** Make the finished turn's entry in the background (always, so turning processed history on later finds it ready). */
-  private startProcessing(rt: ChatRuntime, summary: TurnSummary) {
+  private historyCutoffs() { return this.settings.historyCutoffs?.() ?? {}; }
+
+  /**
+   * A processor's `processTurn` hook makes the finished turn's entry, if one does. Otherwise a turn that won't be
+   * sorted gets its entry now (its final reply), and a sorted one when its sort ends (sortReply).
+   */
+  private startProcessing(rt: ChatRuntime, summary: TurnSummary, isSorting: boolean) {
     const key = `${rt.info.chatId}:${summary.turnId}`;
     this.processing.add(key);
     void (async () => {
       try {
-        let made: { user: string; assistant: string } | undefined;
-        let by = 'default';
+        let made: ProcessedTurnText | undefined;
+        let by = '';
         for (const p of this.processors) {
           if (!p.processTurn) continue;
           const r = await this.safe(rt, p, 'processTurn', () => p.processTurn!(summary, this.ctx(rt, p)));
@@ -620,7 +641,8 @@ export class Engine {
         }
         // Deleted chats stay deleted: writing would recreate the folder.
         if (!this.store.getChat(rt.info.chatId)) return;
-        this.store.appendProcessedTurn(rt.info.chatId, { turnId: summary.turnId, ...(made ?? processTurn(summary)), by, at: new Date().toISOString() });
+        if (made) this.store.appendProcessedTurn(rt.info.chatId, { turnId: summary.turnId, ...made, by, at: new Date().toISOString() });
+        else if (!isSorting) this.saveEntry(rt, summary);
       } catch (e) {
         this.emit(rt, { type: 'error', message: `Processing the turn for history failed: ${(e as Error).message}`, where: 'processed-history' });
       } finally {
@@ -630,27 +652,86 @@ export class Engine {
   }
 
   /**
-   * What the turn about to start sends of the earlier ones: their processed entries, when every earlier turn
-   * has one. A turn whose entry is still being made sends the history raw; turns from before processed history
-   * existed get the built-in processing now.
+   * A turn's entry, from the reply shown for it: the sorted items that pass the cutoffs; the final reply when the
+   * turn can't be sorted (no sorter would take it, or every try failed); null while it can still be sorted.
+   */
+  private entryFor(rt: ChatRuntime, summary: TurnSummary, reply?: StructuredReply): ProcessedTurn | null {
+    const at = new Date().toISOString();
+    if (reply?.isSorted) return { turnId: summary.turnId, ...sortedTurnText(summary, reply, this.historyCutoffs()), by: 'sorted', at };
+    const isSortable = !!reply && (reply.sortAttempts ?? 0) < MAX_SORT_ATTEMPTS && !!this.sorterFor(rt, summary);
+    return isSortable ? null : { turnId: summary.turnId, ...unsortedTurnText(summary), by: 'reply', at };
+  }
+
+  /** Writes the turn's entry when it can be made now and the turn has none (entries never change). */
+  private saveEntry(rt: ChatRuntime, summary: TurnSummary, reply?: StructuredReply) {
+    if (rt.info.kind !== 'chat' || !this.store.getChat(rt.info.chatId)) return;
+    if (this.store.readProcessedHistory(rt.info.chatId).some((e) => e.turnId === summary.turnId && isCurrentEntry(e))) return;
+    const entry = this.entryFor(rt, summary, reply);
+    if (entry) this.store.appendProcessedTurn(rt.info.chatId, entry);
+  }
+
+  /**
+   * Before a message goes, every earlier reply of the chat that can still be sorted is sorted: replies being sorted
+   * are waited for, unsorted ones are queued (a failed one gets its second try). The chat shows 'waiting' meanwhile;
+   * stopping it cancels the message. After HISTORY_SORT_WAIT_MS the message goes anyway (with the full history).
+   */
+  private async waitForSorts(rt: ChatRuntime) {
+    const chatKey = `${rt.info.chatId}:`;
+    const queuedHere = new Map<string, number>();
+    const deadline = Date.now() + (this.settings.historySortWaitMs ?? HISTORY_SORT_WAIT_MS);
+    const controller = new AbortController();
+    rt.sendWait = controller;
+    let isWaiting = false;
+    try {
+      for (;;) {
+        // Each reply is queued at most MAX_SORT_ATTEMPTS times here, so a sort that keeps being skipped can't loop.
+        const queued = this.sortOlderReplies(rt, this.store.readEvents(rt.info.chatId), Infinity, (turnId) => (queuedHere.get(turnId) ?? 0) < MAX_SORT_ATTEMPTS);
+        for (const q of queued) queuedHere.set(q.turnId, (queuedHere.get(q.turnId) ?? 0) + 1);
+        const pending = [...this.sortResults].filter(([key]) => key.startsWith(chatKey)).map(([, outcome]) => outcome);
+        const left = deadline - Date.now();
+        if (!pending.length || left <= 0) return;
+        if (!isWaiting) { isWaiting = true; this.emit(rt, { type: 'status', state: 'waiting' }); }
+        let timer: NodeJS.Timeout | undefined;
+        const aborted = new Promise<void>((resolve) => controller.signal.addEventListener('abort', () => resolve(), { once: true }));
+        await Promise.race([Promise.allSettled(pending), aborted, new Promise<void>((resolve) => { timer = setTimeout(resolve, left); })]);
+        clearTimeout(timer);
+        if (controller.signal.aborted) {
+          if (this.chats.get(rt.info.chatId) === rt) this.emit(rt, { type: 'status', state: 'idle' });
+          throw new Error(STOPPED_WAITING);
+        }
+      }
+    } finally {
+      rt.sendWait = null;
+    }
+  }
+
+  /**
+   * What the turn about to start sends of the earlier ones: one entry per earlier turn (see processed-history.ts).
+   * When an earlier turn has no entry yet and can still be sorted (its sort didn't finish in time, or was stopped),
+   * the turn goes raw.
    */
   private historyPlan(rt: ChatRuntime, prompt: string, retryOf?: string): HistoryPlan {
     const ttl = this.cacheTtl();
     if (rt.info.kind !== 'chat') return { prompt, ttl, rawReason: 'Side Ask keeps its own history' };
     if (!this.isProcessedHistoryOn()) return { prompt, ttl, rawReason: 'processed history is off' };
+    const events = this.store.readEvents(rt.info.chatId);
     // A retry repeats the failed turn's request, so the failed turn isn't history.
-    const turns = storedTurns(this.store.readEvents(rt.info.chatId)).filter((t) => t.turnId !== retryOf);
+    const turns = storedTurns(events).filter((t) => t.turnId !== retryOf);
     if (!turns.length) return { prompt, ttl, rawReason: 'no earlier turns' };
     const chatKey = `${rt.info.chatId}:`;
     if (turns.some((t) => this.processing.has(chatKey + t.turnId))) return { prompt, ttl, rawReason: 'the last turn was still being processed' };
-    const byTurn = new Map(this.store.readProcessedHistory(rt.info.chatId).map((e) => [e.turnId, e]));
-    const entries: ProcessedTurn[] = turns.map((t) => {
+    const replies = new Map<string, StructuredReply>();
+    for (const e of events) if (e.type === 'reply.structured') replies.set(e.reply.turnId, e.reply);
+    const byTurn = new Map(this.store.readProcessedHistory(rt.info.chatId).filter(isCurrentEntry).map((e) => [e.turnId, e]));
+    const entries: ProcessedTurn[] = [];
+    for (const t of turns) {
       const found = byTurn.get(t.turnId);
-      if (found) return found;
-      const made: ProcessedTurn = { turnId: t.turnId, ...processTurn(t.summary), by: 'default', at: new Date().toISOString() };
+      if (found) { entries.push(found); continue; }
+      const made = this.sortsInFlight.has(chatKey + t.turnId) ? null : this.entryFor(rt, t.summary, replies.get(t.turnId));
+      if (!made) return { prompt, ttl, rawReason: 'an earlier reply wasn’t sorted yet' };
       this.store.appendProcessedTurn(rt.info.chatId, made);
-      return made;
-    });
+      entries.push(made);
+    }
     return { prompt, ttl, entries };
   }
 
@@ -678,12 +759,12 @@ export class Engine {
    * Every reply ends up sorted: ones that finished unsorted, were cut off, or failed fewer than
    * MAX_SORT_ATTEMPTS times are queued (the newest `limit`), oldest first. Returns the queued sorts.
    */
-  private sortOlderReplies(rt: ChatRuntime, events: CoreEvent[], limit = MAX_BACKFILL_PER_OPEN): QueuedSort[] {
+  private sortOlderReplies(rt: ChatRuntime, events: CoreEvent[], limit = MAX_BACKFILL_PER_OPEN, isWanted: (turnId: string) => boolean = () => true): QueuedSort[] {
     const chatKey = `${rt.info.chatId}:`;
     const alreadyQueued = [...this.sortsInFlight.keys()].filter((key) => key.startsWith(chatKey)).length;
     const room = Math.max(0, limit - alreadyQueued);
     const waiting = unsortedTurns(events).filter(({ summary, reply }) =>
-      summary.turnId !== rt.turn?.turnId && !this.sortsInFlight.has(chatKey + summary.turnId) && (reply.sortAttempts ?? 0) < MAX_SORT_ATTEMPTS);
+      summary.turnId !== rt.turn?.turnId && !this.sortsInFlight.has(chatKey + summary.turnId) && (reply.sortAttempts ?? 0) < MAX_SORT_ATTEMPTS && isWanted(summary.turnId));
     const queued: QueuedSort[] = [];
     for (const { summary, reply } of room ? waiting.slice(-room) : []) {
       const sorter = this.sorterFor(rt, summary);
@@ -700,8 +781,13 @@ export class Engine {
 
   private startSort(rt: ChatRuntime, sorter: Processor, summary: TurnSummary, shown: StructuredReply): Promise<SortOutcome> {
     const task = this.sortReply(rt, sorter, summary, shown);
+    const key = `${rt.info.chatId}:${shown.turnId}`;
     this.sortTasks.add(task);
-    void task.finally(() => this.sortTasks.delete(task));
+    this.sortResults.set(key, task);
+    void task.finally(() => {
+      this.sortTasks.delete(task);
+      if (this.sortResults.get(key) === task) this.sortResults.delete(key);
+    });
     return task;
   }
 
@@ -727,6 +813,8 @@ export class Engine {
     if (isStopped) reply = { ...base, sortError: SORT_STOPPED };
     // Deleted chats stay deleted: logging would recreate the folder.
     if (this.store.getChat(rt.info.chatId)) this.emit(rt, { type: 'reply.structured', reply });
+    // The history entry, once the reply is sorted or can't be (a processor's own entry, still being made, goes first).
+    if (!isStopped && !isSkipped && !this.processing.has(key)) this.saveEntry(rt, summary, reply);
     if (isStopped) return 'stopped';
     if (isSkipped) return 'skipped';
     return reply.isSorted ? 'sorted' : 'failed';

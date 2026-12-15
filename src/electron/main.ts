@@ -6,7 +6,7 @@ import { app, BrowserWindow, ipcMain, dialog, safeStorage, shell } from 'electro
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Engine, type Effort, type PermissionMode } from '../core/index.js';
+import { Engine, historyCutoffs, type Effort, type HistoryCutoffs, type PermissionMode } from '../core/index.js';
 import { permissionInput } from './permission-input.js';
 import { createProcessors } from '../processors/index.js';
 import { adapters, antigravityAdapter } from '../adapters/index.js';
@@ -56,6 +56,8 @@ interface Settings {
   switchBackToClaude?: boolean;
   /** Send Claude each earlier turn as a short processed entry instead of the whole raw history. Default: on. */
   processedHistory?: boolean;
+  /** Processed history: the lowest importance of a sorted item that Claude gets, per category. Default: 4 each. */
+  historyMinImportance?: HistoryCutoffs;
   /** Keep Claude's prompt cache for an hour instead of 5 minutes. Default: on. */
   cacheOneHour?: boolean;
 }
@@ -114,6 +116,7 @@ async function startEngine() {
       captureTraffic: s.captureTraffic ?? true,
       // Read at the start of every turn: no restart needed (unless the proxy has to start or stop, see saveSettings).
       processedHistory: () => readSettings().processedHistory ?? true,
+      historyCutoffs: () => readSettings().historyMinImportance ?? {},
       cacheTtl: () => ((readSettings().cacheOneHour ?? true) ? '1h' : '5m'),
       upstream: process.env.LISTFLOW_UPSTREAM,
       claudeExecutable: process.env.LISTFLOW_CLAUDE_EXECUTABLE,
@@ -178,6 +181,7 @@ handle('getAppState', () => {
       hasApiKey: !!s.apiKeyEnc || !!process.env.ANTHROPIC_API_KEY, userName: s.userName ?? '', captureTraffic: s.captureTraffic ?? true,
       autoSwitchToAgy: s.autoSwitchToAgy ?? true, switchBackToClaude: s.switchBackToClaude ?? true,
       processedHistory: s.processedHistory ?? true, cacheOneHour: s.cacheOneHour ?? true,
+      historyMinImportance: historyCutoffs(s.historyMinImportance),
     },
     project: project(),
     recentRepos: recentRepos(),
@@ -188,9 +192,9 @@ handle('getAppState', () => {
 });
 handle('saveSettings', async (patch: {
   apiKey?: string; userName?: string; captureTraffic?: boolean; autoSwitchToAgy?: boolean; switchBackToClaude?: boolean;
-  processedHistory?: boolean; cacheOneHour?: boolean;
+  processedHistory?: boolean; cacheOneHour?: boolean; historyMinImportance?: HistoryCutoffs;
 }) => {
-  const { apiKey, userName, captureTraffic, autoSwitchToAgy, switchBackToClaude, processedHistory, cacheOneHour } = patch;
+  const { apiKey, userName, captureTraffic, autoSwitchToAgy, switchBackToClaude, processedHistory, cacheOneHour, historyMinImportance } = patch;
   const before = readSettings();
   const s: Settings = {
     ...readSettings(), ...(userName !== undefined ? { userName } : {}), ...(captureTraffic !== undefined ? { captureTraffic } : {}),
@@ -198,6 +202,7 @@ handle('saveSettings', async (patch: {
     ...(autoSwitchToAgy !== undefined ? { autoSwitchToAgy } : {}), ...(switchBackToClaude !== undefined ? { switchBackToClaude } : {}),
     // Read at each turn's start: no restart needed.
     ...(processedHistory !== undefined ? { processedHistory } : {}), ...(cacheOneHour !== undefined ? { cacheOneHour } : {}),
+    ...(historyMinImportance !== undefined ? { historyMinImportance: historyCutoffs(historyMinImportance) } : {}),
   };
   if (apiKey !== undefined) {
     if (!apiKey) delete s.apiKeyEnc;
