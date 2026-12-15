@@ -9,10 +9,11 @@ these methods (all return promises) and listens for events. In a plain browser
 **App & settings**
 | Method | |
 |---|---|
-| `getAppState()` | `{ settings, project, recentRepos, agents, chats, enterprise }`. `enterprise` is `null` when the enterprise layer is off, else `{ serverUrl, isSignedIn, user?, org?, licenseState?, hasStructurer, allowedPermissionModes, signIn?: { userCode, url }, problem? }` |
+| `getAppState()` | `{ settings, project, recentRepos, agents, chats, enterprise, isDev }`. `isDev`: the app runs from source (not packaged), so `devRestart` exists. `enterprise` is `null` when the enterprise layer is off, else `{ serverUrl, isSignedIn, user?, org?, licenseState?, hasStructurer, allowedPermissionModes, signIn?: { userCode, url }, problem? }` |
 | `saveSettings({ apiKey?, userName?, captureTraffic?, autoSwitchToAgy?, switchBackToClaude?, processedHistory?, cacheOneHour? })` → `{ restarted }` | API key is encrypted with your OS keychain. `autoSwitchToAgy` (default on): move a chat to Antigravity when Claude hits its limit. `switchBackToClaude` (default on): move it back on the first message after the limit resets. `processedHistory` (default on): send Claude earlier turns as processed entries. `cacheOneHour` (default on): cache markers ask for 1 hour instead of 5 minutes. These four apply from the next turn, without restarting agents. `restarted`: the agents were restarted (a new key, traffic recording, or the proxy starting or stopping) |
 | `enterpriseSignIn()` | Device-flow sign-in to the organization: opens the browser and resolves once approved there (the code arrives in `enterprise.status`). Rejects with `aborted` after `enterpriseCancelSignIn()` |
 | `enterpriseCancelSignIn()`, `enterpriseSignOut()` | |
+| `devRestart()` | Development only (`isDev`): runs `npm run build`, then closes the window (the usual shutdown) and reopens the app. Rejects with the end of the build output if the build fails, leaving the app running |
 
 **Project**
 | Method | |

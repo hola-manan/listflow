@@ -44,6 +44,13 @@ const step = async (name, fn) => {
 await step('app opens on the empty state', async () => { await win.getByText('See only what’s important').waitFor({ timeout: 20000 }); });
 if (shots) await win.screenshot({ path: path.join(shots, 'e1_empty.png') });
 
+// Not clicked: it would rebuild and reopen the app, and Playwright doesn't follow a relaunch.
+await step('run from source: the app says so and shows the Restart button', async () => {
+  assert.equal((await win.evaluate(() => window.claude.getAppState())).isDev, true);
+  assert.equal(await win.evaluate(() => typeof window.claude.devRestart), 'function');
+  await win.getByRole('button', { name: 'Rebuild and restart' }).waitFor({ timeout: 5000 });
+});
+
 await step('connect a folder through the modal', async () => {
   await win.getByText('Connect folder', { exact: true }).click();
   await win.getByPlaceholder('~/code/my-project').fill(work);

@@ -14,6 +14,7 @@ import { Enterprise, type EnterpriseStatus } from '../enterprise/index.js';
 import { KeychainStateStorage } from './enterprise-storage.js';
 import * as ws from '../workspace/index.js';
 import { createClaudeCodeImport, type ClaudeCodeImport } from '../import/index.js';
+import { rebuildAndRestart } from './dev-restart.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // Lets tests keep their data out of the real app's: on Windows, Electron finds
@@ -184,8 +185,11 @@ handle('getAppState', () => {
     agents: engine.listAgents(),
     chats: engine.listChats(),
     enterprise: enterprise?.status() ?? null,
+    isDev: !app.isPackaged,
   };
 });
+// Development only: a packaged app has no source to build.
+if (!app.isPackaged) handle('devRestart', () => rebuildAndRestart(root));
 handle('saveSettings', async (patch: {
   apiKey?: string; userName?: string; captureTraffic?: boolean; autoSwitchToAgy?: boolean; switchBackToClaude?: boolean;
   processedHistory?: boolean; cacheOneHour?: boolean;
@@ -323,9 +327,13 @@ app.whenReady().then(async () => {
   createWindow();
 });
 app.on('window-all-closed', async () => {
-  claudeCodeImport?.dispose();
-  await engine?.stop();
-  // After the engine: closing its sessions records their end, and this sends what's queued.
-  await enterprise?.close();
-  app.quit();
+  // Quit even if stopping fails: otherwise the app lives on with no window (and a dev restart never reopens it).
+  try {
+    claudeCodeImport?.dispose();
+    await engine?.stop();
+    // After the engine: closing its sessions records their end, and this sends what's queued.
+    await enterprise?.close();
+  } finally {
+    app.quit();
+  }
 });

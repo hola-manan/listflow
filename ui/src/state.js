@@ -25,6 +25,7 @@ export const S = {
   importOffer: null,   // the one-time question about Claude Code chats: { chatCount, folderCount, replyCount, canSort }
   importProgress: null, // sorting every imported reply: { sorted, failed, skipped, total }
   toast: null,
+  isRestarting: false, // development only: rebuilding before the app reopens
 };
 
 // ── re-render scheduling ──
@@ -358,10 +359,30 @@ export async function resortOpenChats() {
   update();
 }
 
+/** Development only (S.app.isDev): rebuild and reopen the app. On success the window closes; a failed build stays open with its output. */
+export async function devRestart() {
+  if (S.isRestarting) return;
+  S.isRestarting = true;
+  update();
+  try { await api().devRestart(); } catch (e) {
+    S.isRestarting = false;
+    toast(e.message.replace(IPC_ERROR_PREFIX, ''), 'error', BUILD_ERROR_MS);
+  }
+}
+/** Electron's wrapping around an error thrown in the main process. */
+const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+': (Error: )?/;
+/** Long enough to read a failed build's output. */
+const BUILD_ERROR_MS = 30000;
+
 let toastTimer;
-export function toast(message, kind = 'error') {
+export function toast(message, kind = 'error', ms = kind === 'info' ? 3500 : 7000) {
   S.toast = { message, kind };
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { S.toast = null; update(); }, kind === 'info' ? 3500 : 7000);
+  toastTimer = setTimeout(dismissToast, ms);
+  update();
+}
+export function dismissToast() {
+  clearTimeout(toastTimer);
+  S.toast = null;
   update();
 }

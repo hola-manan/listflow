@@ -2,7 +2,7 @@
 // and Linux the window has no title bar, so the strip's empty space moves it;
 // with Side Ask closed, the system's window buttons sit over its right end.
 import { html, Icon, cx } from '../lib.js';
-import { S, newChat, closeTab, setLayout, update } from '../state.js';
+import { S, newChat, closeTab, setLayout, update, devRestart } from '../state.js';
 
 /** Fixed so the system's window buttons line up with it: WINDOW_CONTROLS.height in src/electron/main.ts is this minus the 1px bottom line. */
 const TAB_STRIP_HEIGHT = 'h-[43px]';
@@ -43,7 +43,13 @@ export function TabBar() {
         <${Icon} name="add" />
       </button>
     </div>
-    <div class=${cx('flex items-center gap-2 shrink-0', !S.layout.right && 'clear-window-controls')}>
+    <div class=${cx('flex items-center gap-2 shrink-0', !S.layout.right && 'clear-window-controls', S.layout.right && 'pr-2')}>
+      ${S.app.isDev && html`
+        <button type="button" aria-label="Rebuild and restart" title="Rebuild and restart (development only)" disabled=${S.isRestarting} onClick=${devRestart}
+          class="no-drag inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface border border-dark-outline-variant transition-colors duration-state-change disabled:opacity-60 disabled:cursor-wait">
+          <${Icon} name="restart_alt" size=${15} class=${cx(S.isRestarting && 'animate-spin')} />
+          <span class="font-body text-label-md">${S.isRestarting ? 'Rebuilding…' : 'Restart'}</span>
+        </button>`}
       ${!S.layout.right && html`
         <button type="button" onClick=${() => setLayout({ right: true })}
           class="no-drag inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-dark-surface-container text-dark-on-surface hover:bg-dark-surface-container-high border border-dark-outline-variant transition-colors duration-state-change">

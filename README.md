@@ -36,6 +36,14 @@ npm install
 npm run dev          # builds, then opens the app
 ```
 
+While you're developing (the app isn't packaged), a **Restart** button at the
+right end of the tab strip runs `npm run build` and reopens the app, so
+changes to the UI, the engine or the main process show without the terminal.
+If the build fails, the app stays open and shows the end of the build output.
+Running chats are stopped, as when you close the window. The reopened app is
+no longer attached to the terminal you started it from: its logs don't show
+there and Ctrl+C doesn't stop it (close the window instead).
+
 To sign in, open ⚙ (bottom left) and paste an Anthropic API key, or set
 `ANTHROPIC_API_KEY`. With no key, the app uses your existing `claude login`.
 

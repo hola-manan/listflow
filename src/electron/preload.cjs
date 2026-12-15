@@ -19,6 +19,7 @@ const methods = [
   'setPermissionMode', 'setModel', 'setEffort', 'setAgent', 'renameChat', 'closeChat', 'deleteChat', 'getTokens', 'getExchanges',
   'getImportOffer', 'importClaudeCodeChats', 'declineImport',
   'enterpriseSignIn', 'enterpriseCancelSignIn', 'enterpriseSignOut',
+  'devRestart',
 ];
 
 const api = {
