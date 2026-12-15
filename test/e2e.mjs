@@ -167,6 +167,8 @@ await slowShown;
 // A message waiting for that sort can be stopped: it isn't sent, and the chat is idle again.
 const stopWhileWaiting = engine.send(slowSorter.chatId, 'Write notes').then(() => 'sent', (e) => e.message);
 await waitFor(() => seen.some((e) => e.chatId === slowSorter.chatId && e.type === 'status' && e.state === 'waiting'), 'the message to wait for the sort');
+// A message sent while another waits for the sort queues behind it (the chat is busy, as while a reply runs).
+const queuedWhileWaiting = await engine.send(slowSorter.chatId, 'And this too');
 await engine.interrupt(slowSorter.chatId);
 const stoppedWaiting = await stopWhileWaiting;
 await new Promise((r) => setTimeout(r, 500));
@@ -336,6 +338,11 @@ check('processed history: stopping a message that waits for a sort cancels it', 
   assert.equal(of(slowSorter.chatId, 'turn.start').length, 1);
   const statuses = of(slowSorter.chatId, 'status').map((e) => e.state);
   assert.deepEqual(statuses.slice(statuses.lastIndexOf('waiting'), statuses.lastIndexOf('waiting') + 2), ['waiting', 'idle']);
+});
+check('processed history: a message sent while another waits for a sort is queued, and stays queued after Stop', () => {
+  assert.ok(queuedWhileWaiting.queuedId, JSON.stringify(queuedWhileWaiting));
+  assert.deepEqual(of(slowSorter.chatId, 'queue.updated').at(-1).queued.map((q) => q.text), ['And this too']);
+  assert.equal(of(slowSorter.chatId, 'error').filter((e) => e.where === 'queue').length, 0, 'Stop showed a queue error');
 });
 check('a failed middle reply is retried with only earlier open items, and given up after 2 tries', () => {
   assert.deepEqual(middleOpened.sorting, [middleTurnIds[1]]);
