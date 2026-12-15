@@ -146,6 +146,7 @@ export function Composer({ chat }) {
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   });
   const onKey = (e) => {
+    if (S.modal) return; // a dialog's keys are its own, even if focus stayed here
     // While the chat works, Enter queues the message: it goes out when the reply ends.
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     // Esc in the prompt box stops the reply, unless it's closing one of the composer's menus.

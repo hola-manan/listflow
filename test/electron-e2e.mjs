@@ -133,6 +133,31 @@ await step('keys: Mod+T opens a new chat tab and Mod+W closes it, not the app', 
   assert.equal(app.windows().length, 1);
 });
 
+const waitForTabs = (n) => win.waitForFunction((count) => document.querySelectorAll('[aria-label="Open tabs"] [role=tab]').length === count, n, { timeout: 5000 });
+await step('keys: a dialog opened while typing takes focus, and Esc gives it back to the prompt box', async () => {
+  await win.keyboard.press('ControlOrMeta+t');
+  await win.locator('#composer-input').click();
+  await win.keyboard.type('A first prompt');
+  await win.keyboard.press('ControlOrMeta+,');
+  await win.getByRole('dialog').waitFor({ timeout: 5000 });
+  await win.waitForFunction(() => document.querySelector('[role=dialog]')?.contains(document.activeElement), null, { timeout: 5000 });
+  await win.keyboard.press('Escape');
+  await win.getByRole('dialog').waitFor({ state: 'detached', timeout: 5000 });
+  await win.waitForFunction(() => document.activeElement?.id === 'composer-input', null, { timeout: 5000 });
+  assert.equal(await win.locator('#composer-input').inputValue(), 'A first prompt');
+});
+
+await step('keys: Mod+W on a new chat with a typed prompt asks first', async () => {
+  const before = await tabCount();
+  win.once('dialog', (d) => d.dismiss());
+  await win.keyboard.press('ControlOrMeta+w');
+  await win.waitForTimeout(300);
+  assert.equal(await tabCount(), before, 'turning the question down keeps the tab');
+  win.once('dialog', (d) => d.accept());
+  await win.keyboard.press('ControlOrMeta+w');
+  await waitForTabs(before - 1);
+});
+
 // Pressing keys above goes straight to the page, so check the menu itself: its Close Window would catch Mod+W first.
 await step('keys: the app menu has no Close Window, and keeps quit, zoom and dev tools', async () => {
   const roles = await app.evaluate(({ Menu }) => {
