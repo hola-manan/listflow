@@ -1,0 +1,354 @@
+/**
+ * Listflow's backend for a host that isn't Electron (the IDE extension): the same `window.claude` methods as
+ * src/electron/main.ts (API.md), with everything platform-specific behind `HostPlatform`.
+ * The organization (enterprise) layer is optional: a host that has it passes it in `HostPlatform.enterprise`.
+ */
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Engine, historyCutoffs, type ChatInfo, type Effort, type HistoryCutoffs, type PermissionMode } from '../core/index.js';
+import type { AgentAdapter } from '../core/adapter.js';
+import { permissionInput } from '../electron/permission-input.js';
+import { createProcessors } from '../processors/index.js';
+import { adapters, antigravityAdapter } from '../adapters/index.js';
+import * as ws from '../workspace/index.js';
+import { createClaudeCodeImport, type ClaudeCodeImport } from '../import/index.js';
+
+export type Access = 'read' | 'ask' | 'edit' | 'full';
+const ACCESS_TO_MODE: Record<Access, PermissionMode> = { read: 'plan', ask: 'default', edit: 'acceptEdits', full: 'bypassPermissions' };
+
+/** What the service needs of the enterprise layer (`Enterprise` in src/enterprise/ satisfies it). */
+export interface EnterprisePort {
+  status(): unknown;
+  guard(adapter: AgentAdapter): AgentAdapter;
+  clampMode(agent: string, mode: PermissionMode): PermissionMode;
+  chatRefusal(chat: ChatInfo, change: { agent?: string; model?: string; permissionMode?: PermissionMode }): string | undefined;
+  hasStructurer(): boolean;
+  signIn(openBrowser: (url: string) => void): Promise<unknown>;
+  cancelSignIn(): void;
+  signOut(): Promise<void>;
+}
+
+export interface HostPlatform {
+  version: string;
+  homeDir: string;
+  tempDir: string;
+  /** Where Listflow keeps settings.json and its data folder. */
+  dataRoot: string;
+  /** Claude Code's config folder (its chats are read from `<dir>/projects`). */
+  claudeConfigDir: string;
+  /** The folder the IDE has open: the project, unless the user connected another. */
+  workspaceFolder(): string | undefined;
+  /** Tells one IDE window's workspace from another's, so each keeps its own connected folder. Omit for a single-window host. */
+  workspaceKey?(): string | undefined;
+  /** The access level new chats start at. */
+  defaultAccess(): Access;
+  /** The `claude` executable to run; undefined lets the Agent SDK find its own. */
+  claudeExecutable(): string | undefined;
+  secrets: { get(): Promise<string | undefined>; set(value: string | undefined): Promise<void> };
+  pickFolder(): Promise<string | null>;
+  openExternal(url: string): void;
+  confirm(message: string, action?: string): Promise<boolean>;
+  /** Shows a file in the IDE's editor. */
+  openFile(absPath: string): Promise<void>;
+  /** Shows a file's changes (against the last commit) in the IDE; the file itself when there is no diff to show. */
+  openDiff(absPath: string): Promise<void>;
+  /** The organization's policy layer; null or left out when it's off. */
+  enterprise?: EnterprisePort | null;
+  /** Sends an event to the screen. `channel` is 'claude:event' or 'claude:gitProgress'. */
+  emit(channel: string, payload: unknown): void;
+}
+
+interface Project {
+  path: string;
+  name: string;
+  source: 'folder' | 'git';
+  ignore: string[];
+  access: Access;
+  git?: { url: string; provider: ws.GitProvider; branch: string };
+}
+
+interface Settings {
+  dataDir?: string;
+  captureTraffic?: boolean;
+  userName?: string;
+  autoSwitchToAgy?: boolean;
+  switchBackToClaude?: boolean;
+  processedHistory?: boolean;
+  /** Processed history: the lowest importance of a sorted item that Claude gets, per category. Default: 4 each. */
+  historyMinImportance?: HistoryCutoffs;
+  cacheOneHour?: boolean;
+}
+
+type Handler = (...args: any[]) => unknown;
+
+const tilde = (p: string, home: string) => p.replace(/^~(?=$|[\\/])/, home);
+
+export class ListflowService {
+  private engine!: Engine;
+  private claudeCodeImport?: ClaudeCodeImport;
+  private gitClone: AbortController | null = null;
+  private readonly running = new Set<string>();
+  private apiKey: string | undefined;
+  private readonly settingsFile: string;
+
+  constructor(private readonly p: HostPlatform) {
+    this.settingsFile = path.join(p.dataRoot, 'settings.json');
+  }
+
+  // ── settings ──
+  private readSettings(): Settings { try { return JSON.parse(fs.readFileSync(this.settingsFile, 'utf8')); } catch { return {}; } }
+  private writeSettings(s: Settings) {
+    fs.mkdirSync(path.dirname(this.settingsFile), { recursive: true });
+    fs.writeFileSync(this.settingsFile, JSON.stringify(s, null, 2));
+  }
+  /** The capture proxy carries recording, processed history and the cache TTL; it runs while any of them is on. */
+  private needsProxy = (s: Settings) => (s.captureTraffic ?? true) || (s.processedHistory ?? true) || (s.cacheOneHour ?? true);
+
+  // ── project ──
+  /** What the user connected by hand (Connect folder / Git), else the IDE's open folder. */
+  private project(): Project | null {
+    const chosen = this.engine.getStore().readState<Project | null>(this.projectKey(), null);
+    if (chosen) return chosen;
+    const folder = this.p.workspaceFolder();
+    if (!folder) return null;
+    return { path: folder, name: path.basename(folder), source: 'folder', ignore: ws.DEFAULT_IGNORE, access: this.p.defaultAccess() };
+  }
+  private setProject(project: Project | null) { this.engine.getStore().writeState(this.projectKey(), project); }
+  private projectKey() {
+    const key = this.p.workspaceKey?.();
+    return key ? `project-${createHash('sha1').update(key).digest('hex').slice(0, 12)}` : 'project';
+  }
+  private recentRepos() {
+    return this.engine.getStore().readState<{ url: string; provider: ws.GitProvider; branch: string; name: string }[]>('recent-repos', []);
+  }
+
+  /** Whether replies get sorted at all: Antigravity installed, and (with the enterprise layer) the license allows it. */
+  private canSort() {
+    return adapters.some((a) => a.id === antigravityAdapter.id) && (this.p.enterprise?.hasStructurer() ?? true);
+  }
+
+  /** With the enterprise layer on, a change the policy refuses is refused before the engine stores it. */
+  private refuseChange(chatId: string, change: { agent?: string; model?: string; permissionMode?: PermissionMode }) {
+    const chat = this.engine.getStore().getChat(chatId);
+    const refusal = chat && this.p.enterprise?.chatRefusal(chat, change);
+    if (refusal) throw new Error(refusal);
+  }
+
+  // ── engine ──
+  async start() {
+    this.apiKey = (await this.p.secrets.get()) || process.env.ANTHROPIC_API_KEY;
+    await this.startEngine();
+  }
+
+  /** How many chats are working right now (side questions included). */
+  runningChats(): number { return this.running.size; }
+
+  async stop() {
+    this.claudeCodeImport?.dispose();
+    await this.engine?.stop();
+  }
+
+  private async startEngine() {
+    this.claudeCodeImport?.dispose();
+    await this.engine?.stop();
+    const s = this.readSettings();
+    const ent = this.p.enterprise ?? null;
+    /** With the layer on, every agent session is policy-checked and recorded. */
+    const guarded = (a: AgentAdapter) => (ent ? ent.guard(a) : a);
+    this.engine = new Engine(
+      {
+        apiKey: this.apiKey,
+        dataDir: s.dataDir ?? path.join(this.p.dataRoot, 'data'),
+        captureTraffic: s.captureTraffic ?? true,
+        processedHistory: () => this.readSettings().processedHistory ?? true,
+        historyCutoffs: () => this.readSettings().historyMinImportance ?? {},
+        cacheTtl: () => ((this.readSettings().cacheOneHour ?? true) ? '1h' : '5m'),
+        upstream: process.env.LISTFLOW_UPSTREAM,
+        claudeExecutable: this.p.claudeExecutable(),
+        plansDir: path.join(this.p.claudeConfigDir, 'plans'),
+        failover: {
+          to: antigravityAdapter.id,
+          isEnabled: () => this.readSettings().autoSwitchToAgy ?? true,
+          switchBack: () => this.readSettings().switchBackToClaude ?? true,
+        },
+        // A chat moving to another agent: the organization may allow less there.
+        permissionModeFor: (agent, mode) => ent?.clampMode(agent, mode) ?? mode,
+      },
+      createProcessors({
+        sortReplies: adapters.some((a) => a.id === antigravityAdapter.id)
+          ? { adapter: guarded(antigravityAdapter), env: process.env, isEnabled: () => ent?.hasStructurer() ?? true }
+          : undefined,
+      }),
+      adapters.map(guarded),
+    );
+    this.running.clear();
+    this.engine.on('*', (ev) => {
+      if (ev.type === 'status') { if (ev.state === 'running' || ev.state === 'waiting') this.running.add(ev.chatId); else this.running.delete(ev.chatId); }
+      this.p.emit('claude:event', ev);
+    });
+    await this.engine.start();
+    const mode = ACCESS_TO_MODE[this.p.defaultAccess()];
+    this.claudeCodeImport = createClaudeCodeImport({
+      engine: this.engine,
+      projectsDir: path.join(this.p.claudeConfigDir, 'projects'),
+      tempDir: this.p.tempDir,
+      permissionMode: ent?.clampMode('claude', mode) ?? mode,
+      canSort: () => this.canSort(),
+      onProgress: (progress) => this.p.emit('claude:event', { type: 'import.progress', ...progress }),
+    });
+    // After startup, so sorting old replies never delays the screen opening.
+    setTimeout(() => this.claudeCodeImport?.resume(), 0);
+  }
+
+  // ── the window.claude methods ──
+  handlers(): Record<string, Handler> {
+    const e = () => this.engine;
+    const { p } = this;
+    return {
+      getAppState: () => {
+        const s = this.readSettings();
+        return {
+          settings: {
+            hasApiKey: !!this.apiKey, userName: s.userName ?? '', captureTraffic: s.captureTraffic ?? true,
+            autoSwitchToAgy: s.autoSwitchToAgy ?? true, switchBackToClaude: s.switchBackToClaude ?? true,
+            processedHistory: s.processedHistory ?? true, cacheOneHour: s.cacheOneHour ?? true,
+            historyMinImportance: historyCutoffs(s.historyMinImportance),
+          },
+          project: this.project(),
+          recentRepos: this.recentRepos(),
+          agents: e().listAgents(),
+          chats: e().listChats(),
+          enterprise: p.enterprise?.status() ?? null,
+        };
+      },
+      saveSettings: async (patch: Settings & { apiKey?: string }) => {
+        const { apiKey, ...rest } = patch;
+        const before = this.readSettings();
+        if (apiKey !== undefined) {
+          await p.secrets.set(apiKey || undefined);
+          this.apiKey = apiKey || process.env.ANTHROPIC_API_KEY;
+        }
+        // Read again: a host may keep the key in settings.json, and setting it just changed the file.
+        const next: Settings = { ...this.readSettings() };
+        for (const k of ['userName', 'captureTraffic', 'autoSwitchToAgy', 'switchBackToClaude', 'processedHistory', 'cacheOneHour'] as const) {
+          if (rest[k] !== undefined) (next as Record<string, unknown>)[k] = rest[k];
+        }
+        // Read at each turn's start: no restart needed.
+        if (rest.historyMinImportance !== undefined) next.historyMinImportance = historyCutoffs(rest.historyMinImportance);
+        this.writeSettings(next);
+        const restart = apiKey !== undefined || rest.captureTraffic !== undefined || this.needsProxy(before) !== this.needsProxy(next);
+        if (restart) await this.startEngine();
+        return { restarted: restart };
+      },
+
+      pickFolder: () => p.pickFolder(),
+      previewFolder: (folder: string, ignore?: string[]) => {
+        const r = ws.listFiles(tilde(folder, p.homeDir), ignore ?? ws.DEFAULT_IGNORE, 2000);
+        return { root: r.root, total: r.files.length, ignoredCount: r.ignoredCount, truncated: r.truncated, sample: r.files.slice(0, 50) };
+      },
+      connectFolder: (opts: { path: string; ignore?: string[]; access?: Access }) => {
+        const dir = tilde(opts.path, p.homeDir);
+        if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`Folder not found: ${dir}`);
+        const proj: Project = { path: dir, name: path.basename(dir), source: 'folder', ignore: opts.ignore ?? ws.DEFAULT_IGNORE, access: opts.access ?? p.defaultAccess() };
+        this.setProject(proj);
+        return proj;
+      },
+      disconnectProject: () => this.setProject(null),
+      listBranches: (provider: ws.GitProvider, input: string) => ws.listBranches(ws.repoUrl(provider, input)),
+      connectGit: (opts: { provider: ws.GitProvider; input: string; branch?: string; access?: Access }) => this.connectGit(opts),
+      cancelGit: () => { this.gitClone?.abort(); },
+      listFiles: () => { const proj = this.project(); return proj ? ws.listFiles(proj.path, proj.ignore).files : []; },
+      readFile: (rel: string) => {
+        const proj = this.project();
+        if (!proj) throw new Error('No folder connected');
+        return { ...ws.readFile(proj.path, rel), projectName: proj.name, branch: proj.git?.branch ?? null };
+      },
+
+      createChat: (opts: { model?: string; effort?: Effort; permissionMode?: PermissionMode; agent?: string } = {}) => {
+        const proj = this.project();
+        const wanted = opts.permissionMode ?? ACCESS_TO_MODE[proj?.access ?? p.defaultAccess()];
+        // The organization may not allow the default: start at the most it allows.
+        const permissionMode = p.enterprise?.clampMode(opts.agent ?? 'claude', wanted) ?? wanted;
+        return e().createChat({ cwd: proj?.path ?? p.homeDir, ...opts, permissionMode });
+      },
+      listChats: () => e().listChats(),
+      openChat: (chatId: string) => {
+        this.claudeCodeImport?.sortChatNow(chatId);
+        return e().openChat(chatId);
+      },
+      send: (chatId: string, text: string, attachments?: string[]) => e().send(chatId, text, attachments),
+      cancelQueued: (chatId: string, queuedId: string) => e().cancelQueued(chatId, queuedId),
+      sideAsk: (chatId: string, text: string) => e().sideAsk(chatId, text),
+      resetSideAsk: (chatId: string) => e().resetSideAsk(chatId),
+      interrupt: (chatId: string) => e().interrupt(chatId),
+      respondPermission: (chatId: string, requestId: string, decision: unknown, extra?: unknown) =>
+        e().respondPermission(chatId, requestId, permissionInput(decision, extra)),
+      setPermissionMode: (chatId: string, m: PermissionMode) => { this.refuseChange(chatId, { permissionMode: m }); return e().setPermissionMode(chatId, m); },
+      setModel: (chatId: string, m?: string) => { this.refuseChange(chatId, { model: m }); return e().setModel(chatId, m); },
+      setEffort: (chatId: string, eff: Effort) => e().setEffort(chatId, eff),
+      setAgent: (chatId: string, agent: string) => {
+        const chat = e().getStore().getChat(chatId);
+        if (!chat) throw new Error(`Unknown chat ${chatId}`);
+        // The mode the engine will pick there (see Engine.setAgent), checked against the policy before anything moves.
+        const wanted = chat.agentHistory?.[agent]?.permissionMode ?? chat.permissionMode;
+        this.refuseChange(chatId, { agent, model: chat.agentHistory?.[agent]?.model, permissionMode: p.enterprise?.clampMode(agent, wanted) ?? wanted });
+        return e().setAgent(chatId, agent);
+      },
+      renameChat: (chatId: string, title: string) => e().renameChat(chatId, title),
+      closeChat: (chatId: string) => e().closeChat(chatId),
+      deleteChat: (chatId: string) => e().deleteChat(chatId),
+      getTokens: (chatId: string) => e().getTokens(chatId),
+      getExchanges: (chatId: string) => e().getStore().readExchanges(chatId),
+
+      getImportOffer: async () => ({ ...(await this.claudeCodeImport!.offer()), canSort: this.canSort(), progress: this.claudeCodeImport!.progress() }),
+      importClaudeCodeChats: (opts: { isSortingAll?: unknown }) => this.claudeCodeImport!.run({ isSortingAll: opts?.isSortingAll === true }),
+      declineImport: () => this.claudeCodeImport!.decline(),
+
+      enterpriseSignIn: async () => {
+        if (!p.enterprise) throw new Error('No organization server is set up.');
+        await p.enterprise.signIn((url) => { if (/^https?:\/\//i.test(url)) p.openExternal(url); });
+        return p.enterprise.status();
+      },
+      enterpriseCancelSignIn: () => p.enterprise?.cancelSignIn(),
+      enterpriseSignOut: async () => { await p.enterprise?.signOut(); return p.enterprise?.status() ?? null; },
+
+      // Host-only helpers for the webview shim (a webview can't show confirm() or open links itself).
+      confirm: (message: string, action?: string) => p.confirm(message, action),
+      openExternal: (url: string) => { if (/^https?:\/\//i.test(url)) p.openExternal(url); },
+      openInEditor: (rel: string) => p.openFile(this.projectFile(rel)),
+      openDiff: (rel: string) => p.openDiff(this.projectFile(rel)),
+    };
+  }
+
+  /** The absolute path of an existing file inside the project. */
+  private projectFile(rel: string): string {
+    const proj = this.project();
+    if (!proj) throw new Error('No folder connected');
+    const abs = path.resolve(proj.path, rel);
+    const inside = path.relative(path.resolve(proj.path), abs);
+    if (inside.startsWith('..') || path.isAbsolute(inside)) throw new Error('File is outside the connected folder');
+    if (!fs.existsSync(abs)) throw new Error(`${rel} no longer exists`);
+    if (!fs.statSync(abs).isFile()) throw new Error(`${rel} is not a file`);
+    return abs;
+  }
+
+  private async connectGit(opts: { provider: ws.GitProvider; input: string; branch?: string; access?: Access }) {
+    this.gitClone?.abort();
+    const ctrl = (this.gitClone = new AbortController());
+    const url = ws.repoUrl(opts.provider, opts.input);
+    try {
+      const r = await ws.cloneRepo({ url, branch: opts.branch || undefined, signal: ctrl.signal, onProgress: (line) => this.p.emit('claude:gitProgress', line) });
+      if (ctrl.signal.aborted) throw new Error('Cancelled');
+      const name = path.basename(r.path);
+      const proj: Project = { path: r.path, name, source: 'git', ignore: ws.DEFAULT_IGNORE, access: opts.access ?? this.p.defaultAccess(), git: { url, provider: opts.provider, branch: r.branch } };
+      this.setProject(proj);
+      const label = opts.input.includes('/') && !opts.input.includes(':') ? opts.input.replace(/^https?:\/\/[^/]+\//, '').replace(/\.git$/, '') : name;
+      const recent = [{ url, provider: opts.provider, branch: r.branch, name: label }, ...this.recentRepos().filter((x) => !ws.sameRepo(x.url, url))].slice(0, 8);
+      this.engine.getStore().writeState('recent-repos', recent);
+      return { ...proj, warning: r.warning ?? null };
+    } finally {
+      if (this.gitClone === ctrl) this.gitClone = null;
+    }
+  }
+}

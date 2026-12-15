@@ -1,5 +1,5 @@
 /** Listflow design tokens (from listflow_design_system.md). */
-module.exports = {
+const config = {
   content: ['./ui/index.html', './ui/src/**/*.js'],
   plugins: [require('@tailwindcss/forms'), require('@tailwindcss/container-queries')],
   darkMode: 'class',
@@ -124,3 +124,23 @@ module.exports = {
   },
 };
 
+/*
+ * The `dark-*` colors are CSS variables, so the same classes can show the light palette: they hold the dark values
+ * by default, and the matching `light-*` values where the host is light (a VS Code webview marks its body with
+ * `vscode-light`; any host can set `data-theme="light"` on <html>). `light-*` has a twin for every `dark-*`.
+ */
+const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(' ');
+const colors = config.theme.extend.colors;
+const darkValues = {};
+const lightValues = {};
+for (const name of Object.keys(colors).filter((n) => n.startsWith('dark-'))) {
+  darkValues[`--c-${name}`] = channels(colors[name]);
+  lightValues[`--c-${name}`] = channels(colors[`light-${name.slice('dark-'.length)}`]);
+  colors[name] = `rgb(var(--c-${name}) / <alpha-value>)`;
+}
+config.plugins.push(({ addBase }) => addBase({
+  ':root': darkValues,
+  ":root[data-theme='light'], body.vscode-light, body.vscode-high-contrast-light": lightValues,
+}));
+
+module.exports = config;
