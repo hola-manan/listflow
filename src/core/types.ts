@@ -213,6 +213,11 @@ export type CoreEvent = Base &
         handoff?: { fromAgent?: string; events: number };
         /** This turn retries an earlier one on another agent (after a usage limit). */
         retryOf?: string;
+        /**
+         * The agent started this turn itself, with no message from the user (Claude Code carries on when a
+         * background task it started finishes). `originalText` is empty; `text` says so, for transcripts and history.
+         */
+        startedBy?: 'agent';
       }
     | {
         type: 'turn.end'; turnId: string; ok: boolean; resultText: string; usage: TokenUsage; costUsd: number; durationMs: number; numTurns: number; files: FileChange[]; raw: unknown;
@@ -227,6 +232,8 @@ export type CoreEvent = Base &
     | { type: 'processor.output'; processor: string; data: unknown }
     | { type: 'status'; state: 'idle' | 'running' | 'closed' }
     | { type: 'chat.updated'; chat: ChatInfo }
+    /** Messages sent while a turn ran, waiting to go together as the next turn. Not saved (like chat.updated). */
+    | { type: 'queue.updated'; queued: QueuedMessage[] }
     | {
         /** The chat moved to another agent. A notice for the user; the chat's info follows in chat.updated. */
         type: 'agent.switched'; from: string; to: string; reason: AgentSwitchReason;
@@ -240,6 +247,9 @@ export type CoreEvent = Base &
         isRetrying: boolean;
       }
   );
+
+/** A message sent while the chat was busy; it goes out when the running turn ends. */
+export interface QueuedMessage { queuedId: string; text: string; attachments: string[]; at: string }
 
 export type CoreEventType = CoreEvent['type'];
 export type EventOf<T extends CoreEventType> = Extract<CoreEvent, { type: T }>;

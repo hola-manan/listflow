@@ -143,6 +143,28 @@ const tests = {
     assert.equal(out.note.history, 'raw');
     assert.equal(r.summary().mode, 'mixed');
   },
+  'a message sent while Claude was working (inside a tool’s result): the whole turn goes raw, so the result keeps its call'() {
+    // Claude Code puts a message typed mid-turn next to the running tool's result; the engine starts a turn for it.
+    const working = { role: 'assistant', content: [{ type: 'tool_use', id: 'tu9', name: 'Write', input: {} }] };
+    const midTurn = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu9', content: 'ok' }, { type: 'text', text: 'The user sent a new message while you were working: Now add a test' }] };
+    const r = new TurnRewriter(plan());
+    const first = request([...rawTurn1, working, withMarker(midTurn)]);
+    const out = r.rewrite(structuredClone(first));
+    assert.equal(out.note.history, 'raw');
+    assert.match(out.note.reason, /while Claude was working/);
+    assert.deepEqual(strip(out.body.messages), strip(first.messages));
+    const loop = request([...rawTurn1, working, midTurn, { role: 'assistant', content: [{ type: 'tool_use', id: 'tu10', name: 'Write', input: {} }] }, withMarker({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu10', content: 'ok' }] })]);
+    assert.equal(r.rewrite(loop).note.history, 'raw');
+    assert.deepEqual(r.summary(), { mode: 'raw', entries: 0, calls: 2, reason: 'the message was sent while Claude was working, next to a tool’s result' });
+  },
+  'a message that arrives on its own after a tool’s result is still processed'() {
+    const done = [{ role: 'assistant', content: [{ type: 'tool_use', id: 'tu9', name: 'Write', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu9', content: 'ok' }] }];
+    const out = new TurnRewriter(plan()).rewrite(request([...rawTurn1, ...done, withMarker(opening2)]));
+    assert.equal(out.note.history, 'processed');
+    // The cut drops the finished call and its result together; the turn opens with the message alone.
+    assert.deepEqual(strip(out.body.messages.at(-1)), { role: 'user', content: [{ type: 'text', text: 'Now add a test' }] });
+    assert(!JSON.stringify(out.body.messages).includes('tu9'));
+  },
   'applyCacheTtl with no history only sets the TTL'() {
     const body = applyCacheTtl(structuredClone(call1), '1h');
     assert.equal(markers(body).length, 3);

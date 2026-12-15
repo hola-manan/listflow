@@ -146,7 +146,8 @@ export function Composer({ chat }) {
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   });
   const onKey = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!running) send(); }
+    // While the chat works, Enter queues the message: it goes out when the reply ends.
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     // Esc in the prompt box stops the reply, unless it's closing one of the composer's menus.
     if (e.key === 'Escape' && running && !e.isComposing && !document.querySelector('[role="listbox"]')) { e.preventDefault(); stop(id); }
   };
@@ -164,7 +165,7 @@ export function Composer({ chat }) {
             </span>`)}
         </div>`}
       <textarea id="composer-input" ref=${ta} rows="2" value=${d.text} onInput=${(e) => { d.text = e.currentTarget.value; update(); }} onKeyDown=${onKey}
-        aria-label="Prompt" placeholder="Prompt your coding agent…"
+        aria-label="Prompt" placeholder=${running ? 'Queue a message for when it’s done…' : 'Prompt your coding agent…'}
         class="w-full resize-none border-0 bg-transparent p-0 font-body text-body-lg text-dark-on-surface placeholder:text-dark-on-surface-variant focus:ring-0 focus:outline-none"></textarea>
       <div class="pt-2 border-t border-dark-surface-container flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
@@ -173,10 +174,17 @@ export function Composer({ chat }) {
           <${PermissionPicker} chat=${chat} />
         </div>
         ${running ? html`
-          <button type="button" onClick=${() => stop(id)} title=${withKeys('Stop', 'stop', isMac)}
-            class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-dark-surface-container text-dark-on-surface hover:bg-dark-surface-container-high border border-dark-outline-variant transition-colors duration-state-change">
-            <${Icon} name="stop_circle" class="text-accent" /><span class="font-body text-label-lg">Stop</span>
-          </button>` : html`
+          <div class="flex items-center gap-2">
+            ${d.text.trim() && html`
+              <button type="button" onClick=${send} title="Sends when the reply ends"
+                class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-dark-surface-container text-dark-on-surface hover:bg-dark-surface-container-high border border-dark-outline-variant transition-colors duration-state-change">
+                <${Icon} name="schedule_send" /><span class="font-body text-label-lg">Queue</span>
+              </button>`}
+            <button type="button" onClick=${() => stop(id)} title=${withKeys('Stop', 'stop', isMac)}
+              class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-dark-surface-container text-dark-on-surface hover:bg-dark-surface-container-high border border-dark-outline-variant transition-colors duration-state-change">
+              <${Icon} name="stop_circle" class="text-accent" /><span class="font-body text-label-lg">Stop</span>
+            </button>
+          </div>` : html`
           <button type="button" onClick=${send} disabled=${!d.text.trim()}
             class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-dark-primary text-dark-on-primary hover:bg-dark-primary-container disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
             <span class="font-body text-label-lg">Send</span><${Icon} name="arrow_upward" />
