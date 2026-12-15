@@ -3,12 +3,13 @@
  * `window.claude` method live in ListflowService (src/host/service.ts), shared with the IDE extension; this file
  * gives it Electron's side of the platform and exposes it to the window (see preload.cjs and API.md).
  */
-import { app, BrowserWindow, ipcMain, dialog, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, Menu, ipcMain, dialog, safeStorage, shell, type MenuItemConstructorOptions } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Enterprise, EnterpriseStatus } from '../enterprise/index.js';
 import { ListflowService, type HostPlatform } from '../host/service.js';
+import { rebuildAndRestart } from './dev-restart.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // Lets tests keep their data out of the real app's: on Windows, Electron finds
@@ -100,6 +101,24 @@ function createPlatform(): HostPlatform {
   };
 }
 
+/**
+ * The app's menu: Electron's default without Close Window, whose Cmd+W (Ctrl+W on Windows and Linux) would close
+ * Listflow and stop every chat. The page uses that key to close a tab (ui/src/keys.js). Its other keys (copy and
+ * paste, undo, zoom, reload, developer tools, minimize, quit) stay as they were. Windows and Linux show no menu bar
+ * (titleBarStyle above), but its keys still work.
+ */
+function setAppMenu() {
+  const isMac = process.platform === 'darwin';
+  const template: MenuItemConstructorOptions[] = [
+    // Quit lives in the app menu on a Mac and in the File menu elsewhere (which holds nothing else off a Mac).
+    isMac ? { role: 'appMenu' } : { role: 'fileMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const }] : [])] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1440,
@@ -122,13 +141,24 @@ app.whenReady().then(async () => {
   catch (e) { dialog.showErrorBox('Organization sign-in unavailable', `Listflow couldn't start its connection to ${enterpriseUrl()}: ${(e as Error).message}`); app.quit(); return; }
   service = new ListflowService(createPlatform());
   // The methods of `window.claude` (API.md); the preload script lists the same names.
-  for (const [name, fn] of Object.entries(service.handlers())) ipcMain.handle(`claude:${name}`, (_e, ...args) => fn(...args));
+  const handlers = service.handlers();
+  // Electron only: whether this is a development build, and (then) the Restart button's rebuild.
+  const getAppState = handlers.getAppState;
+  handlers.getAppState = () => ({ ...(getAppState() as object), isDev: !app.isPackaged });
+  // Development only: a packaged app has no source to build.
+  if (!app.isPackaged) handlers.devRestart = () => rebuildAndRestart(root);
+  for (const [name, fn] of Object.entries(handlers)) ipcMain.handle(`claude:${name}`, (_e, ...args) => fn(...args));
   await service.start();
+  setAppMenu();
   createWindow();
 });
 app.on('window-all-closed', async () => {
-  await service?.stop();
-  // After the engine: closing its sessions records their end, and this sends what's queued.
-  await enterprise?.close();
-  app.quit();
+  // Quit even if stopping fails: otherwise the app lives on with no window (and a dev restart never reopens it).
+  try {
+    await service?.stop();
+    // After the engine: closing its sessions records their end, and this sends what's queued.
+    await enterprise?.close();
+  } finally {
+    app.quit();
+  }
 });

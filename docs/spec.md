@@ -76,6 +76,13 @@ Listflow can show the chats you had with Claude Code before (or beside) Listflow
 - **Sorting:** you choose when accepting: sort every reply now, or leave them to be sorted as each chat is opened (as older replies are). Sorting everything sends every imported turn to Google (see Privacy). Replies of one chat are sorted in order (each one needs the open items before it); different chats sort side by side, up to four replies at a time. A reply you just got in a live chat never waits for imported ones: older replies use at most three of the four places. Opening an imported chat that is still waiting sorts all its replies first, in order. If sorting is turned off meanwhile (organization license), the rest waits ("Sorting paused") and carries on at a later start once it's back; nothing counts as failed. Progress shows in the left rail; quitting pauses it and the next start carries on.
 - **Once:** after you import or decline, Listflow doesn't ask again. Closing the question without answering asks again at the next start. Chats imported and then deleted in Listflow aren't brought back.
 
+## 4. Messages sent while Claude works (decided 2026-12-15)
+
+- **Claude carrying on by itself:** when a background task Claude started (a subagent, a background command) finishes after its reply, Claude Code goes on working with no message from you. In Listflow that work is a turn of its own: the chat shows as running, a line says Claude carried on by itself, and its reply is sorted like any other. (Imported chats differ: there, what Claude did after a background-task notice joins the turn before it; see section 3.)
+- **Queued, not mid-work:** a message you send while a reply is running (yours, or one Claude started by itself) waits in a queue, shown under the reply, each with a way to take it back. When the reply ends (finished, stopped or failed), everything queued goes out together as your next message. A message never reaches Claude in the middle of its work.
+- **Not kept:** the queue lives only while the chat is open. Closing the chat's tab puts queued messages back in its message box; quitting the app drops them.
+- **Side Ask** answers one question at a time and doesn't queue.
+
 ## Enterprise layer (optional)
 
 When an organization's server is set, Listflow sends that server session details only: who signed in, each agent session's agent, model, permission level, repository id and outcome, permission and model changes, and tokens, cost and duration. It never sends prompts, replies, commands, file paths or file contents. The organization's policy can refuse a session, a permission level or a shell command, and its license decides whether replies are sorted. Without a server set, none of this happens.

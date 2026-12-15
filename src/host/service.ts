@@ -273,6 +273,7 @@ export class ListflowService {
         return e().openChat(chatId);
       },
       send: (chatId: string, text: string, attachments?: string[]) => e().send(chatId, text, attachments),
+      cancelQueued: (chatId: string, queuedId: string) => e().cancelQueued(chatId, queuedId),
       sideAsk: (chatId: string, text: string) => e().sideAsk(chatId, text),
       resetSideAsk: (chatId: string) => e().resetSideAsk(chatId),
       interrupt: (chatId: string) => e().interrupt(chatId),
