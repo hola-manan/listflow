@@ -16,7 +16,8 @@ Last updated 2026-12-13. Done so far: the plumbing (engine, IPC, stored events, 
 - [ ] Closing a tab with a running agent stops it without asking.
 - [ ] Reopening a chat forces "idle" and ignores the backend's `running` flag (`state.js`).
 - [ ] Rename chats in the UI (`renameChat` exists in the backend).
-- [ ] Smaller: diff viewer, keyboard shortcuts, ignore patterns in the Git modal, data-folder setting, searchable recent lists (capped at 30 today).
+- [x] Keyboard shortcuts (done 2026-12-13; README, Keyboard shortcuts). Ctrl/Cmd+W closes the tab, which asks first when its chat is working; the tab's × button still doesn't ask (the gap above).
+- [ ] Smaller: diff viewer, ignore patterns in the Git modal, data-folder setting, searchable recent lists (capped at 30 today).
 
 ## 4. From using the app (2026-12-13)
 

@@ -2,6 +2,8 @@
 // (Importance sliders live on each category of a sorted reply.)
 import { html, Icon, cx, useState, useEffect, useRef, fileIcon } from '../lib.js';
 import { S, update, draftOf, send, stop, setChatOption, setChatAgent, toast } from '../state.js';
+import { withKeys } from '../keys.js';
+import { isMac } from '../shortcuts.js';
 
 export const PERMISSIONS = [
   { mode: 'acceptEdits', label: 'Read + Edit', sub: 'Modify repo files without prompts' },
@@ -144,8 +146,11 @@ export function Composer({ chat }) {
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   });
   const onKey = (e) => {
+    if (S.modal) return; // a dialog's keys are its own, even if focus stayed here
     // While the chat works, Enter queues the message: it goes out when the reply ends.
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    // Esc in the prompt box stops the reply, unless it's closing one of the composer's menus.
+    if (e.key === 'Escape' && running && !e.isComposing && !document.querySelector('[role="listbox"]')) { e.preventDefault(); stop(id); }
   };
   return html`
   <div class="bg-dark-surface border-t border-dark-outline-variant px-6 py-4 shrink-0">
@@ -176,7 +181,7 @@ export function Composer({ chat }) {
                 class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-dark-surface-container text-dark-on-surface hover:bg-dark-surface-container-high border border-dark-outline-variant transition-colors duration-state-change">
                 <${Icon} name="schedule_send" /><span class="font-body text-label-lg">Queue</span>
               </button>`}
-            <button type="button" onClick=${() => stop(id)}
+            <button type="button" onClick=${() => stop(id)} title=${withKeys('Stop', 'stop', isMac)}
               class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-dark-surface-container text-dark-on-surface hover:bg-dark-surface-container-high border border-dark-outline-variant transition-colors duration-state-change">
               <${Icon} name="stop_circle" class="text-accent" /><span class="font-body text-label-lg">Stop</span>
             </button>

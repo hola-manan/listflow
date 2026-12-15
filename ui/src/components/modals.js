@@ -1,6 +1,7 @@
-// Connect folder, Connect Git, and Settings dialogs.
-import { html, Icon, cx, useState, useEffect, fmtSize, fileIcon } from '../lib.js';
+// Connect folder, Connect Git and Settings dialogs, and the Modal they (and the Keyboard shortcuts dialog) share.
+import { html, Icon, cx, useState, useEffect, useRef, fmtSize, fileIcon } from '../lib.js';
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
+import { ShortcutsModal } from './shortcuts-modal.js';
 
 /** After switching project: an empty chat moves to the new folder. */
 const moveEmptyChat = async () => { if (activeChat()?.turns.length === 0) await newChat(); };
@@ -15,17 +16,25 @@ const selectCls = 'w-full px-3 py-2 pr-8 rounded bg-dark-surface-container-low t
 const ACCESS = [['full', 'Full access'], ['edit', 'Read + Edit'], ['ask', 'Ask before shell'], ['read', 'Read & reference']];
 
 /** `onClose` runs on Esc, the backdrop and the X; `isClosable` false (while something runs) keeps the dialog up. */
-export function Modal({ icon, title, sub, children, footer, onClose = close, isClosable = true }) {
+export function Modal({ icon, title, sub, children, footer, onClose = close, isClosable = true, width = 'max-w-md' }) {
   const dismiss = () => isClosable && onClose();
   useEffect(() => {
     const k = (e) => e.key === 'Escape' && dismiss();
     document.addEventListener('keydown', k);
     return () => document.removeEventListener('keydown', k);
   }, [isClosable, onClose]);
+  const panel = useRef(null);
+  useEffect(() => {
+    // A shortcut can open a dialog while you type: without taking focus, Esc and Enter would still reach
+    // the prompt box behind it (stopping or sending the chat). Give focus back when the dialog closes.
+    const opener = document.activeElement;
+    if (!panel.current.contains(document.activeElement)) panel.current.focus();
+    return () => { if (opener?.isConnected) opener.focus(); };
+  }, []);
   return html`
   <div role="dialog" aria-modal="true" onMouseDown=${(e) => e.target === e.currentTarget && dismiss()}
     class="no-drag fixed inset-0 z-50 bg-dark-surface-dim/80 backdrop-blur-[2px] flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant p-5 flex flex-col gap-4 animate-enter max-h-full overflow-y-auto">
+    <div ref=${panel} tabIndex="-1" class=${`focus:outline-none w-full ${width} rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant p-5 flex flex-col gap-4 animate-enter max-h-full overflow-y-auto`}>
       <div class="flex items-start justify-between gap-3 pb-3 border-b border-dark-outline-variant">
         <div class="flex items-center gap-3">
           <span class="inline-flex items-center justify-center w-9 h-9 rounded bg-dark-primary text-dark-on-primary shrink-0"><${Icon} name=${icon} size=${20} /></span>
@@ -280,6 +289,7 @@ function OrganizationSection({ ent }) {
 }
 
 export function Modals() {
+  if (S.modal === 'shortcuts') return html`<${ShortcutsModal} />`;
   if (S.modal === 'folder') return html`<${FolderModal} />`;
   if (S.modal === 'git') return html`<${GitModal} />`;
   if (S.modal === 'settings') return html`<${SettingsModal} />`;

@@ -21,7 +21,7 @@ export const S = {
   importance: loadImportance(),
   chatView: {},        // chatId -> 'replies' | 'chat'
   layout: { left: true, right: true, sidebarView: 'chats', ...persist.get('layout', {}) }, // sidebarView: 'chats' | 'files'
-  modal: null,         // 'folder' | 'git' | 'settings' | 'import' | null
+  modal: null,         // 'folder' | 'git' | 'settings' | 'import' | 'shortcuts' | null
   importOffer: null,   // the one-time question about Claude Code chats: { chatCount, folderCount, replyCount, canSort }
   importProgress: null, // sorting every imported reply: { sorted, failed, skipped, total }
   toast: null,
