@@ -1,6 +1,6 @@
-# Listflow: what it shows
+# Weft: what it shows
 
-Coding agents tell you far more than you need. Listflow keeps Claude Code exactly as it is (same prompt, same tools, same loop) and changes only how its work is shown.
+Coding agents tell you far more than you need. Weft keeps Claude Code exactly as it is (same prompt, same tools, same loop) and changes only how its work is shown.
 
 ## 1. Questions from Claude
 
@@ -41,7 +41,7 @@ Narration ("Let me read X…") is left out. Nothing is lost: **See original repl
 
 ### Rules for Antigravity's output
 
-- Each item carries a **quote copied exactly from the turn**. Listflow checks every quote against the transcript; a quote that isn't found is labelled "Antigravity's wording".
+- Each item carries a **quote copied exactly from the turn**. Weft checks every quote against the transcript; a quote that isn't found is labelled "Antigravity's wording".
 - Titles are Antigravity's short labels (at most ~10 words).
 - Importance runs 1–5.
 - The output is JSON and is checked before display. If agy is missing, fails or returns something invalid, the reply stays in the plain split view with a short note.
@@ -67,25 +67,25 @@ Sorting sends every finished turn to Google, including file contents and command
 
 ## 3. Bringing in your Claude Code chats (decided 2026-12-13)
 
-Listflow can show the chats you had with Claude Code before (or beside) Listflow, not only the ones started in it. It is offered once per user (per Listflow data folder): the first time the app starts and finds Claude Code chats on the computer, it asks.
+Weft can show the chats you had with Claude Code before (or beside) Weft, not only the ones started in it. It is offered once per user (per Weft data folder): the first time the app starts and finds Claude Code chats on the computer, it asks.
 
-- **What comes in:** every Claude Code chat on this computer (`~/.claude/projects`). Chats Listflow already has (it runs Claude Code itself) are skipped, and so are chats in the system's temp folder (test runs). Chats from the claude.ai website or app aren't on the computer and aren't included.
-- **What a chat looks like:** each prompt you typed (or slash command you ran) starts a turn; Claude's notes, tool calls and their results, and its final reply follow, as in a Listflow chat. System messages, command output, compaction summaries and subagent work are left out. A background-task notice isn't a turn of its own: what Claude does after it joins the turn in progress. Prompts Claude never answered are left out.
+- **What comes in:** every Claude Code chat on this computer (`~/.claude/projects`). Chats Weft already has (it runs Claude Code itself) are skipped, and so are chats in the system's temp folder (test runs). Chats from the claude.ai website or app aren't on the computer and aren't included.
+- **What a chat looks like:** each prompt you typed (or slash command you ran) starts a turn; Claude's notes, tool calls and their results, and its final reply follow, as in a Weft chat. System messages, command output, compaction summaries and subagent work are left out. A background-task notice isn't a turn of its own: what Claude does after it joins the turn in progress. Prompts Claude never answered are left out.
 - **Title and folder:** the title you gave the chat in Claude Code (`/rename`), else Claude Code's own title, else the first prompt; its folder, and its dates. They appear in Recent lists.
 - **Keep going:** sending a message in an imported chat resumes that Claude Code session in its folder, as `claude --resume` would. New imported chats get the default permission level (Full access).
 - **Sorting:** you choose when accepting: sort every reply now, or leave them to be sorted as each chat is opened (as older replies are). Sorting everything sends every imported turn to Google (see Privacy). Replies of one chat are sorted in order (each one needs the open items before it); different chats sort side by side, up to four replies at a time. A reply you just got in a live chat never waits for imported ones: older replies use at most three of the four places. Opening an imported chat that is still waiting sorts all its replies first, in order. If sorting is turned off meanwhile (organization license), the rest waits ("Sorting paused") and carries on at a later start once it's back; nothing counts as failed. Progress shows in the left rail; quitting pauses it and the next start carries on.
-- **Once:** after you import or decline, Listflow doesn't ask again. Closing the question without answering asks again at the next start. Chats imported and then deleted in Listflow aren't brought back.
+- **Once:** after you import or decline, Weft doesn't ask again. Closing the question without answering asks again at the next start. Chats imported and then deleted in Weft aren't brought back.
 
 ## 4. Messages sent while Claude works (decided 2026-12-15)
 
-- **Claude carrying on by itself:** when a background task Claude started (a subagent, a background command) finishes after its reply, Claude Code goes on working with no message from you. In Listflow that work is a turn of its own: the chat shows as running, a line says Claude carried on by itself, and its reply is sorted like any other. (Imported chats differ: there, what Claude did after a background-task notice joins the turn before it; see section 3.)
+- **Claude carrying on by itself:** when a background task Claude started (a subagent, a background command) finishes after its reply, Claude Code goes on working with no message from you. In Weft that work is a turn of its own: the chat shows as running, a line says Claude carried on by itself, and its reply is sorted like any other. (Imported chats differ: there, what Claude did after a background-task notice joins the turn before it; see section 3.)
 - **Queued, not mid-work:** a message you send while a reply is running (yours, or one Claude started by itself) waits in a queue, shown under the reply, each with a way to take it back. When the reply ends (finished, stopped or failed), everything queued goes out together as your next message. A message never reaches Claude in the middle of its work.
 - **Not kept:** the queue lives only while the chat is open. Closing the chat's tab puts queued messages back in its message box; quitting the app drops them.
 - **Side Ask** answers one question at a time and doesn't queue.
 
 ## Enterprise layer (optional)
 
-When an organization's server is set, Listflow sends that server session details only: who signed in, each agent session's agent, model, permission level, repository id and outcome, permission and model changes, and tokens, cost and duration. It never sends prompts, replies, commands, file paths or file contents. The organization's policy can refuse a session, a permission level or a shell command, and its license decides whether replies are sorted. Without a server set, none of this happens.
+When an organization's server is set, Weft sends that server session details only: who signed in, each agent session's agent, model, permission level, repository id and outcome, permission and model changes, and tokens, cost and duration. It never sends prompts, replies, commands, file paths or file contents. The organization's policy can refuse a session, a permission level or a shell command, and its license decides whether replies are sorted. Without a server set, none of this happens.
 
 ## Out of scope for now
 

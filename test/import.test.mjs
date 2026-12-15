@@ -1,5 +1,5 @@
 // Unit tests for bringing in Claude Code chats (src/import/, docs/spec.md section 3):
-// reading their files into Listflow chats, and the once-per-user import with its sorting.
+// reading their files into Weft chats, and the once-per-user import with its sorting.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -133,7 +133,7 @@ for (const [name, fn] of Object.entries(tests)) {
 
 // --- The once-per-user import (createClaudeCodeImport) ---
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-import-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-import-'));
 const tempDir = path.join(tmp, 'temp');
 const chatFile = (sessionId, cwd, replies) => file([
   { type: 'ai-title', aiTitle: `Chat ${sessionId}`, sessionId },
@@ -195,7 +195,7 @@ const serviceTests = {
     const { importer } = setUp();
     assert.deepEqual(await importer(path.join(tmp, 'missing')).offer(), { status: 'new', chatCount: 0, folderCount: 0, replyCount: 0 });
   },
-  async 'chats Listflow already has (same session) are not offered or imported'() {
+  async 'chats Weft already has (same session) are not offered or imported'() {
     const { engine, importer } = setUp();
     engine.addImportedChat({ title: 'mine', cwd: 'C:\\work\\app', sessionId: 'a', permissionMode: 'default', createdAt: at(), updatedAt: at() }, []);
     const imp = importer(claudeCodeFolder());

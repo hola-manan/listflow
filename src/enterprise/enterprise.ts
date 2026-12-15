@@ -1,5 +1,5 @@
 /**
- * Listflow's side of the enterprise layer (../enterprise-layer, docs/integration-guide.md):
+ * Weft's side of the enterprise layer (../enterprise-layer, docs/integration-guide.md):
  * sign-in, the organization's policy for sessions, commands and permission modes,
  * session audit and usage, and the license gate on the structurer (reply sorting).
  *
@@ -58,7 +58,7 @@ export class Enterprise implements SessionGate {
     const client = await EnterpriseClient.create({
       baseUrl: opts.baseUrl, appVersion: opts.appVersion, storage: opts.storage, fetch: opts.fetch,
       // A generic name: the device's own name is personal and not needed.
-      deviceName: `Listflow (${process.platform})`,
+      deviceName: `Weft (${process.platform})`,
     });
     const ent = new Enterprise(client, opts);
     // Not awaited: a slow server mustn't hold up the window. The cached policy applies meanwhile.
@@ -166,7 +166,7 @@ export class Enterprise implements SessionGate {
 
   /**
    * Same rule as the SDK's checkCommand, without its audit record of the command:
-   * Listflow reports session details only.
+   * Weft reports session details only.
    */
   checkCommand(command: string): CommandCheck {
     const policy = this.client.signedIn ? this.client.entitlements?.policy : undefined;

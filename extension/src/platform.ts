@@ -5,10 +5,10 @@ import path from 'node:path';
 import type { Access, HostPlatform } from '../../src/host/service.js';
 import { findOnPath } from './paths.js';
 
-const SECRET_KEY = 'listflow.anthropicApiKey';
+const SECRET_KEY = 'weft.anthropicApiKey';
 
 export function createPlatform(context: vscode.ExtensionContext, emit: HostPlatform['emit']): HostPlatform {
-  const config = () => vscode.workspace.getConfiguration('listflow');
+  const config = () => vscode.workspace.getConfiguration('weft');
   return {
     version: String(context.extension.packageJSON.version),
     homeDir: os.homedir(),
@@ -18,7 +18,7 @@ export function createPlatform(context: vscode.ExtensionContext, emit: HostPlatf
     workspaceFolder: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
     workspaceKey: () => vscode.workspace.workspaceFile?.toString() ?? vscode.workspace.workspaceFolders?.[0]?.uri.toString(),
     defaultAccess: () => config().get<Access>('defaultAccess', 'full'),
-    claudeExecutable: () => config().get<string>('claudePath')?.trim() || findOnPath('claude') || process.env.LISTFLOW_CLAUDE_EXECUTABLE,
+    claudeExecutable: () => config().get<string>('claudePath')?.trim() || findOnPath('claude') || process.env.WEFT_CLAUDE_EXECUTABLE,
     secrets: {
       get: async () => (await context.secrets.get(SECRET_KEY)) || undefined,
       set: async (value) => { if (value) await context.secrets.store(SECRET_KEY, value); else await context.secrets.delete(SECRET_KEY); },

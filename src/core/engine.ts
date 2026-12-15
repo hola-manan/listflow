@@ -42,7 +42,7 @@ interface Turn {
   startedBy?: 'agent';
 }
 
-/** What Listflow knows about an agent's usage limit, across chats (saved, so it outlives a restart). */
+/** What Weft knows about an agent's usage limit, across chats (saved, so it outlives a restart). */
 interface KnownLimit { message: string; resetsAt: string }
 
 interface ChatRuntime {
@@ -545,7 +545,7 @@ export class Engine {
     if (!failover || rt.info.kind !== 'chat' || failover.to === rt.info.agent) return undefined;
     if (!(failover.isEnabled?.() ?? true)) return undefined;
     if (!this.adapters.some((a) => a.id === failover.to)) {
-      this.emit(rt, { type: 'error', message: `${this.labelOf(rt.info.agent)} hit its limit, and Listflow couldn't switch to ${failover.to}: it isn't installed.`, where: 'failover' });
+      this.emit(rt, { type: 'error', message: `${this.labelOf(rt.info.agent)} hit its limit, and Weft couldn't switch to ${failover.to}: it isn't installed.`, where: 'failover' });
       return undefined;
     }
     return failover.to;
@@ -654,7 +654,7 @@ export class Engine {
           cwd: rt.info.cwd, model: rt.info.model, effort: rt.info.effort, permissionMode: rt.info.permissionMode, readOnly: rt.info.kind === 'side',
           resume: branch?.resume ?? rt.info.sessionId, fork: branch?.fork,
           appendSystemPrompt: rt.info.kind === 'side' ? SIDE_ASK_PROMPT : undefined,
-          env: { ...process.env, ...this.settings.extraEnv, CLAUDE_AGENT_SDK_CLIENT_APP: 'listflow/0.2.0' },
+          env: { ...process.env, ...this.settings.extraEnv, CLAUDE_AGENT_SDK_CLIENT_APP: 'weft/0.2.0' },
           baseUrl: rt.proxy?.url, apiKey: this.settings.apiKey, executable: this.settings.claudeExecutable,
         },
         {

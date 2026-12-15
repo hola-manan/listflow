@@ -1,5 +1,5 @@
 // Moving a chat between agents, and failover from Claude to Antigravity at a limit.
-// 1. Unit tests: limit detection (claude-limits), the handoff prompt, LISTFLOW_AGY_COMMAND.
+// 1. Unit tests: limit detection (claude-limits), the handoff prompt, WEFT_AGY_COMMAND.
 // 2. The engine with a scripted stand-in for Claude (it can say "usage limit, resets at …",
 //    which a fake API can't make Claude Code say without a claude.ai login) and the fake agy.
 // 3. The real Claude Code runtime against a fake API that answers 429: the chat moves to the fake agy.
@@ -95,15 +95,15 @@ await check('a handoff prompt that was itself a handoff is shown by its original
 await check('nothing missed: the prompt goes as it is', () => {
   assert.equal(handoffPrompt({ events: [], prompt: 'Hi', fromLabel: 'A', why: 'w', isContinuing: false, isReturning: false, saveFullTranscript: noSave }), 'Hi');
 });
-await check('LISTFLOW_AGY_COMMAND: unset, a path, a JSON array, and junk', () => {
+await check('WEFT_AGY_COMMAND: unset, a path, a JSON array, and junk', () => {
   assert.equal(agyCommand({}), undefined);
-  assert.deepEqual(agyCommand({ LISTFLOW_AGY_COMMAND: '/opt/agy' }), ['/opt/agy']);
-  assert.deepEqual(agyCommand({ LISTFLOW_AGY_COMMAND: '["node","fake-agy.mjs"]' }), ['node', 'fake-agy.mjs']);
-  assert.throws(() => agyCommand({ LISTFLOW_AGY_COMMAND: '[1]' }), /JSON array of strings/);
+  assert.deepEqual(agyCommand({ WEFT_AGY_COMMAND: '/opt/agy' }), ['/opt/agy']);
+  assert.deepEqual(agyCommand({ WEFT_AGY_COMMAND: '["node","fake-agy.mjs"]' }), ['node', 'fake-agy.mjs']);
+  assert.throws(() => agyCommand({ WEFT_AGY_COMMAND: '[1]' }), /JSON array of strings/);
 });
 
 // ───────────── 2. the engine, with a scripted Claude ─────────────
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-failover-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-failover-'));
 const work = path.join(tmp, 'project');
 fs.mkdirSync(work);
 fs.writeFileSync(path.join(work, 'hello.txt'), 'hello from the test file\n');

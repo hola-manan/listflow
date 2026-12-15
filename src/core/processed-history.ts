@@ -46,7 +46,7 @@ export interface ProcessedTurnText { user: string; assistant: string }
 
 /** Said once, at the start of the processed history, so Claude knows the earlier turns are condensed. */
 export const HISTORY_NOTE =
-  '[Listflow: the earlier turns of this chat are condensed. Each shows what the user asked, then the final answer and a log of the work done. ' +
+  '[Weft: the earlier turns of this chat are condensed. Each shows what the user asked, then the final answer and a log of the work done. ' +
   'File contents and tool output are left out: read files again when you need them.]';
 
 const MAX_DETAIL = 200;
