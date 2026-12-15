@@ -1,18 +1,25 @@
 /**
  * Ask an agent one question and get its final answer as text. Runs a fresh,
- * read-only session through the agent's adapter (for agy: its deny rules,
- * start-race retry and process cleanup), then closes it.
+ * read-only job session through the agent's adapter (for Claude Code: only
+ * reading tools and no saved session; for agy: its deny rules, start-race
+ * retry and process cleanup), then closes it.
  *
  * The session can be started ahead of time with prepareSession(), so the
  * agent's start-up happens before the question is ready (sort-replies starts
  * one when Claude's turn begins).
  */
-import type { AgentAdapter, AgentSession, AgentSink, AgentStartOptions, Effort } from '../core/index.js';
+import type { AgentAdapter, AgentJob, AgentSession, AgentSink, AgentStartOptions, Effort } from '../core/index.js';
 
 export interface SessionOptions {
   cwd: string;
+  /** Undefined: the agent's default model. */
+  model?: string;
   effort?: Effort;
   env: Record<string, string | undefined>;
+  job: AgentJob;
+  /** For Claude Code: the API key Listflow has (otherwise its own sign-in), and another claude executable. */
+  apiKey?: string;
+  executable?: string;
 }
 
 export interface RunOnceOptions extends SessionOptions {
@@ -39,7 +46,7 @@ export function prepareSession(adapter: AgentAdapter, options: SessionOptions): 
   return { session, attach: (sink) => { target = sink; } };
 }
 
-/** `prepared` must have been started with the same cwd, effort and env as `options`; without it a session starts now. */
+/** `prepared` must have been started with the same session options as `options`; without it a session starts now. */
 export function runOnce(adapter: AgentAdapter, options: RunOnceOptions, prepared?: PreparedSession): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     if (options.signal?.aborted) {
@@ -77,6 +84,6 @@ export function runOnce(adapter: AgentAdapter, options: RunOnceOptions, prepared
   });
 }
 
-function startOptions({ cwd, effort, env }: SessionOptions): AgentStartOptions {
-  return { cwd, permissionMode: 'default', readOnly: true, effort, env };
+function startOptions({ cwd, model, effort, env, job, apiKey, executable }: SessionOptions): AgentStartOptions {
+  return { cwd, model, permissionMode: 'default', readOnly: true, effort, env, job, apiKey, executable };
 }

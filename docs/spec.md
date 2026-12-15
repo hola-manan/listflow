@@ -15,7 +15,9 @@ These cards appear the moment Claude asks, and the tab shows a dot while one is 
 
 ## 2. Sorted replies
 
-When a turn finishes, the reply appears straight away, split as before. Antigravity (`agy`) then reads the **whole turn** and the reply switches to the sorted view (usually 30–40 s later). The whole turn means the prompt, Claude's notes between steps, its tool calls, their results (errors in full, successful output shortened) and the final reply.
+When a turn finishes, the reply appears straight away, split as before. The sorter then reads the **whole turn** and the reply switches to the sorted view (usually 30–40 s later). The whole turn means the prompt, Claude's notes between steps, its tool calls, their results (errors in full, successful output shortened) and the final reply.
+
+The sorter is the chat's own agent (decided 2026-12-15; it used to be Antigravity for every chat), so a user with only Claude Code gets sorted replies. It runs on a cheap model at low effort: Haiku for Claude Code, Gemini 4 Hydrogen for Antigravity (Google's Flash models are for Enterprise plans only). If the account can't use that model, the sort is retried once on the agent's own default model. In ⚙ Settings, "Sort replies with" picks one agent for every chat and a model for each agent; left alone, each chat uses its own agent and the cheap model. The sorter is read-only for every agent. Claude Code sorts in a lean session: only Read and Grep, a short system prompt instead of Claude Code's own, no CLAUDE.md, hooks or MCP servers, and nothing saved where Listflow imports chats from.
 
 Every reply is sorted; there is no switch and no per-reply "sort this" button. A reply that isn't sorted (it finished before sorting existed, or its sort failed or was cut off) is sorted when its chat is opened:
 
@@ -39,18 +41,18 @@ Listed items show their title; click to see the quote.
 
 Narration ("Let me read X…") is left out. Nothing is lost: **See original reply** at the bottom of every reply shows Claude's text exactly as it came back.
 
-### Rules for Antigravity's output
+### Rules for the sorter's output
 
-- Each item carries a **quote copied exactly from the turn**. Listflow checks every quote against the transcript; a quote that isn't found is labelled "Antigravity's wording".
-- Titles are Antigravity's short labels (at most ~10 words).
+- Each item carries a **quote copied exactly from the turn**. Listflow checks every quote against the transcript; a quote that isn't found is labelled as the sorter's wording.
+- Titles are the sorter's short labels (at most ~10 words).
 - Importance runs 1–5.
-- The output is JSON and is checked before display. If agy is missing, fails or returns something invalid, the reply stays in the plain split view with a short note.
+- The output is JSON and is checked before display. If no agent can sort, the sort fails or returns something invalid, the reply stays in the plain split view with a short note.
 
 ### Two views
 
 - **Replies**: each reply sorted on its own.
 - **Whole chat**: a running roll-up made of:
-  - **Still open**: Needs you and What's next items that a later turn hasn't settled. Antigravity gets the open items with each turn and says which ones the turn resolved.
+  - **Still open**: Needs you and What's next items that a later turn hasn't settled. The sorter gets the open items with each turn and says which ones the turn resolved.
   - **Built so far**, Findings, and Bugs & fixes, all across turns.
 
 ### Filtering
@@ -63,7 +65,7 @@ Narration ("Let me read X…") is left out. Nothing is lost: **See original repl
 
 ### Privacy
 
-Sorting sends every finished turn to Google, including file contents and command output Claude saw. It is always on when `agy` is installed (decided 2026-12-13; it used to be opt-in). Opening an older chat sends its unsorted turns too (see the limits above). The sorter connects to Google (signs in and opens a conversation) as each turn begins, so it is ready when the turn ends; nothing from the turn is sent until then, and turns that end up unsorted send nothing. Secrets in the prompt and the tool output are masked only by a simple pattern match. Deleting a chat deletes the sorter's files for it.
+Sorting sends every finished turn to the sorting agent's vendor (Anthropic for Claude Code, Google for Antigravity), including file contents and command output the agent saw. It is always on (decided 2026-12-13; it used to be opt-in). Opening an older chat sends its unsorted turns too (see the limits above). The sorter starts (and, for agy, signs in and opens a conversation) as each turn begins, so it is ready when the turn ends; nothing from the turn is sent until then, and turns that end up unsorted send nothing. Secrets in the prompt and the tool output are masked only by a simple pattern match. Deleting a chat deletes the sorter's files for it.
 
 ## 3. Bringing in your Claude Code chats (decided 2026-12-13)
 
@@ -73,7 +75,7 @@ Listflow can show the chats you had with Claude Code before (or beside) Listflow
 - **What a chat looks like:** each prompt you typed (or slash command you ran) starts a turn; Claude's notes, tool calls and their results, and its final reply follow, as in a Listflow chat. System messages, command output, compaction summaries and subagent work are left out. A background-task notice isn't a turn of its own: what Claude does after it joins the turn in progress. Prompts Claude never answered are left out.
 - **Title and folder:** the title you gave the chat in Claude Code (`/rename`), else Claude Code's own title, else the first prompt; its folder, and its dates. They appear in Recent lists.
 - **Keep going:** sending a message in an imported chat resumes that Claude Code session in its folder, as `claude --resume` would. New imported chats get the default permission level (Full access).
-- **Sorting:** you choose when accepting: sort every reply now, or leave them to be sorted as each chat is opened (as older replies are). Sorting everything sends every imported turn to Google (see Privacy). Replies of one chat are sorted in order (each one needs the open items before it); different chats sort side by side, up to four replies at a time. A reply you just got in a live chat never waits for imported ones: older replies use at most three of the four places. Opening an imported chat that is still waiting sorts all its replies first, in order. If sorting is turned off meanwhile (organization license), the rest waits ("Sorting paused") and carries on at a later start once it's back; nothing counts as failed. Progress shows in the left rail; quitting pauses it and the next start carries on.
+- **Sorting:** you choose when accepting: sort every reply now, or leave them to be sorted as each chat is opened (as older replies are). Sorting everything sends every imported turn to the sorting agent's vendor (see Privacy). Replies of one chat are sorted in order (each one needs the open items before it); different chats sort side by side, up to four replies at a time. A reply you just got in a live chat never waits for imported ones: older replies use at most three of the four places. Opening an imported chat that is still waiting sorts all its replies first, in order. If sorting is turned off meanwhile (organization license), the rest waits ("Sorting paused") and carries on at a later start once it's back; nothing counts as failed. Progress shows in the left rail; quitting pauses it and the next start carries on.
 - **Once:** after you import or decline, Listflow doesn't ask again. Closing the question without answering asks again at the next start. Chats imported and then deleted in Listflow aren't brought back.
 
 ## Enterprise layer (optional)

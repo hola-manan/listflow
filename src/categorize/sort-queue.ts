@@ -1,7 +1,7 @@
 /**
  * Runs sorts with two limits: one at a time per chat (each sort reads and
  * updates the chat's open items), and a few at a time across chats (each sort
- * is an agy process, about 140 MB). The reply the user just got goes ahead of older replies
+ * is an agent process, 100-150 MB). The reply the user just got goes ahead of older replies
  * waiting to be sorted, in its own chat and across chats; chats otherwise take turns. Older
  * replies never take the last free slot, so a just-finished reply in another chat (say,
  * during a big import) starts at once instead of waiting minutes for a slot.

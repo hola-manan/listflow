@@ -4,6 +4,7 @@ import { html, Icon, useState } from '../lib.js';
 import { S } from '../state.js';
 import { importChats, declineImport } from '../claude-code-import.js';
 import { Modal, Primary } from './modals.js';
+import { AGENT_VENDORS, sortingAgentFor } from '../sorter.js';
 
 export function ImportModal() {
   const offer = S.importOffer;
@@ -12,6 +13,9 @@ export function ImportModal() {
   if (S.modal !== 'import' || !offer) return null;
   const run = async () => { setBusy(true); await importChats({ isSortingAll: offer.canSort && isSortingAll }); setBusy(false); };
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  // Imported chats are Claude Code chats: sorted by Claude Code unless Settings name another agent.
+  const sorter = sortingAgentFor('claude');
+  const vendor = AGENT_VENDORS[sorter?.id] ?? sorter?.label;
   return html`
   <${Modal} icon="move_to_inbox" title="Bring in your Claude Code chats" sub="Asked once. You can keep any of them going." isClosable=${!isBusy}
     footer=${html`
@@ -29,12 +33,15 @@ export function ImportModal() {
         <span class="flex flex-col gap-0.5">
           <span class="font-body text-label-lg text-dark-on-surface">Sort every reply now</span>
           <span class="font-body text-body-sm text-dark-on-surface-variant">
-            Sends every imported turn to Google (Antigravity), including file contents and command output Claude saw; Antigravity runs in each chat's folder and can read the files there. Three replies sort at a time (a fourth place stays free for your live chats), which can take a while; progress shows in the left rail.
+            ${sorter?.id === 'claude'
+              ? `${sorter.label} sorts every imported turn on a cheap model, so the turns go back to Anthropic, where they went before, and use a little of your plan's limit each.`
+              : `Sends every imported turn to ${vendor} (${sorter?.label}), including file contents and command output Claude saw.`}
+            The sorter runs read-only in each chat's folder and can read the files there. Three replies sort at a time (a fourth place stays free for your live chats), which can take a while; progress shows in the left rail.
             Unticked, each chat's replies are sorted when you open it.
           </span>
         </span>
       </label>`
-    : html`<p class="font-body text-body-sm text-dark-on-surface-variant">Sorting needs the Antigravity CLI (<code>agy</code>); replies show as a plain list until then.</p>`}
+    : html`<p class="font-body text-body-sm text-dark-on-surface-variant">Your organization’s license doesn’t include reply sorting, so replies show as a plain list.</p>`}
   <//>`;
 }
 

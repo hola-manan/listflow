@@ -2,6 +2,7 @@
 import { html, Icon, cx, useState, useEffect, fmtSize, fileIcon } from '../lib.js';
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
 import { CATEGORIES } from '../categories.js';
+import { AGENT_DEFAULT_MODEL, AGENT_VENDORS, sortModelChoices } from '../sorter.js';
 
 /** Categories whose sorted items can go into Claude's history (Bugs & fixes never do), and the default cutoff. */
 const HISTORY_CATEGORIES = ['needs_you', 'built', 'findings', 'next'];
@@ -205,6 +206,9 @@ function SettingsModal() {
   const [oneHour, setOneHour] = useState(s.cacheOneHour ?? true);
   const [historyMin, setHistoryMin] = useState(() => Object.fromEntries(HISTORY_CATEGORIES.map((c) => [c, s.historyMinImportance?.[c] ?? DEFAULT_HISTORY_MIN])));
   const hasAgy = S.app.agents.some((a) => a.id === 'antigravity');
+  // '' = each chat's own agent; per agent, '' = its cheap default model.
+  const [sortAgent, setSortAgent] = useState(s.sortWith?.agent ?? '');
+  const [sortModels, setSortModels] = useState(() => Object.fromEntries(S.app.agents.map((a) => [a.id, s.sortWith?.models?.[a.id] ?? ''])));
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
@@ -213,6 +217,7 @@ function SettingsModal() {
         userName: name, ...(key ? { apiKey: key } : {}), ...(capture !== s.captureTraffic ? { captureTraffic: capture } : {}),
         autoSwitchToAgy: autoSwitch, switchBackToClaude: switchBack, processedHistory: processed, cacheOneHour: oneHour,
         historyMinImportance: historyMin,
+        sortWith: { ...(sortAgent ? { agent: sortAgent } : {}), models: Object.fromEntries(Object.entries(sortModels).filter(([, m]) => m)) },
       });
       await refreshApp(); close();
       const restarted = r?.restarted ?? (key || capture !== s.captureTraffic);
@@ -223,7 +228,7 @@ function SettingsModal() {
   };
   const removeKey = async () => { await window.claude.saveSettings({ apiKey: '' }); await refreshApp(); await resortOpenChats(); };
   return html`
-  <${Modal} icon="tune" title="Settings" sub="Sign-in, history, traffic recording and agent switching"
+  <${Modal} icon="tune" title="Settings" sub="Sign-in, history, sorting, traffic recording and agent switching"
     footer=${html`<${Cancel} /><${Primary} icon="check" label="Save" onClick=${save} busy=${busy} />`}>
     <${Field} label="Your name"><input type="text" value=${name} onInput=${(e) => setName(e.currentTarget.value)} placeholder="Shown on the user card" class=${inputCls.replace('font-mono text-mono-md', 'font-body text-body-md')} /><//>
     <${Field} label="Anthropic API key">
@@ -238,7 +243,7 @@ function SettingsModal() {
       </span>
     </label>
     <${Check} checked=${processed} onChange=${setProcessed} title="Send Claude processed history"
-      sub="Each earlier turn goes to Claude as what you asked plus the important items Antigravity sorted from the reply, instead of every message and tool result. Bugs & fixes and narration are left out. Your next message waits until the last reply is sorted. A reply in progress is never changed. Turn off to send the full history." />
+      sub="Each earlier turn goes to Claude as what you asked plus the important items sorted from the reply, instead of every message and tool result. Bugs & fixes and narration are left out. Your next message waits until the last reply is sorted. A reply in progress is never changed. Turn off to send the full history." />
     <div class=${cx('flex flex-col gap-1.5 pl-7', !processed && 'opacity-50')}>
       <span class="font-body text-label-md text-dark-on-surface">Importance Claude gets, per category</span>
       <div class="flex flex-wrap gap-3">
@@ -254,6 +259,7 @@ function SettingsModal() {
       </div>
       <span class="font-body text-body-sm text-dark-on-surface-variant">Applies to replies sorted from now on; earlier turns keep what Claude already has, so its cache stays valid.</span>
     </div>
+    <${SortingSection} agentId=${sortAgent} setAgentId=${setSortAgent} models=${sortModels} setModels=${setSortModels} />
     <${Check} checked=${oneHour} onChange=${setOneHour} title="Keep Claude’s cache for an hour"
       sub="Claude reuses the start of the conversation for an hour instead of 5 minutes. Saving it costs a little more (2x instead of 1.25x the input price), and reusing it stays at a tenth." />
     <${Check} checked=${autoSwitch} onChange=${setAutoSwitch} title="Switch to Antigravity when Claude hits its limit"
@@ -262,6 +268,38 @@ function SettingsModal() {
       sub="On your first message after the reset time. Without a reset time, pick Claude in the agent menu." />
     ${S.app.enterprise && html`<${OrganizationSection} ent=${S.app.enterprise} />`}
   <//>`;
+}
+
+/** The small inline selects of Settings (as the importance ones). */
+const smallSelectCls = 'rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant py-0.5 pl-2 pr-7 font-body text-body-sm focus:ring-dark-primary';
+
+/** Which agent sorts replies (default: each chat's own), and the model each agent sorts with (default: its cheap one). */
+function SortingSection({ agentId, setAgentId, models, setModels }) {
+  const agents = S.app.agents;
+  const shown = agentId ? agents.filter((a) => a.id === agentId) : agents;
+  const where = agentId ? `Every reply goes to ${AGENT_VENDORS[agentId] ?? agents.find((a) => a.id === agentId)?.label} to be sorted.`
+    : 'Each reply is sorted by the agent its chat runs on, so it goes only where the chat already sent it.';
+  return html`
+  <div class="flex flex-col gap-1.5">
+    <label class="flex items-center gap-2 font-body text-label-md text-dark-on-surface">
+      Sort replies with
+      <select value=${agentId} aria-label="Agent that sorts replies" onChange=${(e) => setAgentId(e.currentTarget.value)} class=${smallSelectCls}>
+        <option value="">Each chat’s own agent</option>
+        ${agents.map((a) => html`<option value=${a.id}>${a.label}</option>`)}
+      </select>
+    </label>
+    <div class="flex flex-wrap gap-3">
+      ${shown.map((a) => html`
+        <label key=${a.id} class="inline-flex items-center gap-1.5 font-body text-body-sm text-dark-on-surface-variant">
+          ${a.label} model
+          <select value=${models[a.id] ?? ''} aria-label=${`Model ${a.label} sorts with`} onChange=${(e) => setModels({ ...models, [a.id]: e.currentTarget.value })} class=${smallSelectCls}>
+            ${sortModelChoices(a).map((m, i) => html`<option value=${i === 0 && a.lightModels?.length ? '' : m.id}>${m.label}${i === 0 && a.lightModels?.length ? ' (default)' : m.note ? ` · ${m.note}` : ''}</option>`)}
+            <option value=${a.lightModels?.length ? AGENT_DEFAULT_MODEL : ''}>${a.label}’s own default${a.lightModels?.length ? '' : ' (default)'}</option>
+          </select>
+        </label>`)}
+    </div>
+    <span class="font-body text-body-sm text-dark-on-surface-variant">${where} Sorting reads the turn and changes nothing, at low effort on a cheap model, so each sort uses a small part of your plan’s limit.</span>
+  </div>`;
 }
 
 const Check = ({ checked, disabled, onChange, title, sub }) => html`

@@ -1,4 +1,4 @@
-// A finished reply: sorted into categories when Antigravity has sorted it,
+// A finished reply: sorted into categories once the sorter has sorted it,
 // otherwise the plain split. "See original reply" is always at the bottom.
 import { html, Icon, Markdown, cx } from '../lib.js';
 import { S, isOpen, toggleOpen, importanceOfReply, setReplyImportance, commitImportance } from '../state.js';
@@ -27,7 +27,7 @@ export const ErrorNote = ({ text }) => html`
 function SortStatus({ reply }) {
   if (reply.isSorting) return html`
     <p class="inline-flex items-center gap-1.5 font-body text-body-sm text-dark-on-surface-variant">
-      <${Icon} name="progress_activity" size=${15} class="animate-spin text-dark-primary" />Sorting with Antigravity…
+      <${Icon} name="progress_activity" size=${15} class="animate-spin text-dark-primary" />Sorting the reply…
     </p>`;
   if (reply.sortError) return html`
     <p class="inline-flex items-start gap-1.5 font-body text-body-sm text-dark-on-surface-variant">
@@ -136,7 +136,7 @@ export function ItemCard({ chatId, turnId, item, n, showTurn }) {
     <div class="px-4 pb-4 pt-3 border-t border-dark-surface-container flex flex-col gap-3">
       ${item.description ? html`<${Markdown} text=${item.description} class=${cx('font-body text-body-md text-dark-on-surface-variant', item.category && 'border-l-2 border-dark-outline-variant pl-3')} />`
         : html`<p class="font-body text-body-sm text-dark-on-surface-variant italic">No further detail.</p>`}
-      ${item.isVerbatim === false && html`<p class="font-body text-body-sm text-dark-on-surface-variant italic">Antigravity's wording, not found word for word in the turn.</p>`}
+      ${item.isVerbatim === false && html`<p class="font-body text-body-sm text-dark-on-surface-variant italic">The sorter's wording, not found word for word in the turn.</p>`}
       ${item.facts?.length > 0 && html`
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
           ${item.facts.map((f) => html`

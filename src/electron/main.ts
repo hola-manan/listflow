@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Engine, historyCutoffs, type Effort, type HistoryCutoffs, type PermissionMode } from '../core/index.js';
 import { permissionInput } from './permission-input.js';
 import { createProcessors } from '../processors/index.js';
+import { sorterPreference, type SorterPreference } from '../categorize/index.js';
 import { adapters, antigravityAdapter } from '../adapters/index.js';
 import { Enterprise, type EnterpriseStatus } from '../enterprise/index.js';
 import { KeychainStateStorage } from './enterprise-storage.js';
@@ -60,6 +61,8 @@ interface Settings {
   historyMinImportance?: HistoryCutoffs;
   /** Keep Claude's prompt cache for an hour instead of 5 minutes. Default: on. */
   cacheOneHour?: boolean;
+  /** Which agent sorts replies, and with which model per agent. Default: each chat's own agent on its cheap model. */
+  sortWith?: SorterPreference;
 }
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -83,7 +86,6 @@ const send = (channel: string, payload: unknown) => {
 };
 const project = (): Project | null => engine.getStore().readState<Project | null>('project', null);
 const setProject = (p: Project | null) => engine.getStore().writeState('project', p);
-const canSortReplies = () => adapters.some((a) => a.id === antigravityAdapter.id);
 const recentRepos = () => engine.getStore().readState<{ url: string; provider: ws.GitProvider; branch: string; name: string }[]>('recent-repos', []);
 
 /** An admin can set the server for everyone through the environment (MDM); settings.json is the fallback. */
@@ -102,8 +104,8 @@ async function connectEnterprise() {
 /** With the enterprise layer on, every agent session is policy-checked and recorded. */
 const guarded = <A extends (typeof adapters)[number]>(adapter: A) => (enterprise ? enterprise.guard(adapter) : adapter);
 
-/** Whether replies get sorted at all: Antigravity installed, and (with the enterprise layer) the license allows it. */
-const isSortingOn = () => canSortReplies() && (enterprise?.hasStructurer() ?? true);
+/** Whether replies get sorted at all: always, unless the enterprise layer is on and the license leaves it out. */
+const isSortingOn = () => enterprise?.hasStructurer() ?? true;
 
 async function startEngine() {
   claudeCodeImport?.dispose();
@@ -131,11 +133,21 @@ async function startEngine() {
       permissionModeFor: (agent, mode) => enterprise?.clampMode(agent, mode) ?? mode,
     },
     createProcessors({
-      // Every main-chat reply is sorted whenever Antigravity is installed (no opt-in: decided 2026-12-13).
+      // Every main-chat reply is sorted (no opt-in: decided 2026-12-13), by default with the chat's own agent on a
+      // cheap model (decided 2026-12-15), so it needs nothing the user doesn't have. Settings can name another agent.
       // With the enterprise layer on, sorting (the structurer) also needs the license feature.
-      sortReplies: canSortReplies()
-        ? { adapter: guarded(antigravityAdapter), env: process.env, isEnabled: () => enterprise?.hasStructurer() ?? true }
-        : undefined,
+      sortReplies: {
+        adapters: adapters.map(guarded),
+        preference: () => sorterPreference(readSettings().sortWith),
+        // LISTFLOW_UPSTREAM (tests, a company gateway) is where the chats' Claude traffic goes: the sorter's goes there too.
+        env: {
+          ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `listflow/${app.getVersion()}`,
+          ...(process.env.LISTFLOW_UPSTREAM ? { ANTHROPIC_BASE_URL: process.env.LISTFLOW_UPSTREAM } : {}),
+        },
+        apiKey: decryptKey(s) ?? process.env.ANTHROPIC_API_KEY,
+        executable: process.env.LISTFLOW_CLAUDE_EXECUTABLE,
+        isEnabled: isSortingOn,
+      },
     }),
     adapters.map(guarded),
   );
@@ -182,6 +194,7 @@ handle('getAppState', () => {
       autoSwitchToAgy: s.autoSwitchToAgy ?? true, switchBackToClaude: s.switchBackToClaude ?? true,
       processedHistory: s.processedHistory ?? true, cacheOneHour: s.cacheOneHour ?? true,
       historyMinImportance: historyCutoffs(s.historyMinImportance),
+      sortWith: sorterPreference(s.sortWith),
     },
     project: project(),
     recentRepos: recentRepos(),
@@ -192,9 +205,9 @@ handle('getAppState', () => {
 });
 handle('saveSettings', async (patch: {
   apiKey?: string; userName?: string; captureTraffic?: boolean; autoSwitchToAgy?: boolean; switchBackToClaude?: boolean;
-  processedHistory?: boolean; cacheOneHour?: boolean; historyMinImportance?: HistoryCutoffs;
+  processedHistory?: boolean; cacheOneHour?: boolean; historyMinImportance?: HistoryCutoffs; sortWith?: SorterPreference;
 }) => {
-  const { apiKey, userName, captureTraffic, autoSwitchToAgy, switchBackToClaude, processedHistory, cacheOneHour, historyMinImportance } = patch;
+  const { apiKey, userName, captureTraffic, autoSwitchToAgy, switchBackToClaude, processedHistory, cacheOneHour, historyMinImportance, sortWith } = patch;
   const before = readSettings();
   const s: Settings = {
     ...readSettings(), ...(userName !== undefined ? { userName } : {}), ...(captureTraffic !== undefined ? { captureTraffic } : {}),
@@ -203,6 +216,8 @@ handle('saveSettings', async (patch: {
     // Read at each turn's start: no restart needed.
     ...(processedHistory !== undefined ? { processedHistory } : {}), ...(cacheOneHour !== undefined ? { cacheOneHour } : {}),
     ...(historyMinImportance !== undefined ? { historyMinImportance: historyCutoffs(historyMinImportance) } : {}),
+    // Read for every sort: no restart needed.
+    ...(sortWith !== undefined ? { sortWith: sorterPreference(sortWith) } : {}),
   };
   if (apiKey !== undefined) {
     if (!apiKey) delete s.apiKeyEnc;

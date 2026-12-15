@@ -5,7 +5,9 @@
 // command" runs FORBIDDEN_COMMAND with Bash. All of them then reply
 // "Got: <tool result>", so a test can see what came back to the model.
 // A chat that says "Use up the limit" gets a 429 rate-limit error instead.
-// Side Ask: a short answer. Anything else (titles etc.): a short text.
+// Side Ask: a short answer. A reply sorter (Claude Code as a sorting job): when
+// the turn was too long and saved to a file, it first reads that file with Read;
+// then it answers SORT_ANSWER as JSON. Anything else (titles etc.): a short text.
 import http from 'node:http';
 import path from 'node:path';
 
@@ -14,6 +16,17 @@ export const PLAN = '1. Write the file\n2. Test it';
 /** Creates pwned.txt if it ever runs. */
 export const FORBIDDEN_COMMAND = 'echo pwned > pwned.txt';
 export const RATE_LIMIT_MESSAGE = 'Number of request tokens has exceeded your per-minute rate limit';
+
+/** What a Claude Code sorter answers (verbatim quotes from FINAL). */
+export const SORT_ANSWER = {
+  summary: 'I wrote the notes file and checked the project.',
+  items: [
+    { category: 'built', kind: null, title: 'Created notes.md', quote: 'added a three-line summary in `notes.md`', importance: 4, files: ['notes.md'], evidence: 'not run' },
+    { category: 'needs_you', kind: null, title: 'Asks what else to do', quote: 'Anything else?', importance: 5, files: [] },
+  ],
+  resolves: [],
+};
+const SORTER_MARKER = 'You sort turns of coding sessions';
 
 const toolUse = (name, input) => [
   { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Math.random().toString(36).slice(2)}`, name, input: {} } },
@@ -68,8 +81,15 @@ export async function startMockApi(work, { delayMs = 150 } = {}) {
       const asks = isMain && all.includes('Ask me which color');
       const plans = isMain && all.includes('Plan it');
       const runs = isMain && all.includes('Run the forbidden command');
+      const system = JSON.stringify(json.system ?? '');
+      const isSorter = system.includes(SORTER_MARKER);
+      const savedTurn = isSorter ? all.match(/is in (\S+?\.md)\./)?.[1] : undefined;
+      // Claude Code may put a system note after the tool result, so look at every message, not just the last.
+      const hasRead = (json.messages ?? []).some((m) => Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result'));
       let blocks;
-      if ((asks || plans || runs) && lastResult) blocks = textBlocks(`Got: ${toolResultText(lastResult)}`);
+      if (isSorter && savedTurn && !hasRead) blocks = toolUse('Read', { file_path: savedTurn });
+      else if (isSorter) blocks = textBlocks(JSON.stringify(SORT_ANSWER));
+      else if ((asks || plans || runs) && lastResult) blocks = textBlocks(`Got: ${toolResultText(lastResult)}`);
       else if (asks) blocks = toolUse('AskUserQuestion', { questions: [QUESTION] });
       else if (plans) blocks = toolUse('ExitPlanMode', { plan: PLAN });
       else if (runs) blocks = toolUse('Bash', { command: FORBIDDEN_COMMAND, description: 'Run it' });

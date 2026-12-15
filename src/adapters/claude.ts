@@ -11,6 +11,27 @@ import { limitFromAssistant, limitFromResult, type RateLimitInfo } from './claud
 import type { Effort, PermissionMode } from '../core/types.js';
 
 const READ_ONLY_DISALLOWED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'mcp__*'];
+/** A job (AgentStartOptions.job) can only read: no shell, no edits, no web, no subagents. */
+const JOB_TOOLS = ['Read', 'Grep'];
+
+/**
+ * Options for a background job: its own short system prompt instead of Claude Code's, only the reading tools,
+ * the user's settings (sign-in, provider and model settings) but not the project's (no CLAUDE.md), no hooks or
+ * MCP servers, and no saved session (it would show up in ~/.claude/projects, and Listflow imports from there).
+ */
+function jobOptions(job: NonNullable<AgentStartOptions['job']>) {
+  return {
+    systemPrompt: job.systemPrompt,
+    tools: JOB_TOOLS,
+    disallowedTools: READ_ONLY_DISALLOWED_TOOLS,
+    additionalDirectories: job.readDirs ?? [],
+    settingSources: ['user' as const],
+    settings: { disableAllHooks: true },
+    strictMcpConfig: true,
+    mcpServers: {},
+    persistSession: false,
+  };
+}
 
 /** Async queue that feeds user messages into a long-lived query(). */
 class InputQueue implements AsyncIterable<SDKUserMessage> {
@@ -64,6 +85,7 @@ class ClaudeSession implements AgentSession {
         includePartialMessages: true,
         systemPrompt: { type: 'preset', preset: 'claude_code', ...(opts.appendSystemPrompt ? { append: opts.appendSystemPrompt } : {}) },
         settingSources: ['user', 'project', 'local'],
+        ...(opts.job ? jobOptions(opts.job) : {}),
         env,
         pathToClaudeCodeExecutable: opts.executable,
         canUseTool: (toolName, input, o) => this.ask(toolName, input, o),
@@ -175,5 +197,6 @@ export const claudeAdapter: AgentAdapter = {
     { id: 'sonnet', label: 'Sonnet', note: 'Fast and capable' },
     { id: 'haiku', label: 'Haiku', note: 'Fastest' },
   ],
+  lightModels: [{ id: 'haiku', label: 'Haiku', note: 'Fastest and cheapest' }],
   start: (opts, sink) => new ClaudeSession(opts, sink),
 };

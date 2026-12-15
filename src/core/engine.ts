@@ -81,7 +81,7 @@ const MAX_SORT_ATTEMPTS = 2;
 const MAX_BACKFILL_PER_OPEN = 20;
 /** How long a message waits for the sorter to finish the chat's earlier replies; after that it goes with Claude Code's full history. */
 const HISTORY_SORT_WAIT_MS = 5 * 60_000;
-const STOPPED_WAITING = 'Stopped before sending: Listflow was waiting for Antigravity to sort the earlier replies.';
+const STOPPED_WAITING = 'Stopped before sending: Listflow was waiting for the earlier replies to be sorted.';
 /** How long stop() waits for cancelled sorts to report, so an engine restart doesn't race their notes. */
 const SORT_STOP_WAIT_MS = 5_000;
 const AGENT_LIMITS_STATE = 'agent-limits';
@@ -143,7 +143,7 @@ export class Engine {
   getStore() { return this.store; }
 
   listAgents() {
-    return this.adapters.map((a) => ({ id: a.id, label: a.label, models: a.models(), capabilities: a.capabilities }));
+    return this.adapters.map((a) => ({ id: a.id, label: a.label, models: a.models(), lightModels: a.lightModels ?? [], capabilities: a.capabilities }));
   }
 
   /** Saved chats, newest first (main chats only). */
@@ -162,7 +162,7 @@ export class Engine {
 
   /**
    * A saved chat's info and stored events (to redraw it). Its agent resumes on the next send.
-   * Replies not sorted yet start sorting now, which sends those turns to the sorter (Google, for agy):
+   * Replies not sorted yet start sorting now, which sends those turns to the sorter (by default the chat's own agent):
    * call it only to show the chat to the user. `sorting` lists every turn id being sorted.
    */
   openChat(chatId: string): { chat: ChatInfo; events: CoreEvent[]; running: boolean; sorting: string[] } {
