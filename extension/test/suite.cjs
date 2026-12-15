@@ -3,7 +3,7 @@ const vscode = require('vscode');
 const assert = require('node:assert');
 
 exports.run = async () => {
-  const ext = vscode.extensions.getExtension('pygarv.listflow');
+  const ext = vscode.extensions.getExtension('weftcode.listflow');
   assert.ok(ext, 'extension not found');
   const api = await ext.activate();
   await vscode.commands.executeCommand('listflow.open');

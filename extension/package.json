@@ -3,7 +3,7 @@
   "displayName": "Listflow",
   "description": "Claude Code as sorted, filterable lists: what needs you, what was built, findings, next steps and fixes. Runs in VS Code, Antigravity, Cursor and other VS Code-based editors.",
   "version": "0.1.0",
-  "publisher": "pygarv",
+  "publisher": "weftcode",
   "license": "UNLICENSED",
   "private": true,
   "engines": {

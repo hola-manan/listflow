@@ -35,6 +35,6 @@ The desktop app's own UI test (`node test/electron-e2e.mjs`) needs Electron's bi
 
 ## Not done yet
 
-- Not tested in Antigravity, Cursor or Windsurf, or on Windows and macOS. Publishing (Open VSX for Antigravity, the VS Code Marketplace) isn't set up; the publisher id `pygarv` is a placeholder.
+- Not tested in Antigravity, Cursor or Windsurf, or on Windows and macOS. Publishing (Open VSX for Antigravity, the VS Code Marketplace) isn't set up; the publisher id is `weftcode`, a VS Code Marketplace publisher. Open VSX needs the same namespace claimed separately.
 - The enterprise layer isn't in the extension.
 - High-contrast dark themes use the normal dark palette.
