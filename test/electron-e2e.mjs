@@ -80,6 +80,8 @@ await step('permission card appears and Allow works', async () => {
 
 await step('structured reply renders as a list', async () => {
   await win.getByText('I wrote the notes file and checked the project.').waitFor({ timeout: 60000 });
+  // The summary can show a moment before its items do, so wait for the second item first.
+  await win.locator('details').nth(1).waitFor();
   assert.equal(await win.locator('details').count(), 2);
   await win.getByText('notes.md · +3/-0').waitFor();
 });
