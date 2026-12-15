@@ -32,7 +32,7 @@ export const SHORTCUTS = [
   { id: 'connectFolder', group: 'Panels and dialogs', label: 'Connect folder', keys: ['Mod+O'] },
   { id: 'connectGit', group: 'Panels and dialogs', label: 'Connect Git', keys: ['Mod+Shift+G'] },
   { id: 'settings', group: 'Panels and dialogs', label: 'Settings', keys: ['Mod+,'] },
-  { id: 'help', group: 'Panels and dialogs', label: 'Keyboard shortcuts', keys: ['Mod+/', 'Shift+/'], shownKeys: ['Mod+/', '?'] },
+  { id: 'help', group: 'Panels and dialogs', label: 'Keyboard shortcuts', keys: ['Mod+/', '?'] },
 ];
 
 /** Groups in the order the shortcuts list shows them. */
@@ -60,6 +60,7 @@ export const isChord = (keys) => { const k = parseKeys(keys); return k.mod || k.
 /** Does this keydown event press these keys? `isMac` decides what Mod is. */
 export function isPress(event, keys, isMac) {
   const k = parseKeys(keys);
+  if (isPlainSymbol(k)) return isTypedSymbol(event, k.key);
   const wantMeta = isMac && k.mod;
   const wantCtrl = k.ctrl || (!isMac && k.mod);
   if (!!event.metaKey !== wantMeta || !!event.ctrlKey !== wantCtrl || !!event.altKey !== k.alt || !!event.shiftKey !== k.shift) return false;
@@ -70,6 +71,15 @@ export function isPress(event, keys, isMac) {
     return typed.toLowerCase() === k.key.toLowerCase() || (!/^[a-z]$/i.test(typed) && event.code === `Key${k.key}`);
   }
   return event.key === k.key;
+}
+
+/** A symbol with no modifier, like `/` or `?`: it's the character typed, since layouts put symbols on different keys. */
+const isPlainSymbol = (k) => !k.mod && !k.ctrl && !k.alt && !k.shift && /^[^A-Za-z0-9]$/.test(k.key);
+
+/** Typed with Shift or AltGr as the layout needs (AltGr reads as Ctrl+Alt on Windows), but never with Cmd, Ctrl or Alt. */
+function isTypedSymbol(event, symbol) {
+  const isAltGr = !!event.getModifierState?.('AltGraph');
+  return event.key === symbol && !event.metaKey && (isAltGr || (!event.ctrlKey && !event.altKey));
 }
 
 /** The shortcut this key press runs, or null. `isTyping`: the press is in a text box. */

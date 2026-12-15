@@ -84,6 +84,16 @@ const tests = {
     assert.equal(shortcutFor({ key: 'n', code: 'KeyB', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }, pc)?.id, 'newChat', 'Dvorak N is typed with the B key');
     assert.equal(shortcutFor({ key: 'т', code: 'KeyN', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }, pc)?.id, 'newChat', 'Cyrillic layout');
   },
+  '/ and ? are the characters typed, wherever the layout puts them'() {
+    const de = (key, code, mods = {}) => ({ key, code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+    assert.equal(shortcutFor(de('-', 'Slash'), pc)?.id, undefined, 'German: the key in US /’s place types -');
+    assert.equal(shortcutFor(de('_', 'Slash', { shiftKey: true }), pc)?.id, undefined);
+    assert.equal(shortcutFor(de('/', 'Digit7', { shiftKey: true }), pc)?.id, 'focusPrompt', 'German: / is Shift+7');
+    assert.equal(shortcutFor(de('?', 'Minus', { shiftKey: true }), pc)?.id, 'help', 'German: ? is Shift+ß');
+    const altGr = de('/', 'Digit7', { ctrlKey: true, altKey: true, getModifierState: (m) => m === 'AltGraph' });
+    assert.equal(shortcutFor(altGr, pc)?.id, 'focusPrompt', 'AltGr reads as Ctrl+Alt on Windows');
+    assert.equal(shortcutFor(de('/', 'Slash', { altKey: true }), pc)?.id, undefined, 'Alt+/ is not /');
+  },
   'no two shortcuts share a key'() {
     const seen = new Map();
     for (const s of SHORTCUTS) for (const k of s.keys) {
