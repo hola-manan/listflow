@@ -161,7 +161,8 @@ async function startEngine() {
 function setAppMenu() {
   const isMac = process.platform === 'darwin';
   const template: MenuItemConstructorOptions[] = [
-    ...(isMac ? [{ role: 'appMenu' as const }] : []),
+    // Quit lives in the app menu on a Mac and in the File menu elsewhere (which holds nothing else off a Mac).
+    isMac ? { role: 'appMenu' } : { role: 'fileMenu' },
     { role: 'editMenu' },
     { role: 'viewMenu' },
     { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const }] : [])] },
