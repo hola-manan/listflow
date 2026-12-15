@@ -5,22 +5,25 @@ import type { ListflowService } from '../../src/host/service.js';
 import { createPlatform } from './platform.js';
 
 let service: ListflowService | undefined;
+let starting: Promise<void> | undefined;
 
 export async function activate(context: vscode.ExtensionContext) {
   widenPath();
   const deps: PanelDeps = { context, service: () => service! };
 
   /** Starts the engine the first time it's needed (after PATH is widened: the agent registry reads it on load). */
-  const ensureService = async () => {
-    if (service) return;
+  const startService = async () => {
     const { ListflowService } = await import('../../src/host/service.js');
-    service = new ListflowService(createPlatform(context, (channel, payload) => ListflowPanel.emit(channel, payload)));
-    await service.start();
+    const created = new ListflowService(createPlatform(context, (channel, payload) => ListflowPanel.emit(channel, payload)));
+    await created.start();
+    service = created;
     if (!vscode.workspace.getConfiguration('listflow').get<string>('claudePath') && !findOnPath('claude')) {
       void vscode.window.showWarningMessage('Listflow runs Claude Code, but `claude` was not found. Install it, or set "listflow.claudePath".', 'Open settings')
         .then((pick) => { if (pick) void vscode.commands.executeCommand('workbench.action.openSettings', 'listflow.claudePath'); });
     }
   };
+  /** Concurrent callers (restored panel, launcher, a command) share one start. */
+  const ensureService = () => (starting ??= startService().catch((e) => { starting = undefined; throw e; }));
   const open = async () => { await ensureService(); return ListflowPanel.show(deps); };
 
   context.subscriptions.push(

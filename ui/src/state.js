@@ -227,7 +227,7 @@ export async function closeTab(tabId) {
   if (i < 0) return;
   const tab = S.tabs[i];
   if (tab.kind === 'chat' && S.chats[tab.chatId]?.status === 'running'
-    && !(await confirmAction('This chat is still working. Close it and stop the agent?'))) return;
+    && !(await confirmAction('This chat is still working. Close it and stop the agent?', 'Close tab'))) return;
   i = S.tabs.findIndex((t) => t.id === tabId);
   if (i < 0) return;
   S.tabs.splice(i, 1);

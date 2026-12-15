@@ -59,7 +59,7 @@ function RecentLists() {
       <${Icon} name=${chatIcon(c.title)} size=${16} class=${cx('shrink-0', on && 'text-dark-primary')} />
       <span class="font-body text-body-md truncate flex-1">${c.title}</span>
       <button type="button" aria-label="Delete chat" class="hidden group-hover:inline-flex text-dark-on-surface-variant hover:text-accent"
-        onClick=${async (e) => { e.stopPropagation(); if (await confirmAction(`Delete "${c.title}"? Its logs are deleted too.`)) deleteChat(c.chatId); }}>
+        onClick=${async (e) => { e.stopPropagation(); if (await confirmAction(`Delete "${c.title}"? Its logs are deleted too.`, 'Delete')) deleteChat(c.chatId); }}>
         <${Icon} name="delete" size=${16} />
       </button>
     </div>`;

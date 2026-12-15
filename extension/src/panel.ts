@@ -17,6 +17,7 @@ export class ListflowPanel {
   private static current: ListflowPanel | undefined;
   /** Names of the methods the screen has called, newest last (for the extension's own test). */
   static readonly calls: string[] = [];
+  private static readonly MAX_CALLS = 200;
   private isReady = false;
   private readonly queued: unknown[] = [];
   private readonly handlers: Record<string, (...args: any[]) => unknown>;
@@ -38,6 +39,11 @@ export class ListflowPanel {
     return { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')] };
   }
 
+  private static record(name: string) {
+    ListflowPanel.calls.push(name);
+    if (ListflowPanel.calls.length > ListflowPanel.MAX_CALLS) ListflowPanel.calls.shift();
+  }
+
   static get viewType() { return VIEW_TYPE; }
 
   /** Sends an engine event to the screen, if it's open. */
@@ -49,7 +55,7 @@ export class ListflowPanel {
   /** Puts text and files in the active chat's composer. Waits if the screen is still starting. */
   compose(item: { text?: string; attachments?: string[] }) {
     const ev = { type: 'host.compose', ...item };
-    ListflowPanel.calls.push('host.compose');
+    ListflowPanel.record('host.compose');
     if (this.isReady) void this.panel.webview.postMessage({ type: 'event', ev });
     else this.queued.push(ev);
   }
@@ -77,11 +83,11 @@ export class ListflowPanel {
       this.isReady = true;
       for (const ev of this.queued.splice(0)) void this.panel.webview.postMessage({ type: 'event', ev });
     } else if (m.type === 'persist' && m.key) {
-      const saved = this.deps.context.globalState.get<Record<string, unknown>>(STORE_KEY, {});
-      await this.deps.context.globalState.update(STORE_KEY, { ...saved, [m.key]: m.value });
+      const saved = this.deps.context.workspaceState.get<Record<string, unknown>>(STORE_KEY, {});
+      await this.deps.context.workspaceState.update(STORE_KEY, { ...saved, [m.key]: m.value });
     } else if (m.type === 'call' && m.method) {
       const fn = this.handlers[m.method];
-      ListflowPanel.calls.push(m.method);
+      ListflowPanel.record(m.method);
       try {
         if (!fn) throw new Error(`Unknown method ${m.method}`);
         const value = await fn(...(m.args ?? []));
@@ -98,7 +104,7 @@ export class ListflowPanel {
     const uiDir = vscode.Uri.joinPath(extensionUri, 'media', 'ui');
     const asUri = (u: vscode.Uri) => webview.asWebviewUri(u).toString();
     const csp = `default-src 'none'; script-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; img-src ${webview.cspSource} data:;`;
-    const boot = JSON.stringify({ persist: this.deps.context.globalState.get(STORE_KEY, {}) });
+    const boot = JSON.stringify({ persist: this.deps.context.workspaceState.get(STORE_KEY, {}) });
     const page = fs.readFileSync(vscode.Uri.joinPath(uiDir, 'index.html').fsPath, 'utf8')
       .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, `<meta http-equiv="Content-Security-Policy" content="${csp}" />`)
       .replace('<head>', `<head>\n  <base href="${asUri(uiDir)}/" />\n  <meta id="listflow-boot" content="${escapeAttr(boot)}" />\n  <script src="${asUri(vscode.Uri.joinPath(extensionUri, 'media', 'shim.js'))}"></script>`);

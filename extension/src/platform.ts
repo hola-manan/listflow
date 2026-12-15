@@ -16,6 +16,7 @@ export function createPlatform(context: vscode.ExtensionContext, emit: HostPlatf
     dataRoot: context.globalStorageUri.fsPath,
     claudeConfigDir: process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'),
     workspaceFolder: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+    workspaceKey: () => vscode.workspace.workspaceFile?.toString() ?? vscode.workspace.workspaceFolders?.[0]?.uri.toString(),
     defaultAccess: () => config().get<Access>('defaultAccess', 'full'),
     claudeExecutable: () => config().get<string>('claudePath')?.trim() || findOnPath('claude') || process.env.LISTFLOW_CLAUDE_EXECUTABLE,
     secrets: {
@@ -27,7 +28,7 @@ export function createPlatform(context: vscode.ExtensionContext, emit: HostPlatf
       return uri?.fsPath ?? null;
     },
     openExternal: (url) => { void vscode.env.openExternal(vscode.Uri.parse(url)); },
-    confirm: async (message) => (await vscode.window.showWarningMessage(message, { modal: true }, 'Delete')) === 'Delete',
+    confirm: async (message, action = 'OK') => (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action,
     openFile: async (absPath) => { await vscode.window.showTextDocument(vscode.Uri.file(absPath), { viewColumn: vscode.ViewColumn.Beside, preview: true }); },
     openDiff: async (absPath) => {
       const uri = vscode.Uri.file(absPath);

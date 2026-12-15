@@ -86,4 +86,4 @@ export const persist = {
 };
 
 /** Asks yes or no. A host that can't show confirm() (a webview) provides `window.claude.confirm`. */
-export const confirmAction = async (message) => (window.claude?.confirm ? window.claude.confirm(message) : confirm(message));
+export const confirmAction = async (message, action) => (window.claude?.confirm ? window.claude.confirm(message, action) : confirm(message));

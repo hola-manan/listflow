@@ -61,11 +61,13 @@
       "properties": {
         "listflow.claudePath": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "markdownDescription": "Path to the `claude` executable (Claude Code). Leave empty to find it on your PATH."
         },
         "listflow.defaultAccess": {
           "type": "string",
+          "scope": "machine",
           "enum": [
             "read",
             "ask",

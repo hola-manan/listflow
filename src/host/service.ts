@@ -3,6 +3,7 @@
  * src/electron/main.ts (API.md), with everything platform-specific behind `HostPlatform`.
  * The organization (enterprise) layer is optional: a host that has it passes it in `HostPlatform.enterprise`.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Engine, type ChatInfo, type Effort, type PermissionMode } from '../core/index.js';
@@ -38,6 +39,8 @@ export interface HostPlatform {
   claudeConfigDir: string;
   /** The folder the IDE has open: the project, unless the user connected another. */
   workspaceFolder(): string | undefined;
+  /** Tells one IDE window's workspace from another's, so each keeps its own connected folder. Omit for a single-window host. */
+  workspaceKey?(): string | undefined;
   /** The access level new chats start at. */
   defaultAccess(): Access;
   /** The `claude` executable to run; undefined lets the Agent SDK find its own. */
@@ -45,7 +48,7 @@ export interface HostPlatform {
   secrets: { get(): Promise<string | undefined>; set(value: string | undefined): Promise<void> };
   pickFolder(): Promise<string | null>;
   openExternal(url: string): void;
-  confirm(message: string): Promise<boolean>;
+  confirm(message: string, action?: string): Promise<boolean>;
   /** Shows a file in the IDE's editor. */
   openFile(absPath: string): Promise<void>;
   /** Shows a file's changes (against the last commit) in the IDE; the file itself when there is no diff to show. */
@@ -103,13 +106,17 @@ export class ListflowService {
   // ── project ──
   /** What the user connected by hand (Connect folder / Git), else the IDE's open folder. */
   private project(): Project | null {
-    const chosen = this.engine.getStore().readState<Project | null>('project', null);
+    const chosen = this.engine.getStore().readState<Project | null>(this.projectKey(), null);
     if (chosen) return chosen;
     const folder = this.p.workspaceFolder();
     if (!folder) return null;
     return { path: folder, name: path.basename(folder), source: 'folder', ignore: ws.DEFAULT_IGNORE, access: this.p.defaultAccess() };
   }
-  private setProject(project: Project | null) { this.engine.getStore().writeState('project', project); }
+  private setProject(project: Project | null) { this.engine.getStore().writeState(this.projectKey(), project); }
+  private projectKey() {
+    const key = this.p.workspaceKey?.();
+    return key ? `project-${createHash('sha1').update(key).digest('hex').slice(0, 12)}` : 'project';
+  }
   private recentRepos() {
     return this.engine.getStore().readState<{ url: string; provider: ws.GitProvider; branch: string; name: string }[]>('recent-repos', []);
   }
@@ -301,7 +308,7 @@ export class ListflowService {
       enterpriseSignOut: async () => { await p.enterprise?.signOut(); return p.enterprise?.status() ?? null; },
 
       // Host-only helpers for the webview shim (a webview can't show confirm() or open links itself).
-      confirm: (message: string) => p.confirm(message),
+      confirm: (message: string, action?: string) => p.confirm(message, action),
       openExternal: (url: string) => { if (/^https?:\/\//i.test(url)) p.openExternal(url); },
       openInEditor: (rel: string) => p.openFile(this.projectFile(rel)),
       openDiff: (rel: string) => p.openDiff(this.projectFile(rel)),
