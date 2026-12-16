@@ -35,6 +35,6 @@ The desktop app's own UI test (`node test/electron-e2e.mjs`) needs Electron's bi
 
 ## Not done yet
 
-- Not tested in Antigravity, Cursor or Windsurf, or on Windows and macOS. Publishing to the VS Code Marketplace as `weftcode.weft`: `npx vsce login weftcode` once, then `npm run publish` in `extension/`. Open VSX, where Antigravity, Cursor and Windsurf look for extensions, isn't set up yet.
+- Not tested in Antigravity, Cursor or Windsurf, or on Windows and macOS. Publishing to the VS Code Marketplace as `weftcode.weftcode`: `npx vsce login weftcode` once, then `npm run publish` in `extension/`. Open VSX, where Antigravity, Cursor and Windsurf look for extensions, isn't set up yet.
 - The enterprise layer isn't in the extension.
 - High-contrast dark themes use the normal dark palette.

@@ -10,7 +10,7 @@ Build the package, then install the `.vsix`:
 
 ```bash
 cd extension && npm install && npm run package
-code --install-extension weft-0.1.0.vsix      # or the editor's own CLI
+code --install-extension weftcode-0.1.0.vsix      # or the editor's own CLI
 ```
 
 In the editor you can also use Extensions, then `...`, then Install from VSIX.

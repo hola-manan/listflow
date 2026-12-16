@@ -3,7 +3,7 @@ const vscode = require('vscode');
 const assert = require('node:assert');
 
 exports.run = async () => {
-  const ext = vscode.extensions.getExtension('weftcode.weft');
+  const ext = vscode.extensions.getExtension('weftcode.weftcode');
   assert.ok(ext, 'extension not found');
   const api = await ext.activate();
   await vscode.commands.executeCommand('weft.open');
