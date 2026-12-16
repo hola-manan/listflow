@@ -1,7 +1,13 @@
 /**
- * The "sort replies" processor: after a turn's reply is shown, another agent
- * (Antigravity) reads the whole turn and sorts it into categories
- * (docs/spec.md). Claude itself is untouched.
+ * The "sort replies" processor: after a turn's reply is shown, an agent reads
+ * the whole turn and sorts it into categories (docs/spec.md). The reply itself
+ * is untouched.
+ *
+ * By default the chat's own agent sorts it, on that agent's cheap model at low
+ * effort (sorter-choice.ts: Haiku for Claude Code, Gemini 4 Hydrogen (low) for agy),
+ * in a read-only job session: the turn goes only where it already went, and
+ * sorting needs nothing the user doesn't already have. Settings can name
+ * another agent, and a model per agent.
  *
  * Turns of one chat are sorted one at a time (sort-queue.ts), because each
  * sort gets the chat's still-open items and says which ones the turn settled.
@@ -10,42 +16,55 @@
  * (its first sort failed) is shown only items from turns before it. Files here
  * start with the chat id, so deleting the chat removes them (Store.deleteChat).
  *
- * agy takes ~8 s to start, so the sorter's agy is started when Claude's turn
- * begins and is ready when the turn ends. It belongs to that turn: the turn's
- * sort uses it (once its place in the queue comes up), and it's closed if the
- * turn ends without a sort, or when the chat closes. Each idle agy holds about
- * 140 MB.
+ * Agents take a while to start (agy ~8 s, Claude Code a second or two), so the
+ * sorter is started when the chat's turn begins and is ready when the turn
+ * ends. It belongs to that turn: the turn's sort uses it (once its place in the
+ * queue comes up), and it's closed if the turn ends without a sort, or when the
+ * chat closes. Each idle sorter process holds 100-150 MB.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { defineProcessor, type AgentAdapter, type Effort, type Processor, type ProcessorContext, type StructureResult, type TurnSummary } from '../core/index.js';
 import { turnTranscript } from './transcript.js';
-import { sortPrompt, type OpenItem } from './prompt.js';
+import { sortPrompt, SORTER_SYSTEM_PROMPT, type OpenItem } from './prompt.js';
 import { parseSortReply } from './parse.js';
 import { prepareSession, runOnce, type PreparedSession, type SessionOptions } from './run-once.js';
 import { createSortQueue } from './sort-queue.js';
+import { chooseSorter, type SorterChoice, type SorterPreference } from './sorter-choice.js';
 
 export const SORT_REPLIES_PROCESSOR = 'sort-replies';
 const DEFAULT_TIMEOUT_MS = 4 * 60_000;
+/** agy's light model id carries its effort too (gemini-4-hydrogen-low, antigravity.ts): change both together. */
 const DEFAULT_EFFORT: Effort = 'low';
 /** Older open items are dropped from what the sorter sees, so its prompt stays small. */
 const MAX_OPEN_ITEMS = 20;
 const OPEN_CATEGORIES = new Set(['needs_you', 'next']);
 
 export interface SortRepliesOptions {
-  /** The agent that sorts (Antigravity). */
-  adapter: AgentAdapter;
-  /** Checked when a turn starts (to start agy) and ends (to sort). Default: always on (the app always sorts). */
+  /** The agents that can sort (the installed ones). */
+  adapters: AgentAdapter[];
+  /** The user's pick of agent and models, read for every sort. Default: each chat's own agent on its cheap model. */
+  preference?: () => SorterPreference;
+  /** Checked when a turn starts (to start the sorter) and ends (to sort). Default: always on (the app always sorts). */
   isEnabled?: () => boolean;
   /** Environment for the sorter's process. */
   env?: Record<string, string | undefined>;
+  /** For a Claude Code sorter: Weft's API key (otherwise Claude Code's own sign-in) and another claude executable. */
+  apiKey?: string;
+  executable?: string;
   timeoutMs?: number;
   effort?: Effort;
 }
 
 /** `startedAt`: when the item's turn started (missing in files written before it existed). */
 interface StoredOpenItem { ref: string; category: OpenItem['category']; title: string; startedAt?: string }
-interface WarmSorter { turnId: string; prepared: PreparedSession }
+interface WarmSorter { turnId: string; prepared: PreparedSession; choice: SorterChoice }
+/**
+ * How an agent says it can't use the model asked for (then the sort runs on its default). Claude Code: "There's an
+ * issue with the selected model (…)"; agy: "invalid model selection (…): model … is not recognized". Narrow on
+ * purpose: other errors (a gateway, a policy) can name the model too, and a retry costs a second sort.
+ */
+const MODEL_ERROR = /issue with the selected model|invalid model selection|model\b[^\n]{0,80}\b(?:not recognized|not found|not available|does not exist)/i;
 
 export function createSortReplies(options: SortRepliesOptions): Processor {
   const queue = createSortQueue();
@@ -58,7 +77,7 @@ export function createSortReplies(options: SortRepliesOptions): Processor {
     const entry = warm.get(chatId);
     if (entry?.turnId !== turnId) return undefined;
     warm.delete(chatId);
-    return entry.prepared;
+    return entry;
   };
   const closeWarm = (chatId: string) => {
     warm.get(chatId)?.prepared.session.close();
@@ -76,21 +95,22 @@ export function createSortReplies(options: SortRepliesOptions): Processor {
       if (event.type !== 'turn.start' || !isSortingFor(ctx, options)) return;
       closeWarm(chatId); // one still here is from a turn that never ended
       liveTurns.set(chatId, (liveTurns.get(chatId) ?? new Set()).add(event.turnId));
-      warm.set(chatId, { turnId: event.turnId, prepared: prepareSession(options.adapter, sessionOptions(ctx, options)) });
+      const choice = sorterFor(ctx, options);
+      if (choice) warm.set(chatId, { turnId: event.turnId, choice, prepared: prepareSession(choice.adapter, sessionOptions(ctx, options, choice)) });
     },
-    // A chat whose folder is gone can't be sorted (agy runs there): don't start one that is bound to fail.
-    shouldRefine: (turn, ctx) => !!turn.finalText.trim() && isSortingFor(ctx, options) && fs.existsSync(ctx.chat.cwd),
+    // A chat whose folder is gone can't be sorted (the sorter runs there): don't start one that is bound to fail.
+    shouldRefine: (turn, ctx) => !!turn.finalText.trim() && isSortingFor(ctx, options) && !!sorterFor(ctx, options) && fs.existsSync(ctx.chat.cwd),
     refine(turn, ctx, shown, signal) {
       const chatId = ctx.chat.chatId;
       // Taken now, not when the queue gets to it: onTurnEnd closes the turn's session if it's still waiting.
-      const prepared = takeWarm(chatId, turn.turnId);
+      const warmed = takeWarm(chatId, turn.turnId);
       const isUrgent = liveTurns.get(chatId)?.delete(turn.turnId) ?? false;
-      return queue.add(chatId, isUrgent, () => sortTurn(turn, ctx, shown.summary, options, signal, prepared));
+      return queue.add(chatId, isUrgent, () => sortTurn(turn, ctx, shown.summary, options, signal, warmed));
     },
     /** A turn that wasn't sorted (empty reply, sorting turned off mid-turn) leaves its session unused. */
     onTurnEnd(turn, ctx) {
       liveTurns.get(ctx.chat.chatId)?.delete(turn.turnId);
-      takeWarm(ctx.chat.chatId, turn.turnId)?.session.close();
+      takeWarm(ctx.chat.chatId, turn.turnId)?.prepared.session.close();
     },
   });
 }
@@ -100,16 +120,29 @@ function isSortingFor(ctx: ProcessorContext, options: SortRepliesOptions) {
   return ctx.chat.kind === 'chat' && (options.isEnabled?.() ?? true);
 }
 
-function sessionOptions(ctx: ProcessorContext, options: SortRepliesOptions): SessionOptions {
-  return { cwd: ctx.chat.cwd, effort: options.effort ?? DEFAULT_EFFORT, env: options.env ?? process.env };
+/** The chat's own agent at the moment (during a usage-limit switch, the one it switched to), unless Settings name another. */
+function sorterFor(ctx: ProcessorContext, options: SortRepliesOptions): SorterChoice | undefined {
+  return chooseSorter(options.adapters, ctx.chat.agent, options.preference?.());
+}
+
+function sessionOptions(ctx: ProcessorContext, options: SortRepliesOptions, choice: SorterChoice): SessionOptions {
+  return {
+    cwd: ctx.chat.cwd, model: choice.model, effort: options.effort ?? DEFAULT_EFFORT, env: options.env ?? process.env,
+    // outDir: where a turn too long to inline is saved for the sorter to read.
+    job: { systemPrompt: SORTER_SYSTEM_PROMPT, readDirs: [ctx.outDir] },
+    apiKey: options.apiKey, executable: options.executable,
+  };
 }
 
 /** Nothing when sorting was turned off while this turn waited its turn. */
-async function sortTurn(turn: TurnSummary, ctx: ProcessorContext, fallbackSummary: string, options: SortRepliesOptions, signal: AbortSignal, prepared?: PreparedSession): Promise<StructureResult | undefined> {
+async function sortTurn(turn: TurnSummary, ctx: ProcessorContext, fallbackSummary: string, options: SortRepliesOptions, signal: AbortSignal, warmed?: WarmSorter): Promise<StructureResult | undefined> {
   if (!(options.isEnabled?.() ?? true) || signal.aborted) {
-    prepared?.session.close();
+    warmed?.prepared.session.close();
     return undefined;
   }
+  // The warm session was started for this turn with the choice of that moment; without one, choose now.
+  const choice = warmed?.choice ?? sorterFor(ctx, options);
+  if (!choice) return undefined;
   const { chatId } = ctx.chat;
   const openFile = path.join(ctx.outDir, `${chatId}.open.json`);
   const stored = readOpenItems(openFile);
@@ -121,9 +154,17 @@ async function sortTurn(turn: TurnSummary, ctx: ProcessorContext, fallbackSummar
     transcript, openItems: labelled,
     saveFullTranscript: (text) => writeFile(path.join(ctx.outDir, `${chatId}-${turn.turnId}.md`), text),
   });
-  const answer = await runOnce(options.adapter, {
-    ...sessionOptions(ctx, options), prompt, signal, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  const run = (c: SorterChoice, prepared?: PreparedSession) => runOnce(c.adapter, {
+    ...sessionOptions(ctx, options, c), prompt, signal, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   }, prepared);
+  let answer: string;
+  try {
+    answer = await run(choice, warmed?.prepared);
+  } catch (e) {
+    // The cheap model we picked isn't available to this account (e.g. a plan without it): sort on the agent's default.
+    if (!choice.isDefaultModel || !choice.model || signal.aborted || !MODEL_ERROR.test((e as Error).message)) throw e;
+    answer = await run({ ...choice, model: undefined, isDefaultModel: false });
+  }
   const result = parseSortReply(answer, {
     transcript: transcript.fullEntries.join('\n\n'), files: turn.files, fallbackSummary,
     openItemRefs: new Map(labelled.map((o) => [o.label, o.ref])),

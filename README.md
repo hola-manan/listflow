@@ -17,17 +17,18 @@ that goes in or out is yours to process. What it shows and why: `docs/spec.md`.
 │ ├─ capture proxy per chat ──► api.anthropic.com (raw traffic,     │
 │ │    processed history, 1-hour cache)                             │
 │ ├─ src/processors/ YOUR logic: structure replies, tokens, memory  │
-│ └─ src/categorize/ sorts finished replies with agy (always)        │
+│ └─ src/categorize/ sorts finished replies with the chat's agent    │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
 ## Run it
 
-You need Node 20+ and git. For Side Ask on Antigravity, sorted replies and
-switching to Antigravity when Claude hits its limit, have the Antigravity CLI
-(`agy`) on your PATH and signed in when the app starts. Without it, Side Ask
-runs on a read-only fork of the Claude session instead, replies stay as a plain
-split list, and a chat that hits Claude's limit just stops with the error.
+You need Node 20+ and git. Replies are sorted by the chat's own agent, so
+Claude Code alone is enough. For Side Ask on Antigravity and switching to
+Antigravity when Claude hits its limit, have the Antigravity CLI (`agy`) on
+your PATH and signed in when the app starts. Without it, Side Ask runs on a
+read-only fork of the Claude session instead, and a chat that hits Claude's
+limit just stops with the error.
 To use an agy that isn't on your PATH, set `WEFT_AGY_COMMAND` to its path
 (or a JSON array, such as `["node", "test/fake-agy.mjs"]` for the test fake).
 
@@ -64,12 +65,12 @@ npm run test:app     # drives the real app window (Linux: prefix with xvfb-run -
 | **Window** | No title bar or menu bar. Drag the window by the empty part of the tab strip. On Windows and Linux the system's own minimize / maximize / close (with Windows 11 snap layouts) sit in the top-right corner in the app's colors; macOS keeps its usual title bar. |
 | **Tabs** | Several chats run at once. Files open as read-only, highlighted tabs; Markdown files open as a rendered preview, with a Source switch, and links to other files in the folder open them in a tab. A coral dot means a chat is waiting for you. |
 | **Files** | The switch at the top of the left rail shows the connected folder as a tree: expand and collapse folders, click a file to open it. It refreshes when a turn ends, or with ↻. Files matching the folder's ignore patterns aren't shown. |
-| **Sorted replies** | When a turn ends, its reply shows straight away as a split list. Antigravity then reads the whole turn (prompt, notes between steps, tool calls, their results, final reply) and the reply switches to categories: **Needs you**, **What it built**, **Findings** (discoveries folded), **What's next**, **Bugs & fixes** (its own fixed mistakes folded to a count). Each item quotes the turn; a quote not found word for word is labelled. **See original reply** is always at the bottom. Every reply is sorted whenever agy is installed; replies that finished unsorted (or whose sort failed) are sorted when you open their chat. Sorting sends each turn to Google. |
+| **Sorted replies** | When a turn ends, its reply shows straight away as a split list. The chat's own agent then reads the whole turn (prompt, notes between steps, tool calls, their results, final reply) on a cheap model at low effort (Haiku for Claude Code, Gemini 4 Hydrogen (low) for Antigravity; ⚙ Settings can pick another agent or model), and the reply switches to categories: **Needs you**, **What it built**, **Findings** (discoveries folded), **What's next**, **Bugs & fixes** (its own fixed mistakes folded to a count). Each item quotes the turn; a quote not found word for word is labelled. **See original reply** is always at the bottom. Every reply is sorted; replies that finished unsorted (or whose sort failed) are sorted when you open their chat. Sorting sends each turn to the sorting agent's vendor (Anthropic for Claude Code, Google for Antigravity). |
 | **Importance sliders** | One per category in every reply, 1–5. They apply forward only: moving one changes that reply, and the value becomes the default for replies after it; earlier replies keep theirs. The whole-chat view shows and sets the current defaults. Items without a score always show. |
 | **Whole chat** | Switch at the top of a chat: everything built and found so far, plus the questions and next steps no later turn has settled. |
 | **Agents** | Pick Claude Code or Antigravity per chat in the composer's agent menu. The new agent gets the chat so far as a transcript; going back to one the chat ran on before resumes its own session, model and permissions, and it gets only what happened while it was away. |
 | **Switch at Claude's limit** | When Claude Code stops at its usage limit, a rate limit (after Claude Code's own retries) or out of credits, the chat moves to Antigravity with the chat so far and your cut-off request runs again there. A note in the chat says why and when Claude's limit resets. While Claude is known to be at its limit, other chats start on Antigravity without trying Claude first. Your first message after the reset time moves the chat back to Claude. Both are on by default and can be turned off in ⚙ Settings (`autoSwitchToAgy`, `switchBackToClaude` in `settings.json`). Moving sends the chat to Google. |
-| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, then the items Antigravity sorted from the reply that score 4 or 5; Bugs & fixes and narration left out) instead of every message, tool call and tool result. Your next message waits until the last replies are sorted. The cutoff is set per category in ⚙ Settings. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
+| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, then the items sorted from the reply that score 4 or 5; Bugs & fixes and narration left out) instead of every message, tool call and tool result. Your next message waits until the last replies are sorted. The cutoff is set per category in ⚙ Settings. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
 | **Composer** | Attach files from the connected folder, pick agent, model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. While a reply runs, Enter (or Queue) queues your message; queued messages show under the reply and go out together when it ends, once its reply is sorted (see Processed history, and `docs/spec.md` section 4). New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
 | **Permission card** | In Read + Edit, Ask before shell or Read-only mode, when Claude wants to run a command or edit a file, you get Allow / Always allow / Deny, right in the chat. |
 | **Question and plan cards** | When Claude asks mid-task (`AskUserQuestion`), pick an option, type your own, or Skip; your answer goes back to Claude. When it asks to approve a plan (`ExitPlanMode`), read the plan, then Approve or Keep planning with feedback. Only you answer these, in every permission mode. |
@@ -127,13 +128,15 @@ without scores. `src/processors/examples.ts` has `exampleStructurer`, which
 scores items by diff size.
 
 Included and on: `redact-secrets`, `auto-approve-reads`, `token-ledger` (CSV per
-API call and per turn) and `chat-export` (a Markdown transcript per chat). With
-`agy` installed: `sort-replies` (`src/categorize/`), which sorts every
-main-chat reply and keeps each chat's open items in
-`processors/sort-replies/<chatId>.open.json`. It starts its `agy` when Claude's
-turn begins, so agy's start-up (about 8 s) overlaps Claude's work instead of
-delaying the sort. Nothing from the turn is sent until it ends. Each waiting
-agy holds about 140 MB of memory while Claude works.
+API call and per turn) and `chat-export` (a Markdown transcript per chat). Also
+`sort-replies` (`src/categorize/`), which sorts every main-chat reply with the
+chat's own agent (or the one picked in ⚙ Settings) and keeps each chat's open
+items in `processors/sort-replies/<chatId>.open.json`. It starts the sorting
+agent when the turn begins, so its start-up overlaps the chat's work instead
+of delaying the sort. Nothing from the turn is sent until it ends. Each waiting
+sorter holds about 100-150 MB of memory while the chat works. Claude Code sorts
+in a lean read-only session: only Read and Grep, no CLAUDE.md, hooks or MCP
+servers, and nothing saved to `~/.claude/projects`.
 
 ## Where data goes
 
@@ -187,7 +190,7 @@ Limits: the server URL comes from an environment variable or the user's own `set
 `src/adapters/antigravity.ts` runs `agy --input-format stream-json
 --output-format stream-json -p ""`: one process per chat or side thread, one
 turn per stdin line, so follow-ups keep the conversation. It runs Side Ask, the
-reply sorter, and main chats (picked by hand, or after Claude's limit). agy
+reply sorter for its own chats, and main chats (picked by hand, or after Claude's limit). agy
 can't fork a Claude session, so the engine sends the main chat as a transcript
 (`src/core/side-context.ts` for Side Ask, `src/core/handoff.ts` when a chat
 moves to another agent). The transcript goes through your processors'
@@ -265,7 +268,7 @@ prompt, reply, tool call and tool result. Weft sends what matters instead.
   the raw history while they're sorted. Stop cancels the waiting message and
   puts it back in the composer, with any messages queued after it, in the
   order you wrote them.
-- **A turn that can't be sorted** (Antigravity isn't installed, sorting is
+- **A turn that can't be sorted** (no agent can sort, sorting is
   off for the organization, the reply was empty, or both tries failed) goes as
   your message and Claude's final reply, without a work log.
 - Entries made before 2026-12-15 (the answer and a work log) are replaced by

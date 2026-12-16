@@ -55,6 +55,18 @@ export interface AgentStartOptions {
    * Left out: no check. Set by the enterprise layer (src/enterprise) for its command policy.
    */
   checkCommand?: (command: string) => CommandCheck;
+  /**
+   * A small background job (sorting a reply), not a coding chat. Agents that can: use `systemPrompt` instead of
+   * their own coding instructions, offer only tools that read files, load no hooks, MCP servers or project settings
+   * (CLAUDE.md), and keep no session on disk. Set readOnly too: an agent that can't do all of this still runs read-only.
+   */
+  job?: AgentJob;
+}
+
+export interface AgentJob {
+  systemPrompt: string;
+  /** Folders the job may read besides cwd (e.g. where a long input was saved). */
+  readDirs?: string[];
 }
 
 export interface CommandCheck { allow: boolean; reason?: string }
@@ -81,5 +93,12 @@ export interface AgentAdapter {
   label: string;
   capabilities: AgentCapabilities;
   models(): AgentModel[];
+  /**
+   * Cheap, quick models that are good enough for small background jobs (sorting replies), the default first.
+   * Left out or empty: jobs run on the agent's own default model.
+   */
+  lightModels?: AgentModel[];
+  /** Whose servers a turn goes to when this agent handles it (shown when a turn would go somewhere new). */
+  vendor?: string;
   start(opts: AgentStartOptions, sink: AgentSink): AgentSession;
 }

@@ -110,7 +110,7 @@ const HISTORY_SORT_WAIT_MS = 5 * 60_000;
  * the background and the message goes with the raw history meanwhile, rather than waiting on dozens of sorts.
  */
 const MAX_SORTS_TO_WAIT_FOR = 3;
-const STOPPED_WAITING = 'Stopped before sending: Weft was waiting for Antigravity to sort the earlier replies.';
+const STOPPED_WAITING = 'Stopped before sending: Weft was waiting for the earlier replies to be sorted.';
 /** How long stop() waits for cancelled sorts to report, so an engine restart doesn't race their notes. */
 const SORT_STOP_WAIT_MS = 5_000;
 const AGENT_LIMITS_STATE = 'agent-limits';
@@ -175,7 +175,7 @@ export class Engine {
   getStore() { return this.store; }
 
   listAgents() {
-    return this.adapters.map((a) => ({ id: a.id, label: a.label, models: a.models(), capabilities: a.capabilities }));
+    return this.adapters.map((a) => ({ id: a.id, label: a.label, models: a.models(), lightModels: a.lightModels ?? [], vendor: a.vendor, capabilities: a.capabilities }));
   }
 
   /** Saved chats, newest first (main chats only). */
@@ -194,7 +194,7 @@ export class Engine {
 
   /**
    * A saved chat's info and stored events (to redraw it). Its agent resumes on the next send.
-   * Replies not sorted yet start sorting now, which sends those turns to the sorter (Google, for agy):
+   * Replies not sorted yet start sorting now, which sends those turns to the sorter (by default the chat's own agent):
    * call it only to show the chat to the user. `sorting` lists every turn id being sorted.
    */
   openChat(chatId: string): { chat: ChatInfo; events: CoreEvent[]; status: ChatStatus; sorting: string[]; queued: QueuedMessage[] } {
@@ -747,6 +747,21 @@ export class Engine {
   }
 
   /**
+   * The agent's process is gone: its turn ends as failed (so the chat isn't stuck running and the queue goes on), and
+   * the next message starts the agent again, resuming the same session.
+   */
+  private onSessionDied(rt: ChatRuntime, message: string) {
+    void rt.proxy?.close();
+    rt.session = null;
+    rt.sessionToken = null;
+    rt.proxy = null;
+    rt.starting = null;
+    // A new process counts its cost from zero.
+    rt.costOffset = rt.sessionCost;
+    if (rt.turn) this.onAgentEvent(rt, { type: 'turn.end', ok: false, resultText: message, usage: null, cumulativeCostUsd: null, durationMs: 0, numTurns: 0, raw: null });
+  }
+
+  /**
    * The main agent working (not a subagent reporting) in a main chat, on an agent that can carry on by itself.
    * The first streamed text counts, so the turn shows as running as soon as the agent starts; a limit counts, so it's
    * the turn's.
@@ -767,7 +782,11 @@ export class Engine {
       if (rt.turn) rt.turn.limit = e;
       if (e.kind === 'usage') this.rememberLimit(rt.info.agent, e);
     }
-    if (e.type !== 'turn.end') { this.emit(rt, e); return; }
+    if (e.type !== 'turn.end') {
+      this.emit(rt, e);
+      if (e.type === 'error' && e.isFatal && isCurrentSession) this.onSessionDied(rt, e.message);
+      return;
+    }
     if (rt.sideContextPending !== null) {
       if (e.ok) rt.sideContextSent = rt.sideContextPending;
       rt.sideContextPending = null;

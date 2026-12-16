@@ -3,7 +3,7 @@
  * out. One long-lived process per session, one turn per stdin line, so
  * follow-ups keep the conversation and skip agy's slow start.
  *
- * It runs main chats as well as Side Ask and the reply sorter, and takes
+ * It runs main chats as well as Side Ask and the reply sorter (for chats on agy), and takes
  * over a chat when Claude hits its usage limit (src/core/engine.ts, failover).
  *
  * agy can't ask the UI for permission live, so permissions are fixed per
@@ -125,7 +125,7 @@ class AntigravitySession implements AgentSession {
   private args() {
     const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--settings', JSON.stringify(this.permissionSettings())];
     if (this.conversationId) args.push('--conversation', this.conversationId);
-    if (this.model) args.push('--model', this.model);
+    if (this.model) args.push(`--model=${this.model}`);
     if (this.effort) args.push('--effort', this.effort);
     // With a command check, Full access runs as Auto-edit: deny rules may not hold once permissions are skipped.
     const mode = this.opts.checkCommand && this.permissionMode === 'bypassPermissions' ? 'acceptEdits' : this.permissionMode;
@@ -305,6 +305,14 @@ export function createAntigravityAdapter(command: string[] = ['agy']): AgentAdap
     label: 'Antigravity',
     capabilities: { captureProxy: false, livePermissions: false, fork: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     models: () => [], // agy picks its default model; `agy models` lists the others
+    // Google's model list (antigravity.google/docs/models, Dec 2026): Hydrogen is on every plan and is the one for
+    // quick tasks; the Flash models are on Enterprise plans only, and not listed until their `agy models` id is known.
+    // agy takes an id from `agy models`: agy 1.5.32 turns the bare name "Gemini 4 Hydrogen" down ("invalid model
+    // selection") and lists only per-effort variants. The id's "-low" matches the sorter's effort (sort-replies.ts).
+    lightModels: [
+      { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen', note: 'Quick tasks, every plan' },
+    ],
+    vendor: 'Google',
     start: (opts, sink) => new AntigravitySession(opts, command, sink),
   };
 }

@@ -38,7 +38,7 @@ export interface ClaudeCodeImportOptions {
   tempDir: string;
   /** Permission mode imported chats resume in. */
   permissionMode: PermissionMode;
-  /** Whether replies can be sorted now (agy installed, and allowed). */
+  /** Whether replies can be sorted now (with the enterprise layer on, the license must include it). */
   canSort: () => boolean;
   onProgress: (progress: ImportProgress) => void;
   /** Keeping up after the import: the clock and the timings, which tests shorten. */

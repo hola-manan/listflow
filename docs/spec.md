@@ -15,7 +15,9 @@ These cards appear the moment Claude asks, and the tab shows a dot while one is 
 
 ## 2. Sorted replies
 
-When a turn finishes, the reply appears straight away, split as before. Antigravity (`agy`) then reads the **whole turn** and the reply switches to the sorted view (usually 30–40 s later). The whole turn means the prompt, Claude's notes between steps, its tool calls, their results (errors in full, successful output shortened) and the final reply.
+When a turn finishes, the reply appears straight away, split as before. The sorter then reads the **whole turn** and the reply switches to the sorted view (usually 30–40 s later). The whole turn means the prompt, Claude's notes between steps, its tool calls, their results (errors in full, successful output shortened) and the final reply.
+
+The sorter is the chat's own agent (decided 2026-12-15; it used to be Antigravity for every chat), so a user with only Claude Code gets sorted replies. It runs on a cheap model at low effort: Haiku for Claude Code, Gemini 4 Hydrogen (low, `gemini-4-hydrogen-low`) for Antigravity (Google's Flash models are for Enterprise plans only). If the account can't use that model, the sort is retried once on the agent's own default model. In ⚙ Settings, "Sort replies with" picks one agent for every chat and a model for each agent; left alone, each chat uses its own agent and the cheap model. The sorter is read-only for every agent. Claude Code sorts in a lean session: only Read and Grep, a short system prompt instead of Claude Code's own, no CLAUDE.md, hooks or MCP servers, and nothing saved where Weft imports chats from.
 
 Every reply is sorted; there is no switch and no per-reply "sort this" button. A reply that isn't sorted (it finished before sorting existed, or its sort failed or was cut off) is sorted when its chat is opened:
 
@@ -39,18 +41,18 @@ Listed items show their title; click to see the quote.
 
 Narration ("Let me read X…") is left out. Nothing is lost: **See original reply** at the bottom of every reply shows Claude's text exactly as it came back.
 
-### Rules for Antigravity's output
+### Rules for the sorter's output
 
-- Each item carries a **quote copied exactly from the turn**. Weft checks every quote against the transcript; a quote that isn't found is labelled "Antigravity's wording".
-- Titles are Antigravity's short labels (at most ~10 words).
+- Each item carries a **quote copied exactly from the turn**. Weft checks every quote against the transcript; a quote that isn't found is labelled as the sorter's wording.
+- Titles are the sorter's short labels (at most ~10 words).
 - Importance runs 1–5.
-- The output is JSON and is checked before display. If agy is missing, fails or returns something invalid, the reply stays in the plain split view with a short note.
+- The output is JSON and is checked before display. If no agent can sort, the sort fails or returns something invalid, the reply stays in the plain split view with a short note.
 
 ### Two views
 
 - **Replies**: each reply sorted on its own.
 - **Whole chat**: a running roll-up made of:
-  - **Still open**: Needs you and What's next items that a later turn hasn't settled. Antigravity gets the open items with each turn and says which ones the turn resolved.
+  - **Still open**: Needs you and What's next items that a later turn hasn't settled. The sorter gets the open items with each turn and says which ones the turn resolved.
   - **Built so far**, Findings, and Bugs & fixes, all across turns.
 
 ### Filtering
@@ -63,7 +65,7 @@ Narration ("Let me read X…") is left out. Nothing is lost: **See original repl
 
 ### Privacy
 
-Sorting sends every finished turn to Google, including file contents and command output Claude saw. It is always on when `agy` is installed (decided 2026-12-13; it used to be opt-in). Opening an older chat sends its unsorted turns too (see the limits above). The sorter connects to Google (signs in and opens a conversation) as each turn begins, so it is ready when the turn ends; nothing from the turn is sent until then, and turns that end up unsorted send nothing. Secrets in the prompt and the tool output are masked only by a simple pattern match. Deleting a chat deletes the sorter's files for it.
+Sorting sends every finished turn to the sorting agent's vendor (Anthropic for Claude Code, Google for Antigravity), including file contents and command output the agent saw. It is always on (decided 2026-12-13; it used to be opt-in). Opening an older chat sends its unsorted turns too (see the limits above). The sorter starts (and, for agy, signs in and opens a conversation) as each turn begins, so it is ready when the turn ends; nothing from the turn is sent until then, and turns that end up unsorted send nothing. Secrets in the prompt and the tool output are masked only by a simple pattern match. Deleting a chat deletes the sorter's files for it.
 
 ## 3. Bringing in your Claude Code chats (decided 2026-12-13)
 
@@ -73,7 +75,7 @@ Weft can show the chats you had with Claude Code before (or beside) Weft, not on
 - **What a chat looks like:** each prompt you typed (or slash command you ran) starts a turn; Claude's notes, tool calls and their results, and its final reply follow, as in a Weft chat. System messages, command output, compaction summaries and subagent work are left out. A background-task notice isn't a turn of its own: what Claude does after it joins the turn in progress. Prompts Claude never answered are left out.
 - **Title and folder:** the title you gave the chat in Claude Code (`/rename`), else Claude Code's own title, else the first prompt; its folder, and its dates. They appear in Recent lists.
 - **Keep going:** sending a message in an imported chat resumes that Claude Code session in its folder, as `claude --resume` would. New imported chats get the default permission level (Full access).
-- **Sorting:** you choose when accepting: sort every reply now, or leave them to be sorted as each chat is opened (as older replies are). Sorting everything sends every imported turn to Google (see Privacy). Replies of one chat are sorted in order (each one needs the open items before it); different chats sort side by side, up to four replies at a time. A reply you just got in a live chat never waits for imported ones: older replies use at most three of the four places. Opening an imported chat that is still waiting sorts all its replies first, in order. If sorting is turned off meanwhile (organization license), the rest waits ("Sorting paused") and carries on at a later start once it's back; nothing counts as failed. Progress shows in the left rail; quitting pauses it and the next start carries on.
+- **Sorting:** you choose when accepting: sort every reply now, or leave them to be sorted as each chat is opened (as older replies are). Sorting everything sends every imported turn to the sorting agent's vendor (see Privacy). Replies of one chat are sorted in order (each one needs the open items before it); different chats sort side by side, up to four replies at a time. A reply you just got in a live chat never waits for imported ones: older replies use at most three of the four places. Opening an imported chat that is still waiting sorts all its replies first, in order. If sorting is turned off meanwhile (organization license), the rest waits ("Sorting paused") and carries on at a later start once it's back; nothing counts as failed. Progress shows in the left rail; quitting pauses it and the next start carries on.
 - **Once:** after you import or decline, Weft doesn't ask again. Closing the question without answering asks again at the next start. Chats imported and then deleted in Weft aren't brought back.
 - **Kept up to date (decided 2026-12-15):** after you import, Weft keeps up with Claude Code for as long as it runs. A chat you start later in Claude Code (the terminal or the editor) appears in Recent lists by itself, and a chat Weft has (imported, or started in Weft) gets the turns you had with it in Claude Code since, at the end, at their own times; an open chat redraws with them. Turns Weft ran itself aren't added twice (they're known by Claude's message ids). A turn still going on in Claude Code waits until it's finished: until its file has been quiet for 30 seconds and its last step is Claude's answer, not a tool call (after 10 quiet minutes it comes in as it is). Turns found this way aren't sorted right away, however many there are: they're sorted when you open the chat, the newest 20 first, as for any older reply. Weft notices a change to Claude Code's folder at once and also looks the folder over every two minutes (only files whose size or time changed are read). Deleted chats stay deleted, and a chat that moved to another agent isn't brought in again from its Claude Code session. A chat that's working in Weft gets the turns once it's free; its open agent session is closed then, so the next message resumes the session with those turns in it. After declining, nothing is kept up.
 
@@ -81,6 +83,7 @@ Weft can show the chats you had with Claude Code before (or beside) Weft, not on
 
 - **Claude carrying on by itself:** when a background task Claude started (a subagent, a background command) finishes after its reply, Claude Code goes on working with no message from you. In Weft that work is a turn of its own: the chat shows as running, a line says Claude carried on by itself, and its reply is sorted like any other. (Imported chats differ: there, what Claude did after a background-task notice joins the turn before it; see section 3.)
 - **Queued, not mid-work:** a message you send while a reply is running (yours, or one Claude started by itself) waits in a queue, shown under the reply, each with a way to take it back. When the reply ends (finished, stopped or failed), everything queued goes out together as your next message. A message never reaches Claude in the middle of its work.
+- **If the agent crashes:** the reply ends as failed and the queue goes out as usual; the next message starts the agent again and carries on the same session. A sorter that crashes fails its sort at once, so a message waiting for it isn't held.
 - **Not kept:** the queue lives only while the chat is open. Closing the chat's tab puts queued messages back in its message box; quitting the app drops them.
 - **Side Ask** answers one question at a time and doesn't queue.
 

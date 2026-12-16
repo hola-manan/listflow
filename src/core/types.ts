@@ -201,7 +201,8 @@ export type AgentEvent =
   | { type: 'tool.call'; toolUseId: string; name: string; input: unknown; subagent: boolean }
   | { type: 'tool.result'; toolUseId: string; content: unknown; isError: boolean; subagent: boolean }
   | { type: 'turn.end'; ok: boolean; resultText: string; usage: TokenUsage | null; cumulativeCostUsd: number | null; durationMs: number; numTurns: number; raw: unknown }
-  | { type: 'error'; message: string; where: string }
+  /** `isFatal`: the agent's process is gone, so no turn.end will follow. */
+  | { type: 'error'; message: string; where: string; isFatal?: boolean }
   /** The agent can't go on because of a usage or rate limit (or credits). Sent before the turn's turn.end. */
   | { type: 'agent.limit'; kind: AgentLimitKind; message: string; resetsAt?: string }
   | { type: 'agent.other'; agentType: string; raw: unknown };

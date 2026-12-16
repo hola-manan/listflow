@@ -40,13 +40,13 @@ const REPLY = [
   'Want me to add the audit event to the admin dashboard too?',
 ].join('\n');
 
-const settings = { hasApiKey: false, userName: 'Maya Lin', captureTraffic: true, processedHistory: true, cacheOneHour: true, historyMinImportance: { needs_you: 4, built: 4, findings: 4, next: 4 } };
+const settings = { hasApiKey: false, userName: 'Maya Lin', captureTraffic: true, processedHistory: true, cacheOneHour: true, historyMinImportance: { needs_you: 4, built: 4, findings: 4, next: 4 }, sortWith: {} };
 const QUESTION = { question: 'Which token store should rotation use?', header: 'Store', multiSelect: false, options: [
   { label: 'Postgres', description: 'Keep sessions in the existing sessions table' },
   { label: 'Redis', description: 'Faster lookups; needs a new dependency', preview: 'SET refresh:<jti> <family> EX 2592000' },
 ] };
 
-/** What Antigravity might return for REPLY (already checked, as the engine would emit it). */
+/** What the sorter might return for REPLY (already checked, as the engine would emit it). */
 function sortedReply(turnId, files, previousTurnId) {
   const f = (path) => files.find((x) => x.path === path);
   const item = (id, category, title, description, importance, extra = {}) => ({ id, category, title, description, scores: { importance }, isVerbatim: true, ...extra });
@@ -151,7 +151,8 @@ export function installMock() {
     async getAppState() {
       return {
         settings: { ...settings }, project, recentRepos: [{ url: project.git.url, provider: 'github', branch: 'main', name: 'you/acme-api' }, { url: 'https://github.com/you/worker-pool.git', provider: 'github', branch: 'feat/ws-lock', name: 'you/worker-pool' }],
-        agents: [{ id: 'claude', label: 'Claude Code', models: [{ id: 'opus', label: 'Opus', note: 'Most capable' }, { id: 'sonnet', label: 'Sonnet', note: 'Fast and capable' }, { id: 'haiku', label: 'Haiku', note: 'Fastest' }], capabilities: { efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } }, { id: 'antigravity', label: 'Antigravity', models: [], capabilities: { efforts: ['low', 'medium', 'high'] } }],
+        agents: [{ id: 'claude', label: 'Claude Code', models: [{ id: 'opus', label: 'Opus', note: 'Most capable' }, { id: 'sonnet', label: 'Sonnet', note: 'Fast and capable' }, { id: 'haiku', label: 'Haiku', note: 'Fastest' }], lightModels: [{ id: 'haiku', label: 'Haiku', note: 'Fastest and cheapest' }], vendor: 'Anthropic', capabilities: { efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } }, { id: 'antigravity', label: 'Antigravity', models: [], lightModels: [{ id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen', note: 'Quick tasks, every plan' }], vendor: 'Google', capabilities: { efforts: ['low', 'medium', 'high'] } }],
+        sorters: { claude: { agent: 'claude', label: 'Claude Code', vendor: 'Anthropic', model: 'haiku', modelLabel: 'Haiku', isDefaultModel: true }, antigravity: { agent: 'antigravity', label: 'Antigravity', vendor: 'Google', model: 'gemini-4-hydrogen-low', modelLabel: 'Gemini 4 Hydrogen', isDefaultModel: true } },
         chats: Object.values(chats).filter((c) => c.kind === 'chat'),
       };
     },

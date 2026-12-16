@@ -1,6 +1,8 @@
 // End-to-end test with a fake Anthropic API: real Agent SDK + Claude Code
 // runtime + per-chat capture proxies + processors. Side Ask and reply sorting
-// run on a fake Antigravity CLI (fake-agy.mjs). No API key or network.
+// run on a fake Antigravity CLI (fake-agy.mjs): the sorter is set to Antigravity, as
+// a user can in Settings (sorting with Claude Code is tested in sort-with-claude.e2e.mjs).
+// No API key or network.
 //   npm test          (VERBOSE=1 for event logs)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,7 +30,7 @@ const overeager = { name: 'overeager', onToolRequest: ({ toolName }) => (['AskUs
 let isSortingOn = true;
 /** Processed history waits for earlier replies to be sorted before a message goes; off where a test needs a reply left unsorted. */
 let isHistoryOn = true;
-const processorsFor = () => [overeager, ...createProcessors({ sortReplies: { adapter: fakeAgyAdapter, isEnabled: () => isSortingOn, env: { ...process.env, FAKE_AGY_LOG: sortLog } } })];
+const processorsFor = () => [overeager, ...createProcessors({ sortReplies: { adapters, preference: () => ({ agent: fakeAgyAdapter.id }), isEnabled: () => isSortingOn, env: { ...process.env, FAKE_AGY_LOG: sortLog } } })];
 const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const PLAN_FEEDBACK = 'Use fewer steps';
 const approvePlansIn = new Set();
@@ -386,6 +388,8 @@ check('opening a chat sorts its older unsorted replies, oldest first, once', () 
   assert([...backfillSorted.values()].every((r) => r.isSorted && r.items.length > 0));
 });
 check('sorter ran read-only', () => assert(readJsonl(sortLog).filter((e) => e.args).every((r) => r.args[r.args.indexOf('--settings') + 1].includes('write_file(*)'))));
+check('the Antigravity sorter runs on its cheap model at low effort', () => assert(readJsonl(sortLog).filter((e) => e.args).every((r) =>
+  r.args.includes('--model=gemini-4-hydrogen-low') && r.args[r.args.indexOf('--effort') + 1] === 'low')));
 check('side chats are not sorted', () => assert(!readJsonl(sortLog).some((e) => e.prompt?.includes('Side question'))));
 check('after a restart the sorter still knows the open items, and settles them', () => {
   const p = readJsonl(sortLog).filter((e) => e.prompt?.includes('And one more thing')).at(-1)?.prompt ?? '';

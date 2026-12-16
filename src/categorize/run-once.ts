@@ -1,18 +1,25 @@
 /**
  * Ask an agent one question and get its final answer as text. Runs a fresh,
- * read-only session through the agent's adapter (for agy: its deny rules,
- * start-race retry and process cleanup), then closes it.
+ * read-only job session through the agent's adapter (for Claude Code: only
+ * reading tools and no saved session; for agy: its deny rules, start-race
+ * retry and process cleanup), then closes it.
  *
  * The session can be started ahead of time with prepareSession(), so the
  * agent's start-up happens before the question is ready (sort-replies starts
  * one when Claude's turn begins).
  */
-import type { AgentAdapter, AgentSession, AgentSink, AgentStartOptions, Effort } from '../core/index.js';
+import type { AgentAdapter, AgentEvent, AgentJob, AgentSession, AgentSink, AgentStartOptions, Effort } from '../core/index.js';
 
 export interface SessionOptions {
   cwd: string;
+  /** Undefined: the agent's default model. */
+  model?: string;
   effort?: Effort;
   env: Record<string, string | undefined>;
+  job: AgentJob;
+  /** For Claude Code: the API key Weft has (otherwise its own sign-in), and another claude executable. */
+  apiKey?: string;
+  executable?: string;
 }
 
 export interface RunOnceOptions extends SessionOptions {
@@ -31,15 +38,21 @@ export interface PreparedSession {
 /** Starts the session (and, where the adapter can, its process) now. Close it if it ends up unused. */
 export function prepareSession(adapter: AgentAdapter, options: SessionOptions): PreparedSession {
   let target: AgentSink | null = null;
+  // A process that dies before the question is ready says so only once: keep that for runOnce.
+  const early: AgentEvent[] = [];
   const session = adapter.start(startOptions(options), {
-    emit: (e) => target?.emit(e),
+    emit: (e) => {
+      if (target) target.emit(e);
+      else if (e.type === 'error' && e.isFatal) early.push(e);
+    },
     askPermission: async (req) => (target ? target.askPermission(req) : { decision: 'deny' }),
   });
   session.warm?.();
-  return { session, attach: (sink) => { target = sink; } };
+  // Replayed after runOnce has finished setting up (its timer and session exist by then).
+  return { session, attach: (sink) => { target = sink; queueMicrotask(() => early.splice(0).forEach((e) => sink.emit(e))); } };
 }
 
-/** `prepared` must have been started with the same cwd, effort and env as `options`; without it a session starts now. */
+/** `prepared` must have been started with the same session options as `options`; without it a session starts now. */
 export function runOnce(adapter: AgentAdapter, options: RunOnceOptions, prepared?: PreparedSession): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     if (options.signal?.aborted) {
@@ -57,6 +70,8 @@ export function runOnce(adapter: AgentAdapter, options: RunOnceOptions, prepared
     const sink: AgentSink = {
       emit(e) {
         if (e.type === 'error') lastError = e.message;
+        // No turn.end comes after this: fail now rather than at the timeout.
+        if (e.type === 'error' && e.isFatal) return finish(() => reject(new Error(e.message)));
         if (e.type !== 'turn.end') return;
         if (e.ok) finish(() => resolve(e.resultText));
         else finish(() => reject(new Error(e.resultText || lastError || `${adapter.label} failed.`)));
@@ -77,6 +92,6 @@ export function runOnce(adapter: AgentAdapter, options: RunOnceOptions, prepared
   });
 }
 
-function startOptions({ cwd, effort, env }: SessionOptions): AgentStartOptions {
-  return { cwd, permissionMode: 'default', readOnly: true, effort, env };
+function startOptions({ cwd, model, effort, env, job, apiKey, executable }: SessionOptions): AgentStartOptions {
+  return { cwd, model, permissionMode: 'default', readOnly: true, effort, env, job, apiKey, executable };
 }

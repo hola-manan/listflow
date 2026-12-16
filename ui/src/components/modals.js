@@ -3,6 +3,7 @@ import { html, Icon, cx, useState, useEffect, useLayoutEffect, useRef, fmtSize, 
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
 import { ShortcutsModal } from './shortcuts-modal.js';
 import { CATEGORIES, MIN_IMPORTANCE, MAX_IMPORTANCE } from '../categories.js';
+import { SortingSection, smallSelectCls } from './sorting-section.js';
 
 const IMPORTANCE_LEVELS = Array.from({ length: MAX_IMPORTANCE - MIN_IMPORTANCE + 1 }, (_, i) => MIN_IMPORTANCE + i);
 
@@ -214,6 +215,9 @@ function SettingsModal() {
   // The app fills in every category Claude can get, with its default (the rule lives in the core: processed-history.ts).
   const [historyMin, setHistoryMin] = useState(() => ({ ...s.historyMinImportance }));
   const hasAgy = S.app.agents.some((a) => a.id === 'antigravity');
+  // '' = each chat's own agent; per agent, '' = its cheap default model.
+  const [sortAgent, setSortAgent] = useState(s.sortWith?.agent ?? '');
+  const [sortModels, setSortModels] = useState(() => Object.fromEntries(S.app.agents.map((a) => [a.id, s.sortWith?.models?.[a.id] ?? ''])));
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
@@ -222,6 +226,7 @@ function SettingsModal() {
         userName: name, ...(key ? { apiKey: key } : {}), ...(capture !== s.captureTraffic ? { captureTraffic: capture } : {}),
         autoSwitchToAgy: autoSwitch, switchBackToClaude: switchBack, processedHistory: processed, cacheOneHour: oneHour,
         historyMinImportance: historyMin,
+        sortWith: { ...(sortAgent ? { agent: sortAgent } : {}), models: Object.fromEntries(Object.entries(sortModels).filter(([, m]) => m)) },
       });
       await refreshApp(); close();
       const restarted = r?.restarted ?? (key || capture !== s.captureTraffic);
@@ -232,7 +237,7 @@ function SettingsModal() {
   };
   const removeKey = async () => { await window.claude.saveSettings({ apiKey: '' }); await refreshApp(); await resortOpenChats(); };
   return html`
-  <${Modal} icon="tune" title="Settings" sub="Sign-in, history, traffic recording and agent switching"
+  <${Modal} icon="tune" title="Settings" sub="Sign-in, history, sorting, traffic recording and agent switching"
     footer=${html`<${Cancel} /><${Primary} icon="check" label="Save" onClick=${save} busy=${busy} />`}>
     <${Field} label="Your name"><input type="text" value=${name} onInput=${(e) => setName(e.currentTarget.value)} placeholder="Shown on the user card" class=${inputCls.replace('font-mono text-mono-md', 'font-body text-body-md')} /><//>
     <${Field} label="Anthropic API key">
@@ -247,7 +252,7 @@ function SettingsModal() {
       </span>
     </label>
     <${Check} checked=${processed} onChange=${setProcessed} title="Send Claude processed history"
-      sub="Each earlier turn goes to Claude as what you asked plus the important items Antigravity sorted from the reply, instead of every message and tool result. Bugs & fixes and narration are left out. Your next message waits until the last replies are sorted. A reply in progress is never changed. Turn off to send the full history." />
+      sub="Each earlier turn goes to Claude as what you asked plus the important items sorted from the reply, instead of every message and tool result. Bugs & fixes and narration are left out. Your next message waits until the last replies are sorted. A reply in progress is never changed. Turn off to send the full history." />
     <div class=${cx('flex flex-col gap-1.5 pl-7', !processed && 'opacity-50')}>
       <span class="font-body text-label-md text-dark-on-surface">Importance Claude gets, per category</span>
       <div class="flex flex-wrap gap-3">
@@ -256,13 +261,14 @@ function SettingsModal() {
             ${CATEGORIES.find((c) => c.id === id)?.label ?? id}
             <select disabled=${!processed} value=${historyMin[id]} aria-label=${`Lowest importance for ${CATEGORIES.find((c) => c.id === id)?.label ?? id}`}
               onChange=${(e) => setHistoryMin({ ...historyMin, [id]: Number(e.currentTarget.value) })}
-              class="rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant py-0.5 pl-2 pr-7 font-body text-body-sm focus:ring-dark-primary">
+              class=${smallSelectCls}>
               ${IMPORTANCE_LEVELS.map((n) => html`<option value=${n}>${n === MAX_IMPORTANCE ? `${n} only` : `${n}+`}</option>`)}
             </select>
           </label>`)}
       </div>
       <span class="font-body text-body-sm text-dark-on-surface-variant">Applies to replies sorted from now on; earlier turns keep what Claude already has, so its cache stays valid.</span>
     </div>
+    <${SortingSection} agentId=${sortAgent} setAgentId=${setSortAgent} models=${sortModels} setModels=${setSortModels} />
     <${Check} checked=${oneHour} onChange=${setOneHour} title="Keep Claude’s cache for an hour"
       sub="Claude reuses the start of the conversation for an hour instead of 5 minutes. Saving it costs a little more (2x instead of 1.25x the input price), and reusing it stays at a tenth." />
     <${Check} checked=${autoSwitch} onChange=${setAutoSwitch} title="Switch to Antigravity when Claude hits its limit"
