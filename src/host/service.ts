@@ -10,7 +10,7 @@ import { Engine, historyCutoffs, type ChatInfo, type Effort, type HistoryCutoffs
 import type { AgentAdapter } from '../core/adapter.js';
 import { permissionInput } from '../electron/permission-input.js';
 import { createProcessors } from '../processors/index.js';
-import { sorterPreference, type SorterPreference } from '../categorize/index.js';
+import { installedPreference, keepUninstalledPicks, sorterPreference, sortersByChatAgent, type SorterPreference } from '../categorize/index.js';
 import { adapters, antigravityAdapter } from '../adapters/index.js';
 import * as ws from '../workspace/index.js';
 import { createClaudeCodeImport, type ClaudeCodeImport } from '../import/index.js';
@@ -232,8 +232,9 @@ export class WeftService {
             autoSwitchToAgy: s.autoSwitchToAgy ?? true, switchBackToClaude: s.switchBackToClaude ?? true,
             processedHistory: s.processedHistory ?? true, cacheOneHour: s.cacheOneHour ?? true,
             historyMinImportance: historyCutoffs(s.historyMinImportance),
-            sortWith: sorterPreference(s.sortWith),
+            sortWith: installedPreference(adapters, sorterPreference(s.sortWith)),
           },
+          sorters: sortersByChatAgent(adapters, sorterPreference(s.sortWith)),
           project: this.project(),
           recentRepos: this.recentRepos(),
           agents: e().listAgents(),
@@ -256,7 +257,7 @@ export class WeftService {
         // Read at each turn's start: no restart needed.
         if (rest.historyMinImportance !== undefined) next.historyMinImportance = historyCutoffs(rest.historyMinImportance);
         // Read for every sort: no restart needed.
-        if (rest.sortWith !== undefined) next.sortWith = sorterPreference(rest.sortWith);
+        if (rest.sortWith !== undefined) next.sortWith = keepUninstalledPicks(adapters, sorterPreference(rest.sortWith), sorterPreference(before.sortWith));
         this.writeSettings(next);
         const restart = apiKey !== undefined || rest.captureTraffic !== undefined || this.needsProxy(before) !== this.needsProxy(next);
         if (restart) await this.startEngine();
