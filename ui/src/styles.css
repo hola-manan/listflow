@@ -1,4 +1,4 @@
-/* Listflow base styles. Compiled with Tailwind into ui/build/app.css by `npm run build:ui`. */
+/* Weft base styles. Compiled with Tailwind into ui/build/app.css by `npm run build:ui`. */
 @import '../vendor/fonts.css';
 
 @tailwind base;

@@ -17,7 +17,7 @@ const JOB_TOOLS = ['Read', 'Grep'];
 /**
  * Options for a background job: its own short system prompt instead of Claude Code's, only the reading tools,
  * the user's settings (sign-in, provider and model settings) but not the project's (no CLAUDE.md), no hooks or
- * MCP servers, and no saved session (it would show up in ~/.claude/projects, and Listflow imports from there).
+ * MCP servers, and no saved session (it would show up in ~/.claude/projects, and Weft imports from there).
  */
 function jobOptions(job: NonNullable<AgentStartOptions['job']>) {
   return {

@@ -65,7 +65,7 @@ export function createClaudeCodeImport(o: ClaudeCodeImportOptions) {
     o.onProgress(progress);
   };
 
-  /** Every Claude Code chat to bring in, one file at a time: not already in Listflow, not a test run. */
+  /** Every Claude Code chat to bring in, one file at a time: not already in Weft, not a test run. */
   async function* chatsToImport(): AsyncGenerator<ImportedChat> {
     const known = new Set(store.listChats().map((c) => c.sessionId).filter(Boolean));
     for (const file of findTranscripts(o.projectsDir)) {
@@ -129,7 +129,7 @@ export function createClaudeCodeImport(o: ClaudeCodeImportOptions) {
       return { status: 'new', chatCount, folderCount: folders.size, replyCount };
     },
 
-    /** Imports every Claude Code chat Listflow doesn't have yet; `isSortingAll` also sorts all their replies. Once per user. */
+    /** Imports every Claude Code chat Weft doesn't have yet; `isSortingAll` also sorts all their replies. Once per user. */
     async run({ isSortingAll }: { isSortingAll: boolean }) {
       if (isRunning) throw new Error('Claude Code chats are being imported already.');
       if (state()) throw new Error('Claude Code chats were already imported (or declined) for this user.');
@@ -137,15 +137,15 @@ export function createClaudeCodeImport(o: ClaudeCodeImportOptions) {
       try {
         const imported: ChatToSort[] = [];
         for await (const c of chatsToImport()) {
-          // Listflow restarted its engine mid-import: what's in stays, and the question comes back for the rest.
-          if (isDisposed) throw new Error('Listflow restarted while importing. The chats not brought in yet are offered at the next start.');
+          // Weft restarted its engine mid-import: what's in stays, and the question comes back for the rest.
+          if (isDisposed) throw new Error('Weft restarted while importing. The chats not brought in yet are offered at the next start.');
           const info = o.engine.addImportedChat(
             { title: c.title, cwd: c.cwd, sessionId: c.sessionId, permissionMode: o.permissionMode, createdAt: c.createdAt, updatedAt: c.updatedAt },
             c.events,
           );
           imported.push({ chatId: info.chatId, expected: c.turnCount });
         }
-        if (isDisposed) throw new Error('Listflow restarted while importing. The chats not brought in yet are offered at the next start.');
+        if (isDisposed) throw new Error('Weft restarted while importing. The chats not brought in yet are offered at the next start.');
         const isSorting = isSortingAll && o.canSort();
         const chatIds = imported.map((c) => c.chatId);
         store.writeState(STATE, { status: 'imported', at: new Date().toISOString(), chatIds, isSortingAll: isSorting } satisfies ImportState);

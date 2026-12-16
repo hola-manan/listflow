@@ -15,7 +15,7 @@ Object.assign(process.env, {
   GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 't@example.com',
 });
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-git-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-git-'));
 const g = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 let n = 0;
 

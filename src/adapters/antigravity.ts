@@ -273,16 +273,16 @@ function agyEnv(env: Record<string, string | undefined>) {
 }
 
 /**
- * How to run agy: LISTFLOW_AGY_COMMAND when set (a path, or a JSON array such as
+ * How to run agy: WEFT_AGY_COMMAND when set (a path, or a JSON array such as
  * `["node", "test/fake-agy.mjs"]` for the fake), otherwise `agy` on PATH.
  */
 export function agyCommand(env: Record<string, string | undefined> = process.env): string[] | undefined {
-  const value = env.LISTFLOW_AGY_COMMAND?.trim();
+  const value = env.WEFT_AGY_COMMAND?.trim();
   if (!value) return undefined;
   if (!value.startsWith('[')) return [value];
   const parsed: unknown = JSON.parse(value);
   if (!Array.isArray(parsed) || !parsed.length || !parsed.every((part) => typeof part === 'string')) {
-    throw new Error('LISTFLOW_AGY_COMMAND must be a path or a JSON array of strings.');
+    throw new Error('WEFT_AGY_COMMAND must be a path or a JSON array of strings.');
   }
   return parsed;
 }

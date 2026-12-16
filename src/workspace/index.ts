@@ -273,7 +273,7 @@ async function updateClone(dest: string, url: string, branch: string | undefined
  * leaves no folder behind.
  */
 export async function cloneRepo(opts: { url: string; branch?: string; reposDir?: string; onProgress?: (l: string) => void; signal?: AbortSignal }): Promise<CloneResult> {
-  const reposDir = opts.reposDir ?? path.join(os.homedir(), 'Listflow', 'repos');
+  const reposDir = opts.reposDir ?? path.join(os.homedir(), 'Weft', 'repos');
   fs.mkdirSync(reposDir, { recursive: true });
   const o: GitOpts = { onLine: opts.onProgress, signal: opts.signal };
   const { dir: dest, existing } = await findFolder(reposDir, opts.url);

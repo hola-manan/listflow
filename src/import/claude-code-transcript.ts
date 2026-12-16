@@ -1,6 +1,6 @@
 /**
  * Reads one Claude Code chat file (`~/.claude/projects/<folder>/<sessionId>.jsonl`)
- * into the events a Listflow chat stores (docs/spec.md, section 3). Each prompt
+ * into the events a Weft chat stores (docs/spec.md, section 3). Each prompt
  * you typed (including ones typed while Claude was working) or slash command
  * you ran starts a turn; system messages, command output, compaction summaries,
  * Claude Code's own notices (limits, API errors) and subagent work are left out,

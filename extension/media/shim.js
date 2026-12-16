@@ -1,12 +1,12 @@
-// Gives the Listflow screen its `window.claude` inside a VS Code webview (API.md): every method is a message to the
+// Gives the Weft screen its `window.claude` inside a VS Code webview (API.md): every method is a message to the
 // extension, which runs the engine. Loaded before the screen's own scripts.
 (() => {
   const vscode = acquireVsCodeApi();
-  const boot = JSON.parse(document.getElementById('listflow-boot')?.content ?? '{}');
+  const boot = JSON.parse(document.getElementById('weft-boot')?.content ?? '{}');
 
   // The screen's small saved preferences (ui/src/lib.js `persist`): kept by the extension, not by the webview.
   const saved = { ...(boot.persist ?? {}) };
-  window.__listflowStorage = {
+  window.__weftStorage = {
     getItem: (key) => (key in saved ? saved[key] : null),
     setItem: (key, value) => { saved[key] = value; vscode.postMessage({ type: 'persist', key, value }); },
   };

@@ -48,7 +48,7 @@ export interface SortRepliesOptions {
   isEnabled?: () => boolean;
   /** Environment for the sorter's process. */
   env?: Record<string, string | undefined>;
-  /** For a Claude Code sorter: Listflow's API key (otherwise Claude Code's own sign-in) and another claude executable. */
+  /** For a Claude Code sorter: Weft's API key (otherwise Claude Code's own sign-in) and another claude executable. */
   apiKey?: string;
   executable?: string;
   timeoutMs?: number;

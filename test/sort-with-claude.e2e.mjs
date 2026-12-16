@@ -12,7 +12,7 @@ import { claudeAdapter } from '../dist/adapters/index.js';
 import { INLINE_TURN_BYTES, SORTER_SYSTEM_PROMPT } from '../dist/categorize/index.js';
 import { startMockApi } from './mock-api.mjs';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-sort-claude-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-sort-claude-'));
 const work = path.join(tmp, 'project');
 fs.mkdirSync(work);
 const PROJECT_RULE = 'PROJECT-RULE: always answer in French.';
@@ -78,7 +78,7 @@ check('the user’s hooks run for the chat but not for the sorter', () => {
   assert(log.includes('Write notes please'), 'the hook never ran for the chat');
   assert(!log.includes('You sort one turn'), 'the hook ran for the sorter');
 });
-check('the sort leaves no session in Claude Code’s chat list (Listflow imports from there)', () => {
+check('the sort leaves no session in Claude Code’s chat list (Weft imports from there)', () => {
   const projects = path.join(home, '.claude', 'projects');
   const files = fs.existsSync(projects) ? fs.readdirSync(projects, { recursive: true }).filter((f) => String(f).endsWith('.jsonl')) : [];
   const sorts = files.filter((f) => fs.readFileSync(path.join(projects, String(f)), 'utf8').includes('You sort one turn'));

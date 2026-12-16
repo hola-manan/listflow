@@ -32,7 +32,7 @@ function fakeAgent(id, { lightModels, fail } = {}) {
   };
 }
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-sorter-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-sorter-'));
 const ctxFor = (agent) => ({
   chat: { chatId: `chat-${agent}`, kind: 'chat', title: 't', agent, cwd: dir, permissionMode: 'bypassPermissions', createdAt: '', updatedAt: '' },
   outDir: path.join(dir, 'out'), publish() {}, sessionTokens: () => ({ usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0 }),

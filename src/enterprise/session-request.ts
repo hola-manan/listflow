@@ -1,5 +1,5 @@
 /**
- * How a Listflow agent session is described to the organization's policy:
+ * How a Weft agent session is described to the organization's policy:
  * the layer's agent id, its permission ladder level, and a repository id.
  */
 import fs from 'node:fs';
@@ -9,10 +9,10 @@ import type { PermissionMode } from '../core/types.js';
 
 export type PermissionLevel = 'read-only' | 'ask' | 'auto-edit' | 'full-auto';
 
-/** Listflow adapter id → the layer's agent id. */
+/** Weft adapter id → the layer's agent id. */
 const AGENT_IDS: Record<string, string> = { claude: 'claude-code', antigravity: 'antigravity' };
 
-/** What each mode really lets the agent do in Listflow's adapters (src/adapters). */
+/** What each mode really lets the agent do in Weft's adapters (src/adapters). */
 const LEVELS: Record<string, Record<PermissionMode, PermissionLevel>> = {
   claude: { plan: 'read-only', default: 'ask', acceptEdits: 'auto-edit', bypassPermissions: 'full-auto' },
   // agy can't ask live, so its "default" denies edits and commands up front.
@@ -22,16 +22,16 @@ const LEVELS: Record<string, Record<PermissionMode, PermissionLevel>> = {
 /** Most permissive first: the order the picker falls back through. */
 export const MODES_BY_REACH: PermissionMode[] = ['bypassPermissions', 'acceptEdits', 'default', 'plan'];
 
-/** Agents whose Listflow adapter applies AgentStartOptions.checkCommand (the Claude adapter's PreToolUse hook). */
+/** Agents whose Weft adapter applies AgentStartOptions.checkCommand (the Claude adapter's PreToolUse hook). */
 const COMMAND_CHECKED_AGENTS = new Set(['claude-code']);
 
 /**
  * The layer's guide: an agent that can't be asked before each command may not run at full-auto.
- * At lower levels Listflow's agy can't run commands at all (src/adapters/antigravity.ts).
+ * At lower levels Weft's agy can't run commands at all (src/adapters/antigravity.ts).
  */
 export function uncheckedCommandsRefusal(session: Pick<SessionDescription, 'agent' | 'permissionMode'>): string | undefined {
   if (session.permissionMode !== 'full-auto' || COMMAND_CHECKED_AGENTS.has(session.agent)) return undefined;
-  return `Listflow can't check ${session.agent}'s commands before they run, so Full access isn't allowed for it.`;
+  return `Weft can't check ${session.agent}'s commands before they run, so Full access isn't allowed for it.`;
 }
 
 export const layerAgentId = (adapterId: string) => AGENT_IDS[adapterId] ?? adapterId;

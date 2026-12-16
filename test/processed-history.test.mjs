@@ -106,7 +106,7 @@ const tests = {
     assert.match(unsortedTurnText(storedTurns(turnEvents('t1', 'q', { ok: false, final: 'Rate limited' }))[0].summary).assistant, /ended early/);
   },
   'entries made before sorted history (by "default") are replaced; current ones never are'() {
-    const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-ph-')));
+    const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'weft-ph-')));
     store.saveChat({ chatId: 'c', kind: 'chat', title: 't', agent: 'claude', cwd: '/', permissionMode: 'default', createdAt: '', updatedAt: '' });
     assert.equal(store.appendProcessedTurn('c', { turnId: 't1', user: 'u', assistant: 'old', by: 'default', at: '' }), true);
     assert.equal(store.appendProcessedTurn('c', { turnId: 't1', user: 'u', assistant: 'new', by: 'sorted', at: '' }), true);

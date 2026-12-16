@@ -14,7 +14,7 @@ import { createProcessors } from '../dist/processors/index.js';
 import { claudeAdapter, createAntigravityAdapter } from '../dist/adapters/index.js';
 import { startMockApi, QUESTION, PLAN } from './mock-api.mjs';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-test-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-test-'));
 const work = path.join(tmp, 'project');
 fs.mkdirSync(work);
 fs.writeFileSync(path.join(work, 'hello.txt'), 'hello from the test file\n');

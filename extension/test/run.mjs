@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-vscode-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-vscode-'));
 const code = process.env.VSCODE_BIN ?? 'code';
 const child = spawn(code, [
   `--extensionDevelopmentPath=${here}`, `--extensionTestsPath=${path.join(here, 'test/suite.cjs')}`,

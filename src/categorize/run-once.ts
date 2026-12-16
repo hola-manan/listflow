@@ -17,7 +17,7 @@ export interface SessionOptions {
   effort?: Effort;
   env: Record<string, string | undefined>;
   job: AgentJob;
-  /** For Claude Code: the API key Listflow has (otherwise its own sign-in), and another claude executable. */
+  /** For Claude Code: the API key Weft has (otherwise its own sign-in), and another claude executable. */
   apiKey?: string;
   executable?: string;
 }

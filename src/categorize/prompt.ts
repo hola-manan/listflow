@@ -24,7 +24,7 @@ export interface OpenItem {
 }
 
 /** The system prompt of a sorter that takes one (Claude Code); others get only the message, which says it all. */
-export const SORTER_SYSTEM_PROMPT = 'You sort turns of coding sessions for Listflow. Follow the instructions in the message, and reply with JSON only.';
+export const SORTER_SYSTEM_PROMPT = 'You sort turns of coding sessions for Weft. Follow the instructions in the message, and reply with JSON only.';
 
 const INSTRUCTIONS = `You sort one turn of a coding session between a user and a coding agent (such as Claude Code), so the user reads only what matters. Do not use tools unless the turn below says part of it is in a file.
 

@@ -79,11 +79,28 @@ export const toolIcon = (name) => ({
 }[name] ?? 'build');
 
 /** Saved preferences that never throw. A host can provide its own storage (the IDE extension does); else localStorage. */
-const storage = () => window.__listflowStorage ?? localStorage;
+const storage = () => window.__weftStorage ?? localStorage;
+const PREFIX = 'weft:';
 export const persist = {
-  get(key, fallback) { try { const v = storage().getItem(`listflow:${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
-  set(key, value) { try { storage().setItem(`listflow:${key}`, JSON.stringify(value)); } catch { /* ignore */ } },
+  get(key, fallback) { try { const v = storage().getItem(PREFIX + key); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
+  set(key, value) { try { storage().setItem(PREFIX + key, JSON.stringify(value)); } catch { /* ignore */ } },
 };
+
+/** Weft was called Listflow until 2026-12-16: preferences saved under the old prefix are carried over once. */
+const LEGACY_PREFIX = 'listflow:';
+function adoptLegacyPreferences() {
+  try {
+    // The extension's own storage belongs to its old id (pygarv.listflow), which the renamed extension can't read.
+    if (window.__weftStorage) return;
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(LEGACY_PREFIX)) continue;
+      const renamed = PREFIX + key.slice(LEGACY_PREFIX.length);
+      if (localStorage.getItem(renamed) == null) localStorage.setItem(renamed, localStorage.getItem(key));
+      localStorage.removeItem(key);
+    }
+  } catch { /* no window or localStorage (a test run): nothing to carry over */ }
+}
+adoptLegacyPreferences();
 
 /** Asks yes or no. A host that can't show confirm() (a webview) provides `window.claude.confirm`. */
 export const confirmAction = async (message, action) => (window.claude?.confirm ? window.claude.confirm(message, action) : confirm(message));
