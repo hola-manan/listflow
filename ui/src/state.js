@@ -34,28 +34,8 @@ export const onChange = (fn) => { renderFn = fn; };
 export const update = () => {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; saveTabs(); renderFn(); });
+  requestAnimationFrame(() => { queued = false; renderFn(); });
 };
-
-/** A host that keeps the screen's tabs for the next time it opens (the IDE extension) sets `window.claude.restoreTabs`. */
-let savedTabs = '';
-function saveTabs() {
-  if (!window.claude?.restoreTabs || !S.ready) return;
-  const state = JSON.stringify({ ids: S.tabs.filter((t) => t.kind === 'chat').map((t) => t.chatId), active: activeChatId() });
-  if (state === savedTabs) return;
-  savedTabs = state;
-  persist.set('openChats', JSON.parse(state));
-}
-
-async function restoreTabs() {
-  const { ids = [], active = null } = persist.get('openChats', {});
-  for (const id of ids) {
-    if (!S.app.chats.some((c) => c.chatId === id)) continue;
-    try { await openChat(id); } catch (e) { console.warn('Could not reopen chat', id, e); }
-  }
-  const tab = S.tabs.find((t) => t.kind === 'chat' && t.chatId === active);
-  if (tab) S.activeTab = tab.id;
-}
 
 const newChatState = (info) => ({ info, turns: [], switches: [], status: 'idle', permissions: [], error: null });
 
@@ -141,6 +121,8 @@ function compose({ text, attachments }) {
 
 function handleEvent(ev) {
   if (ev.type === 'host.compose') return compose(ev);
+  if (ev.type === 'host.modal') { S.modal = ev.modal; return update(); }
+  if (ev.type === 'host.toggleSideAsk') return setLayout({ right: !S.layout.right });
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
   if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
@@ -168,11 +150,17 @@ export async function init() {
   api().on('*', handleEvent);
   S.app = await api().getAppState();
   S.ready = true;
-  if (api().restoreTabs) await restoreTabs();
+  const panel = api().chatPanel;
+  if (panel?.chatId && S.app.chats.some((c) => c.chatId === panel.chatId)) {
+    try { await openChat(panel.chatId); } catch (e) { console.warn('Could not reopen chat', panel.chatId, e); }
+  }
   if (!S.tabs.length) await newChat();
   update();
   window.claude.ready?.(); // a host that sends things to the screen waits for this
 }
+
+/** A host that gives each chat its own tab (the IDE extension) sets `window.claude.chatPanel`: the screen shows that one chat. */
+export const isChatPanel = () => !!window.claude?.chatPanel;
 
 export const activeChatId = () => S.tabs.find((t) => t.id === S.activeTab && t.kind === 'chat')?.chatId ?? null;
 export const activeChat = () => S.chats[activeChatId()] ?? null;

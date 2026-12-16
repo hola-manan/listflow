@@ -1,7 +1,8 @@
 # Listflow for VS Code
 
 Claude Code, shown as sorted lists: what needs you, what was built, findings, next steps and fixes. It is the
-Listflow desktop app running inside your editor. It works in VS Code and in editors built on it (Antigravity,
+Listflow desktop app, made part of your editor: your chats are in the side bar, each chat opens in an editor tab, and
+it uses your editor's theme, fonts and icons. It works in VS Code and in editors built on it (Antigravity,
 Cursor, Windsurf, VSCodium).
 
 ## Install
@@ -17,17 +18,18 @@ In the editor you can also use Extensions, then `...`, then Install from VSIX.
 
 ## Use
 
-Click the Listflow icon in the activity bar, or run **Listflow: Open** from the command palette. Chats work in the
-folder you have open. Sign in by pasting an Anthropic API key in Settings (the gear, bottom left of the Listflow tab),
-or leave it empty to use your existing `claude login`.
+Click the Listflow icon in the activity bar: **Lists** shows your chats. Click one to open it in an editor tab, or use
+`+` for a new chat (also **Listflow: New Chat** in the command palette). Chats work in the folder you have open. Sign in
+by pasting an Anthropic API key in Settings (the gear in the Lists title), or leave it empty to use your existing
+`claude login`. The Side Ask button in a chat tab's title bar shows or hides off-record questions.
 
 You need [Claude Code](https://claude.com/claude-code) installed (`claude` on your PATH). Antigravity's `agy` is
 optional; it sorts replies and answers Side Ask.
 
 Select code in the editor and press `Ctrl+Alt+L` (`Cmd+Alt+L` on macOS), or right-click, **Listflow: Add Selection to
 Chat**, to put it in the composer. Right-click a file in the Explorer for **Add File to Chat**. Files named in replies
-open in the editor, and **View diff** shows what changed. The screen follows your editor's light or dark theme.
-Closing the tab doesn't stop a running chat; reopen Listflow to pick it up.
+open in the editor, and **View diff** shows what changed. Closing a chat's tab doesn't stop it while it works; open it
+again from Lists to pick it up.
 
 ## Settings
 
@@ -45,5 +47,5 @@ organization (enterprise) layer is not part of the extension.
 ```bash
 npm run build       # bundles dist/extension.js and copies the screen to media/ui
 npm run typecheck
-node test/run.mjs   # opens VS Code with the extension and checks the screen starts (VSCODE_BIN=/usr/share/code/code)
+node test/run.mjs   # opens VS Code with the extension and checks chats open in tabs (VSCODE_BIN=/usr/share/code/code)
 ```

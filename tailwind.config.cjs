@@ -66,12 +66,13 @@ const config = {
         'dark-inverse-surface': '#E8EAED',
         'dark-inverse-on-surface': '#202124',
       },
+      // Variables, so an IDE host can use its own, smaller corners (ui/src/styles.css).
       borderRadius: {
-        'sm': '6px',
-        'DEFAULT': '8px',
-        'md': '12px',
-        'lg': '16px',
-        'xl': '20px',
+        'sm': 'var(--radius-sm, 6px)',
+        'DEFAULT': 'var(--radius, 8px)',
+        'md': 'var(--radius-md, 12px)',
+        'lg': 'var(--radius-lg, 16px)',
+        'xl': 'var(--radius-xl, 20px)',
         'full': '9999px',
       },
       spacing: {

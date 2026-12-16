@@ -22,20 +22,60 @@
     "commands": [
       {
         "command": "listflow.open",
-        "title": "Listflow: Open",
+        "title": "Open",
+        "category": "Listflow",
         "icon": "$(checklist)"
       },
       {
         "command": "listflow.newChat",
-        "title": "Listflow: New Chat"
+        "title": "New Chat",
+        "category": "Listflow",
+        "icon": "$(add)"
+      },
+      {
+        "command": "listflow.openChat",
+        "title": "Open Chat",
+        "category": "Listflow"
+      },
+      {
+        "command": "listflow.deleteChat",
+        "title": "Delete Chat",
+        "category": "Listflow",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "listflow.refreshChats",
+        "title": "Refresh",
+        "category": "Listflow",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "listflow.settings",
+        "title": "Settings",
+        "category": "Listflow",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "listflow.connectFolder",
+        "title": "Connect Folder…",
+        "category": "Listflow",
+        "icon": "$(folder)"
+      },
+      {
+        "command": "listflow.toggleSideAsk",
+        "title": "Toggle Side Ask",
+        "category": "Listflow",
+        "icon": "$(layout-sidebar-right)"
       },
       {
         "command": "listflow.addSelection",
-        "title": "Listflow: Add Selection to Chat"
+        "title": "Add Selection to Chat",
+        "category": "Listflow"
       },
       {
         "command": "listflow.addFile",
-        "title": "Listflow: Add File to Chat"
+        "title": "Add File to Chat",
+        "category": "Listflow"
       }
     ],
     "viewsContainers": {
@@ -50,9 +90,9 @@
     "views": {
       "listflow": [
         {
-          "id": "listflow.launcher",
-          "name": "Listflow",
-          "type": "webview"
+          "id": "listflow.chats",
+          "name": "Lists",
+          "icon": "media/activity.svg"
         }
       ]
     },
@@ -86,6 +126,52 @@
       }
     },
     "menus": {
+      "view/title": [
+        {
+          "command": "listflow.newChat",
+          "when": "view == listflow.chats",
+          "group": "navigation@1"
+        },
+        {
+          "command": "listflow.settings",
+          "when": "view == listflow.chats",
+          "group": "navigation@2"
+        },
+        {
+          "command": "listflow.refreshChats",
+          "when": "view == listflow.chats",
+          "group": "navigation@3"
+        },
+        {
+          "command": "listflow.connectFolder",
+          "when": "view == listflow.chats",
+          "group": "1_folder"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "listflow.deleteChat",
+          "when": "view == listflow.chats && viewItem == chat",
+          "group": "inline"
+        },
+        {
+          "command": "listflow.deleteChat",
+          "when": "view == listflow.chats && viewItem == chat",
+          "group": "9_delete"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "listflow.toggleSideAsk",
+          "when": "activeWebviewPanelId == 'listflow.panel'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "listflow.newChat",
+          "when": "activeWebviewPanelId == 'listflow.panel'",
+          "group": "navigation@2"
+        }
+      ],
       "editor/context": [
         {
           "command": "listflow.addSelection",
@@ -104,6 +190,18 @@
         {
           "command": "listflow.addSelection",
           "when": "editorHasSelection"
+        },
+        {
+          "command": "listflow.openChat",
+          "when": "false"
+        },
+        {
+          "command": "listflow.deleteChat",
+          "when": "false"
+        },
+        {
+          "command": "listflow.toggleSideAsk",
+          "when": "activeWebviewPanelId == 'listflow.panel'"
         }
       ]
     },
@@ -113,6 +211,12 @@
         "key": "ctrl+alt+l",
         "mac": "cmd+alt+l",
         "when": "editorHasSelection"
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "listflow.chats",
+        "contents": "Every reply is sorted into what needs you, what was built, findings, next steps and fixes.\n[New Chat](command:listflow.newChat)"
       }
     ]
   },
@@ -124,6 +228,7 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/vscode": "^1.90.0",
+    "@vscode/codicons": "^0.0.46-24",
     "@vscode/vsce": "^3.0.0",
     "esbuild": "^0.25.0",
     "typescript": "5.9.3"

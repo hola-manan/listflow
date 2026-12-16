@@ -6,9 +6,31 @@ import hljs from '../vendor/highlight.js';
 
 export { hljs };
 
-/** Material Symbols icon. */
-export const Icon = ({ name, size = 18, class: cls = '', fill = false }) =>
-  html`<span class=${`material-symbols-outlined shrink-0 ${cls}`} style=${`font-size:${size}px;${fill ? "font-variation-settings:'FILL' 1;" : ''}`} aria-hidden="true">${name}</span>`;
+/** True inside an IDE (the extension's shim marks <html data-host="ide">): the screen takes the editor's look. */
+export const IDE = document.documentElement.dataset.host === 'ide';
+
+/** Material Symbols names and the editor's own icon (codicon) for each, used inside an IDE. */
+const CODICONS = {
+  progress_activity: 'loading', folder_open: 'folder-opened', folder: 'folder', expand_more: 'chevron-down', expand_less: 'chevron-up',
+  chevron_right: 'chevron-right', chevron_left: 'chevron-left', error: 'error', info: 'info', description: 'file', checklist: 'checklist',
+  check: 'check', check_circle: 'pass', stop_circle: 'debug-stop', pause_circle: 'debug-pause', send: 'send', close: 'close',
+  visibility_off: 'eye-closed', visibility: 'eye', tune: 'settings-gear', shield_lock: 'shield', format_list_bulleted: 'list-unordered',
+  commit: 'git-commit', add: 'add', sync_alt: 'arrow-swap', swap_horiz: 'arrow-swap', refresh: 'refresh', open_in_new: 'link-external',
+  move_to_inbox: 'inbox', link: 'link', lightbulb: 'lightbulb', help: 'question', group: 'organization', front_hand: 'bell-dot',
+  edit_note: 'edit', edit: 'edit', edit_document: 'new-file', download: 'cloud-download', dock_to_right: 'layout-sidebar-left',
+  difference: 'diff', delete_sweep: 'clear-all', delete: 'trash', construction: 'tools', compare_arrows: 'debug-alt', chat_bubble_outline: 'comment',
+  bug_report: 'bug', block: 'circle-slash', auto_awesome: 'sparkle', attach_file: 'attach', arrow_upward: 'arrow-up', arrow_forward: 'arrow-right',
+  account_tree: 'type-hierarchy', database: 'database', science: 'beaker', terminal: 'terminal', search: 'search', public: 'globe',
+  travel_explore: 'search', build: 'tools', notes: 'note', radio_button_checked: 'pass-filled', radio_button_unchecked: 'circle-large-outline',
+  check_box: 'pass-filled', check_box_outline_blank: 'circle-large-outline',
+};
+
+/** An icon: Material Symbols in the app, the editor's codicon (when there is one) inside an IDE. */
+export const Icon = ({ name, size = 18, class: cls = '', fill = false }) => {
+  const codicon = IDE && CODICONS[name];
+  if (codicon) return html`<span class=${`codicon codicon-${codicon} shrink-0 ${cls}`} style=${`font-size:${Math.min(size, 16)}px`} aria-hidden="true"></span>`;
+  return html`<span class=${`material-symbols-outlined shrink-0 ${cls}`} style=${`font-size:${size}px;${fill ? "font-variation-settings:'FILL' 1;" : ''}`} aria-hidden="true">${name}</span>`;
+};
 
 export const cx = (...xs) => xs.filter(Boolean).join(' ');
 

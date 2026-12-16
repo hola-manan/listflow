@@ -142,6 +142,9 @@ export class ListflowService {
   /** How many chats are working right now (side questions included). */
   runningChats(): number { return this.running.size; }
 
+  /** Whether this chat is working right now. */
+  isRunning(chatId: string): boolean { return this.running.has(chatId); }
+
   async stop() {
     this.claudeCodeImport?.dispose();
     await this.engine?.stop();

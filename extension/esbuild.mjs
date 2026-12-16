@@ -17,6 +17,12 @@ for (const dir of ['src', 'vendor', 'build']) fs.cpSync(path.join(root, 'ui', di
 fs.copyFileSync(path.join(root, 'ui/index.html'), path.join(uiOut, 'index.html'));
 fs.rmSync(path.join(uiOut, 'src/mock.js'), { force: true });
 
+// The editor's own icon font, so the screen can use the same icons as the editor around it.
+const codicons = path.join(here, 'node_modules/@vscode/codicons/dist');
+const codiconsOut = path.join(here, 'media/codicons');
+fs.mkdirSync(codiconsOut, { recursive: true });
+for (const file of ['codicon.css', 'codicon.ttf']) fs.copyFileSync(path.join(codicons, file), path.join(codiconsOut, file));
+
 await esbuild.build({
   entryPoints: [path.join(here, 'src/extension.ts')],
   outfile: path.join(here, 'dist/extension.js'),

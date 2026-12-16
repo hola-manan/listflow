@@ -1,6 +1,6 @@
 // Root layout: three zones (left rail · tabs + content + composer · Side Ask).
-import { html, render, Icon } from './lib.js';
-import { S, onChange, init, activeChat } from './state.js';
+import { html, render, Icon, IDE } from './lib.js';
+import { S, onChange, init, activeChat, isChatPanel } from './state.js';
 import { Sidebar } from './components/sidebar.js';
 import { TabBar } from './components/tabs.js';
 import { ChatView } from './components/chat.js';
@@ -27,12 +27,17 @@ function App() {
   if (!S.ready) return html`<div class="h-full flex items-center justify-center text-dark-on-surface-variant font-body text-body-md">Starting…</div>`;
   const tab = S.tabs.find((t) => t.id === S.activeTab);
   const chat = activeChat();
-  const cols = `${S.layout.left ? '248px ' : ''}minmax(0,1fr)${S.layout.right ? ' 340px' : ''}`;
+  // Inside an IDE the side columns are as narrow as the editor's own side bars.
+  const [leftW, rightW] = IDE ? ['220px', '300px'] : ['248px', '340px'];
+  // A tab of its own for one chat (the IDE): the editor shows the chat list and the tabs.
+  const single = isChatPanel();
+  const left = S.layout.left && !single;
+  const cols = `${left ? `${leftW} ` : ''}minmax(0,1fr)${S.layout.right ? ` ${rightW}` : ''}`;
   return html`
   <div class="h-full grid" style=${`grid-template-columns:${cols}`}>
-    ${S.layout.left && html`<${Sidebar} />`}
+    ${left && html`<${Sidebar} />`}
     <main class="flex flex-col bg-dark-surface min-w-0 min-h-0">
-      <${TabBar} />
+      ${!single && html`<${TabBar} />`}
       ${tab?.kind === 'file' ? html`<${FileView} path=${tab.path} />` : chat ? html`<${ChatView} chat=${chat} />` : html`<div class="flex-1"></div>`}
       ${chat && tab?.kind === 'chat' && html`<${Composer} chat=${chat} />`}
     </main>
