@@ -263,6 +263,22 @@ await check('a chat is unused while it has no message and its first title; a ren
   assert.equal(engine.isWaitingForUser(fresh), false);
 });
 
+await check('a first message still being sent counts as work under way, though the chat has no turn yet', async () => {
+  const starting = engine.createChat({ cwd: tmp, permissionMode: 'bypassPermissions' }).chatId;
+  assert.equal(engine.hasWorkUnderWay(starting), false);
+  const release = hold('prompt');
+  const sent = engine.send(starting, 'First message');
+  await settle();
+  assert.equal(eventsOf(starting, 'turn.start').length, 0, 'the turn already started: the test missed the window');
+  assert.equal(engine.hasWorkUnderWay(starting), true);
+  assert.equal(engine.isUnusedChat(starting), true, 'no turn yet, so only the work under way keeps it from being dropped');
+  release();
+  await sent;
+  endTurn();
+  await waitFor(() => isIdle(starting), 'idle');
+  assert.equal(engine.hasWorkUnderWay(starting), false);
+});
+
 // Last: Side Ask starts a session of its own on the same stand-in, which takes over its `sink`.
 await check('Side Ask doesn’t queue: a second question while one runs is refused', async () => {
   await engine.sideAsk(chat, 'Is this safe?');
