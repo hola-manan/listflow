@@ -210,7 +210,25 @@
         "command": "listflow.addSelection",
         "key": "ctrl+alt+l",
         "mac": "cmd+alt+l",
-        "when": "editorHasSelection"
+        "when": "editorTextFocus && editorHasSelection"
+      },
+      {
+        "command": "listflow.open",
+        "key": "ctrl+alt+l",
+        "mac": "cmd+alt+l",
+        "when": "!(editorTextFocus && editorHasSelection)"
+      },
+      {
+        "command": "listflow.newChat",
+        "key": "ctrl+alt+n",
+        "mac": "cmd+alt+n",
+        "when": "activeWebviewPanelId == 'listflow.panel' || focusedView == 'listflow.chats'"
+      },
+      {
+        "command": "listflow.toggleSideAsk",
+        "key": "ctrl+alt+s",
+        "mac": "cmd+alt+s",
+        "when": "activeWebviewPanelId == 'listflow.panel'"
       }
     ],
     "viewsWelcome": [

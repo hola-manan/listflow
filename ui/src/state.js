@@ -1,5 +1,5 @@
 // App state + actions. All talk to the engine goes through window.claude.
-import { persist, confirmAction } from './lib.js';
+import { persist, confirmAction, IDE } from './lib.js';
 import { defaultImportance, defaultsAt, recordDefaults, replyImportance } from './categories.js';
 
 const api = () => window.claude;
@@ -20,7 +20,8 @@ export const S = {
   open: {},            // `${chatId}:${turnId}:${itemId}` -> bool (expanded items and folded groups)
   importance: loadImportance(),
   chatView: {},        // chatId -> 'replies' | 'chat'
-  layout: { left: true, right: true, sidebarView: 'chats', ...persist.get('layout', {}) }, // sidebarView: 'chats' | 'files'
+  // Inside an IDE a chat tab shares the editor with code, so Side Ask starts hidden (the tab's title bar shows it).
+  layout: { left: true, right: !IDE, sidebarView: 'chats', ...persist.get('layout', {}) }, // sidebarView: 'chats' | 'files'
   modal: null,         // 'folder' | 'git' | 'settings' | 'import' | null
   importOffer: null,   // the one-time question about Claude Code chats: { chatCount, folderCount, replyCount, canSort }
   importProgress: null, // sorting every imported reply: { sorted, failed, skipped, total }
@@ -116,11 +117,15 @@ function compose({ text, attachments }) {
   for (const a of attachments ?? []) if (!d.attachments.includes(a)) d.attachments.push(a);
   S.activeTab = `chat:${chatId}`;
   update();
-  setTimeout(() => document.getElementById('composer-input')?.focus(), 50);
+  focusComposer();
 }
+
+/** Puts the cursor in the composer once the screen has drawn. */
+export const focusComposer = () => setTimeout(() => document.getElementById('composer-input')?.focus(), 50);
 
 function handleEvent(ev) {
   if (ev.type === 'host.compose') return compose(ev);
+  if (ev.type === 'host.focusComposer') return focusComposer();
   if (ev.type === 'host.modal') { S.modal = ev.modal; return update(); }
   if (ev.type === 'host.toggleSideAsk') return setLayout({ right: !S.layout.right });
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
@@ -156,6 +161,7 @@ export async function init() {
   }
   if (!S.tabs.length) await newChat();
   update();
+  focusComposer();
   window.claude.ready?.(); // a host that sends things to the screen waits for this
 }
 
@@ -183,6 +189,7 @@ export async function newChat(opts = {}) {
   S.tabs.push(tab);
   S.activeTab = tab.id;
   update();
+  focusComposer();
   return info;
 }
 

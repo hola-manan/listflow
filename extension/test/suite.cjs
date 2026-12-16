@@ -46,4 +46,16 @@ exports.run = async () => {
     const ids = (await handlers.listChats()).map((c) => c.chatId);
     return ids.includes(chat.chatId) && !ids.includes(unusedId);
   }), 'closing tabs should keep used chats and drop unused ones');
+
+  // A new chat opens beside the code being edited, not over it; the next one joins it there.
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
+  await vscode.commands.executeCommand('listflow.newChat');
+  const groupOf = (tab) => vscode.window.tabGroups.all.find((g) => g.tabs.includes(tab))?.viewColumn;
+  assert.ok(await until(() => listflowTabs().length === 1), 'no chat tab opened');
+  assert.notStrictEqual(groupOf(listflowTabs()[0]), vscode.ViewColumn.One, 'the chat opened over the code');
+  assert.ok(vscode.window.visibleTextEditors.some((e) => e.document === doc), 'the code is no longer visible');
+  await vscode.commands.executeCommand('listflow.newChat');
+  assert.ok(await until(() => listflowTabs().length === 2), 'the second chat did not open');
+  assert.strictEqual(groupOf(listflowTabs()[0]), groupOf(listflowTabs()[1]), 'chats should share one group');
 };

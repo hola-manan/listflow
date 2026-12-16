@@ -1,6 +1,6 @@
 // Root layout: three zones (left rail · tabs + content + composer · Side Ask).
 import { html, render, Icon, IDE } from './lib.js';
-import { S, onChange, init, activeChat, isChatPanel } from './state.js';
+import { S, onChange, init, activeChat, isChatPanel, focusComposer } from './state.js';
 import { Sidebar } from './components/sidebar.js';
 import { TabBar } from './components/tabs.js';
 import { ChatView } from './components/chat.js';
@@ -49,7 +49,13 @@ function App() {
 }
 
 const root = document.getElementById('app');
-const draw = () => render(html`<${App} />`, root);
+let lastModal = null;
+const draw = () => {
+  render(html`<${App} />`, root);
+  // A dialog closed: the cursor goes back to the composer.
+  if (lastModal && !S.modal) focusComposer();
+  lastModal = S.modal;
+};
 onChange(draw);
 draw();
 

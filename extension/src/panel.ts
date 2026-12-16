@@ -45,9 +45,19 @@ export class ListflowPanel {
   /** Opens a chat in its own tab, or brings its tab forward. No chatId: a new chat. */
   static show(deps: PanelDeps, chatId?: string) {
     const existing = chatId && [...ListflowPanel.open].find((p) => p.chatId === chatId);
-    if (existing) { existing.panel.reveal(); return existing; }
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, NEW_CHAT_TITLE, vscode.ViewColumn.Active, ListflowPanel.options(deps.context));
+    if (existing) { existing.reveal(); return existing; }
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, NEW_CHAT_TITLE, ListflowPanel.column(), ListflowPanel.options(deps.context));
     return new ListflowPanel(panel, deps, chatId);
+  }
+
+  /**
+   * Where a new chat tab goes: with the other chats if any are open, else beside the code being edited, so the
+   * chat never covers it.
+   */
+  private static column(): vscode.ViewColumn {
+    const other = ListflowPanel.active()?.panel.viewColumn;
+    if (other) return other;
+    return vscode.window.activeTextEditor ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
   }
 
   /** Brings back a tab the editor saved across a reload. */
@@ -88,7 +98,11 @@ export class ListflowPanel {
   /** Shows or hides Side Ask. */
   toggleSideAsk() { this.post({ type: 'host.toggleSideAsk' }); }
 
-  reveal() { this.panel.reveal(); }
+  /** Brings the tab forward with the cursor in its composer. */
+  reveal() {
+    this.panel.reveal(this.panel.viewColumn);
+    this.post({ type: 'host.focusComposer' });
+  }
 
   private static record(name: string) {
     ListflowPanel.calls.push(name);

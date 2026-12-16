@@ -26,8 +26,15 @@ by pasting an Anthropic API key in Settings (the gear in the Lists title), or le
 You need [Claude Code](https://claude.com/claude-code) installed (`claude` on your PATH). Antigravity's `agy` is
 optional; it sorts replies and answers Side Ask.
 
-Select code in the editor and press `Ctrl+Alt+L` (`Cmd+Alt+L` on macOS), or right-click, **Listflow: Add Selection to
-Chat**, to put it in the composer. Right-click a file in the Explorer for **Add File to Chat**. Files named in replies
+Chats open beside your code, with the cursor in the composer.
+
+| Key (`Cmd` for `Ctrl` on macOS) | |
+|---|---|
+| `Ctrl+Alt+L` | With code selected: add it to the chat. Otherwise: go to the chat in use (or start one). |
+| `Ctrl+Alt+N` | New chat (in a Listflow tab or the Lists view) |
+| `Ctrl+Alt+S` | Show or hide Side Ask (in a Listflow tab) |
+
+Right-click selected code for **Listflow: Add Selection to Chat**. Right-click a file in the Explorer for **Add File to Chat**. Files named in replies
 open in the editor, and **View diff** shows what changed. Closing a chat's tab doesn't stop it while it works; open it
 again from Lists to pick it up.
 
