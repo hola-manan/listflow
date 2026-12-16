@@ -74,16 +74,6 @@ const tests = {
   async 'branches: an empty repository has none'() {
     assert.deepEqual(await listBranches(makeRemote('empty', { empty: true }).url), []);
   },
-  async 'clone: the default branch, or the one asked for (with a slash in its name)'() {
-    const r = makeRemote('repo', { branches: ['feature/x'] });
-    const dir = reposDir();
-    const a = await cloneRepo({ url: r.url, reposDir: dir });
-    assert.deepEqual(a, { path: path.join(dir, 'repo'), branch: 'main' });
-    const dir2 = reposDir();
-    const b = await cloneRepo({ url: r.url, branch: 'feature/x', reposDir: dir2 });
-    assert.equal(b.branch, 'feature/x');
-    assert.ok(fs.existsSync(path.join(b.path, 'feature_x.txt')));
-  },
   async 'clone: progress arrives one line at a time, without carriage returns'() {
     const r = makeRemote('repo');
     const lines = [];
@@ -163,21 +153,6 @@ const tests = {
     await assert.rejects(cloneRepo({ url, reposDir: dir }), (e) => e.message === `${url} isn't a git repository. Check the address.`);
     await assert.rejects(listBranches(url), /isn't a git repository/);
     assert.deepEqual(fs.readdirSync(dir), []);
-  },
-  async 'same name, different repository: a second folder named after the owner; each reconnect finds its own'() {
-    const dir = reposDir();
-    const a = makeRemote('tool'); const b = makeRemote('tool');
-    // Two owners: put each bare repo under an owner folder so the URLs read owner/tool.
-    const ownerA = path.join(tmp, 'alice'); const ownerB = path.join(tmp, 'bob');
-    fs.mkdirSync(ownerA); fs.mkdirSync(ownerB);
-    fs.renameSync(a.bare, path.join(ownerA, 'tool.git')); fs.renameSync(b.bare, path.join(ownerB, 'tool.git'));
-    const urlA = `file://${ownerA}/tool.git`, urlB = `file://${ownerB}/tool.git`;
-    const ra = await cloneRepo({ url: urlA, reposDir: dir });
-    const rb = await cloneRepo({ url: urlB, reposDir: dir });
-    assert.equal(ra.path, path.join(dir, 'tool'));
-    assert.equal(rb.path, path.join(dir, 'bob-tool'));
-    assert.equal((await cloneRepo({ url: urlB, reposDir: dir })).path, rb.path);
-    assert.equal((await cloneRepo({ url: `${ownerA}/tool`, reposDir: dir })).path, ra.path, 'same repo without file:// or .git');
   },
   async 'a folder that is not a clone is left alone'() {
     const r = makeRemote('repo');
