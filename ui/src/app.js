@@ -55,8 +55,9 @@ const root = document.getElementById('app');
 let lastModal = null;
 const draw = () => {
   render(html`<${App} />`, root);
-  // A dialog closed: the cursor goes back to the composer.
-  if (lastModal && !S.modal) focusComposer();
+  // In a chat's own tab (the IDE), a dialog closing puts the cursor back in the composer. The desktop app's dialogs
+  // give focus back to what opened them (Modal).
+  if (lastModal && !S.modal && isChatPanel()) focusComposer();
   lastModal = S.modal;
 };
 onChange(draw);

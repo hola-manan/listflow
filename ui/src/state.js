@@ -124,8 +124,10 @@ function compose({ text, attachments }) {
   focusComposer();
 }
 
-/** Puts the cursor in the composer once the screen has drawn. */
-/** A dialog that opened in the meantime keeps the cursor: the composer gets it back when the dialog closes (app.js). */
+/**
+ * Puts the cursor in the composer once the screen has drawn. A dialog that opened in the meantime keeps the cursor:
+ * in a chat's own tab, the composer gets it back when the dialog closes (app.js).
+ */
 export const focusComposer = () => setTimeout(() => { if (!S.modal) document.getElementById('composer-input')?.focus(); }, 50);
 
 function handleEvent(ev) {
@@ -133,6 +135,7 @@ function handleEvent(ev) {
   if (ev.type === 'host.focusComposer') return focusComposer();
   if (ev.type === 'host.modal') { S.modal = ev.modal; return update(); }
   if (ev.type === 'host.toggleSideAsk') return setLayout({ right: !S.layout.right });
+  if (ev.type === 'host.chatDeleted') return forgetChat(ev.chatId);
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
   if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
@@ -166,7 +169,8 @@ export async function init() {
   }
   if (!S.tabs.length) await newChat();
   update();
-  focusComposer();
+  // A chat's own tab (the IDE) opens ready to type; the desktop app keeps its focus as it was.
+  if (isChatPanel()) focusComposer();
   window.claude.ready?.(); // a host that sends things to the screen waits for this
 }
 
@@ -213,7 +217,7 @@ export async function newChat(opts = {}) {
   S.tabs.push(tab);
   S.activeTab = tab.id;
   update();
-  focusComposer();
+  if (isChatPanel()) focusComposer();
   return info;
 }
 
@@ -288,9 +292,13 @@ export async function closeTab(tabId, { ask = true } = {}) {
 export async function deleteChat(chatId) {
   const tab = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
   if (tab) await closeTab(tab.id, { ask: false });
-  // Closing put any queued messages back in its draft; the chat is going, so they go with it.
-  delete S.drafts[chatId];
   await api().deleteChat(chatId);
+  forgetChat(chatId);
+}
+
+/** What the screen keeps of a deleted chat goes too: its draft (closing put any queued messages there) and its importance picks. */
+function forgetChat(chatId) {
+  delete S.drafts[chatId];
   S.app.chats = S.app.chats.filter((c) => c.chatId !== chatId);
   forgetReplyImportance(chatId);
   update();

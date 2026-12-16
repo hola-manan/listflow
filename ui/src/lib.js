@@ -25,10 +25,13 @@ const CODICONS = {
   check_box: 'pass-filled', check_box_outline_blank: 'circle-large-outline',
 };
 
+/** Codicons are drawn for 16px: larger, they blur. */
+const CODICON_MAX_SIZE = 16;
+
 /** An icon: Material Symbols in the app, the editor's codicon (when there is one) inside an IDE. */
 export const Icon = ({ name, size = 18, class: cls = '', fill = false }) => {
   const codicon = IDE && CODICONS[name];
-  if (codicon) return html`<span class=${`codicon codicon-${codicon} shrink-0 ${cls}`} style=${`font-size:${Math.min(size, 16)}px`} aria-hidden="true"></span>`;
+  if (codicon) return html`<span class=${`codicon codicon-${codicon} shrink-0 ${cls}`} style=${`font-size:${Math.min(size, CODICON_MAX_SIZE)}px`} aria-hidden="true"></span>`;
   return html`<span class=${`material-symbols-outlined shrink-0 ${cls}`} style=${`font-size:${size}px;${fill ? "font-variation-settings:'FILL' 1;" : ''}`} aria-hidden="true">${name}</span>`;
 };
 

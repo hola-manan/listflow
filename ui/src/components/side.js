@@ -10,7 +10,7 @@ function IdeHeader({ side, answeredBy }) {
     <button type="button" aria-label=${label} title=${label} onClick=${onClick} class="ide-action"><${Icon} name=${icon} size=${16} /></button>`;
   return html`
   <div class="flex flex-col gap-1 -mx-4 px-4 pb-3 border-b border-dark-outline-variant">
-    <div class="h-[35px] flex items-center justify-between -mr-2">
+    <div class="ide-view-header flex items-center justify-between -mr-2">
       <span class="ide-view-title">Side Ask</span>
       <div class="flex items-center gap-0.5">
         ${side?.turns.length > 0 && action('delete_sweep', 'Clear Side Ask', resetSideAsk)}
