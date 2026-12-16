@@ -3,7 +3,7 @@ import { html, Icon, cx, useState, useEffect, useLayoutEffect, useRef, fmtSize, 
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
 import { ShortcutsModal } from './shortcuts-modal.js';
 import { CATEGORIES, MIN_IMPORTANCE, MAX_IMPORTANCE } from '../categories.js';
-import { AGENT_DEFAULT_MODEL, AGENT_VENDORS, sortModelChoices } from '../sorter.js';
+import { SortingSection, smallSelectCls } from './sorting-section.js';
 
 const IMPORTANCE_LEVELS = Array.from({ length: MAX_IMPORTANCE - MIN_IMPORTANCE + 1 }, (_, i) => MIN_IMPORTANCE + i);
 
@@ -261,7 +261,7 @@ function SettingsModal() {
             ${CATEGORIES.find((c) => c.id === id)?.label ?? id}
             <select disabled=${!processed} value=${historyMin[id]} aria-label=${`Lowest importance for ${CATEGORIES.find((c) => c.id === id)?.label ?? id}`}
               onChange=${(e) => setHistoryMin({ ...historyMin, [id]: Number(e.currentTarget.value) })}
-              class="rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant py-0.5 pl-2 pr-7 font-body text-body-sm focus:ring-dark-primary">
+              class=${smallSelectCls}>
               ${IMPORTANCE_LEVELS.map((n) => html`<option value=${n}>${n === MAX_IMPORTANCE ? `${n} only` : `${n}+`}</option>`)}
             </select>
           </label>`)}
@@ -277,38 +277,6 @@ function SettingsModal() {
       sub="On your first message after the reset time. Without a reset time, pick Claude in the agent menu." />
     ${S.app.enterprise && html`<${OrganizationSection} ent=${S.app.enterprise} />`}
   <//>`;
-}
-
-/** The small inline selects of Settings (as the importance ones). */
-const smallSelectCls = 'rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant py-0.5 pl-2 pr-7 font-body text-body-sm focus:ring-dark-primary';
-
-/** Which agent sorts replies (default: each chat's own), and the model each agent sorts with (default: its cheap one). */
-function SortingSection({ agentId, setAgentId, models, setModels }) {
-  const agents = S.app.agents;
-  const shown = agentId ? agents.filter((a) => a.id === agentId) : agents;
-  const where = agentId ? `Every reply goes to ${AGENT_VENDORS[agentId] ?? agents.find((a) => a.id === agentId)?.label} to be sorted.`
-    : 'Each reply is sorted by the agent its chat runs on, so it goes only where the chat already sent it.';
-  return html`
-  <div class="flex flex-col gap-1.5">
-    <label class="flex items-center gap-2 font-body text-label-md text-dark-on-surface">
-      Sort replies with
-      <select value=${agentId} aria-label="Agent that sorts replies" onChange=${(e) => setAgentId(e.currentTarget.value)} class=${smallSelectCls}>
-        <option value="">Each chat’s own agent</option>
-        ${agents.map((a) => html`<option value=${a.id}>${a.label}</option>`)}
-      </select>
-    </label>
-    <div class="flex flex-wrap gap-3">
-      ${shown.map((a) => html`
-        <label key=${a.id} class="inline-flex items-center gap-1.5 font-body text-body-sm text-dark-on-surface-variant">
-          ${a.label} model
-          <select value=${models[a.id] ?? ''} aria-label=${`Model ${a.label} sorts with`} onChange=${(e) => setModels({ ...models, [a.id]: e.currentTarget.value })} class=${smallSelectCls}>
-            ${sortModelChoices(a).map((m, i) => html`<option value=${i === 0 && a.lightModels?.length ? '' : m.id}>${m.label}${i === 0 && a.lightModels?.length ? ' (default)' : m.note ? ` · ${m.note}` : ''}</option>`)}
-            <option value=${a.lightModels?.length ? AGENT_DEFAULT_MODEL : ''}>${a.label}’s own default${a.lightModels?.length ? '' : ' (default)'}</option>
-          </select>
-        </label>`)}
-    </div>
-    <span class="font-body text-body-sm text-dark-on-surface-variant">${where} Sorting reads the turn and changes nothing, at low effort on a cheap model, so each sort uses a small part of your plan’s limit.</span>
-  </div>`;
 }
 
 const Check = ({ checked, disabled, onChange, title, sub }) => html`
