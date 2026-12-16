@@ -40,7 +40,7 @@ const ACTIONS = {
   tab1: (index) => showTab(tabAfter(S.tabs.map((t) => t.id), S.activeTab, index)),
   lastTab: () => showTab(tabAfter(S.tabs.map((t) => t.id), S.activeTab, 'last')),
   focusPrompt: () => document.querySelector('#composer-input')?.focus(),
-  stop: () => { const c = activeChat(); if (c?.status === 'running') stop(c.info.chatId); },
+  stop: () => { const c = activeChat(); if (c?.status === 'running' || c?.status === 'waiting') stop(c.info.chatId); },
   nextItem: () => moveItem(1),
   prevItem: () => moveItem(-1),
   toggleSidebar: () => setLayout({ left: !S.layout.left }),

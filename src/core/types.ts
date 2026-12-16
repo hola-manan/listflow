@@ -6,6 +6,8 @@
  * created) and, once the agent has started, to an agent session (`sessionId`).
  */
 
+import type { HistoryCutoffs } from './processed-history.js';
+
 export interface TokenUsage {
   input: number;
   output: number;
@@ -230,7 +232,8 @@ export type CoreEvent = Base &
     | { type: 'tokens.update'; turn: TokenUsage; session: TokenUsage; sessionCostUsd: number }
     | { type: 'api.exchange'; exchange: ApiExchange }
     | { type: 'processor.output'; processor: string; data: unknown }
-    | { type: 'status'; state: 'idle' | 'running' | 'closed' }
+    /** waiting: a message is held until the sorter finishes the chat's earlier replies (processed history). */
+    | { type: 'status'; state: ChatStatus | 'closed' }
     | { type: 'chat.updated'; chat: ChatInfo }
     /** Messages sent while a turn ran, waiting to go together as the next turn. Not saved (like chat.updated). */
     | { type: 'queue.updated'; queued: QueuedMessage[] }
@@ -247,6 +250,9 @@ export type CoreEvent = Base &
         isRetrying: boolean;
       }
   );
+
+/** `waiting`: a message is held until the chat's earlier replies are sorted (processed history). */
+export type ChatStatus = 'idle' | 'waiting' | 'running';
 
 /** A message sent while the chat was busy; it goes out when the running turn ends. */
 export interface QueuedMessage { queuedId: string; text: string; attachments: string[]; at: string }
@@ -290,6 +296,13 @@ export interface EngineSettings {
    * (src/core/processed-history.ts). Read at the start of every turn. Default: on.
    */
   processedHistory?: () => boolean;
+  /**
+   * The lowest importance of a sorted item that goes into processed history, per category (needs_you, built,
+   * findings, next). Bugs & fixes never go. Read when a turn's entry is made. Default: 4 for each.
+   */
+  historyCutoffs?: () => HistoryCutoffs;
+  /** How long a message waits for earlier replies to be sorted before it goes with the full history. Default: 5 minutes. */
+  historySortWaitMs?: number;
   /** How long Claude keeps the main chat's prompt cache. Read at the start of every turn. Default: '1h'. */
   cacheTtl?: () => CacheTtl;
 }

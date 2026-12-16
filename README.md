@@ -1,13 +1,13 @@
-# Listflow
+# Weft
 
 A desktop app around Claude Code. Claude runs exactly as it does in the
-terminal; Listflow changes only what you see. Each reply is sorted into what
+terminal; Weft changes only what you see. Each reply is sorted into what
 needs you, what was built, findings, next steps and fixes, and every token
 that goes in or out is yours to process. What it shows and why: `docs/spec.md`.
 
 ```
 ┌ ui/ ─────────────────────────────────────────────────────────────┐
-│ Your Listflow screens (Preact + htm, Tailwind with your tokens)   │
+│ Your Weft screens (Preact + htm, Tailwind with your tokens)       │
 │ talks only to window.claude  (API.md)                             │
 └───────────────┬──────────────────────────────────────────────────┘
                 │ events ↑  commands ↓        (src/electron/)
@@ -28,7 +28,7 @@ switching to Antigravity when Claude hits its limit, have the Antigravity CLI
 (`agy`) on your PATH and signed in when the app starts. Without it, Side Ask
 runs on a read-only fork of the Claude session instead, replies stay as a plain
 split list, and a chat that hits Claude's limit just stops with the error.
-To use an agy that isn't on your PATH, set `LISTFLOW_AGY_COMMAND` to its path
+To use an agy that isn't on your PATH, set `WEFT_AGY_COMMAND` to its path
 (or a JSON array, such as `["node", "test/fake-agy.mjs"]` for the test fake).
 
 ```bash
@@ -69,13 +69,13 @@ npm run test:app     # drives the real app window (Linux: prefix with xvfb-run -
 | **Whole chat** | Switch at the top of a chat: everything built and found so far, plus the questions and next steps no later turn has settled. |
 | **Agents** | Pick Claude Code or Antigravity per chat in the composer's agent menu. The new agent gets the chat so far as a transcript; going back to one the chat ran on before resumes its own session, model and permissions, and it gets only what happened while it was away. |
 | **Switch at Claude's limit** | When Claude Code stops at its usage limit, a rate limit (after Claude Code's own retries) or out of credits, the chat moves to Antigravity with the chat so far and your cut-off request runs again there. A note in the chat says why and when Claude's limit resets. While Claude is known to be at its limit, other chats start on Antigravity without trying Claude first. Your first message after the reset time moves the chat back to Claude. Both are on by default and can be turned off in ⚙ Settings (`autoSwitchToAgy`, `switchBackToClaude` in `settings.json`). Moving sends the chat to Google. |
-| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, its answer, and a work log of what it read, ran and changed) instead of every message, tool call and tool result. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
-| **Composer** | Attach files from the connected folder, pick agent, model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. While a reply runs, Enter (or Queue) queues your message; queued messages show under the reply and go out together when it ends (see `docs/spec.md`, section 4). New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
+| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, then the items Antigravity sorted from the reply that score 4 or 5; Bugs & fixes and narration left out) instead of every message, tool call and tool result. Your next message waits until the last replies are sorted. The cutoff is set per category in ⚙ Settings. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
+| **Composer** | Attach files from the connected folder, pick agent, model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. While a reply runs, Enter (or Queue) queues your message; queued messages show under the reply and go out together when it ends, once its reply is sorted (see Processed history, and `docs/spec.md` section 4). New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
 | **Permission card** | In Read + Edit, Ask before shell or Read-only mode, when Claude wants to run a command or edit a file, you get Allow / Always allow / Deny, right in the chat. |
 | **Question and plan cards** | When Claude asks mid-task (`AskUserQuestion`), pick an option, type your own, or Skip; your answer goes back to Claude. When it asks to approve a plan (`ExitPlanMode`), read the plan, then Approve or Keep planning with feedback. Only you answer these, in every permission mode. |
 | **Side Ask** | Off-record questions in the right drawer, answered by Antigravity (`agy`). Its first question carries the chat's whole transcript (prompts, replies, tool calls and results); follow-ups carry only what the chat added since. It runs read-only, and nothing goes back into the chat. |
 | **Connect folder** | Sets the folder new chats work in, with ignore patterns and an access level (Full access by default). |
-| **Connect Git** | Clones from GitHub, GitLab, Bitbucket or SSH using your own git credentials, into `~/Listflow/repos/<name>` (`<owner>-<name>` when another repo already has that name), with submodules. The repo's default branch is picked first, or you choose one. Connecting a repo again brings it up to date; uncommitted changes and local commits are never touched. Closing the dialog stops a clone. Recent repos are remembered. |
+| **Connect Git** | Clones from GitHub, GitLab, Bitbucket or SSH using your own git credentials, into `~/Weft/repos/<name>` (`<owner>-<name>` when another repo already has that name), with submodules. The repo's default branch is picked first, or you choose one. Connecting a repo again brings it up to date; uncommitted changes and local commits are never touched. Closing the dialog stops a clone. Recent repos are remembered. |
 | **Claude Code chats** | The first time the app starts, it offers (once) to bring in the chats you had in Claude Code (`~/.claude/projects`). They appear in Recent lists with their titles and folders, and sending a message continues one where it left off. You choose whether every imported reply is sorted right away (three replies at a time across chats, so your live chats keep a free place; progress in the left rail) or as you open each chat. |
 | **Recent lists** | Saved chats. Reopening one redraws it from the logs and resumes its Claude session. |
 | **Keyboard shortcuts** | New chat, closing and switching tabs, the prompt box, Stop, moving through a reply's items, the sidebars and the dialogs. **?** or Ctrl+/ (⌘/ on a Mac) lists them, and so does the keyboard button next to ⚙ Settings. See [Keyboard shortcuts](#keyboard-shortcuts). |
@@ -115,7 +115,7 @@ Each one is an object with any of these hooks (`src/core/processor.ts`):
 | `onEvent(event)` | every event live, including stream chunks | observe |
 | `onApiExchange(ex)` | every raw API request and response, with token usage | observe |
 | `onTurnEnd(turn)` | the whole turn, after structuring | observe (e.g. update project memory) |
-| `processTurn(turn)` | the finished turn (main chats only) | **return `{ user, assistant }`**: what Claude gets of this turn from now on. First processor that returns wins; otherwise the built-in. Runs in the background; keep it deterministic |
+| `processTurn(turn)` | the finished turn (main chats only) | **return `{ user, assistant }`**: what Claude gets of this turn from now on. First processor that returns wins; otherwise the sorted items (see [Processed history](#processed-history)). Runs in the background; keep it deterministic |
 | `onToolRequest(req)` | a permission request (not Claude's questions or plan approval) | return `'allow'` / `'deny'` |
 
 `ctx.publish(data)` sends anything to the UI as a `processor.output` event.
@@ -138,11 +138,16 @@ agy holds about 140 MB of memory while Claude works.
 ## Where data goes
 
 App data is in your user-data folder:
-- macOS: `~/Library/Application Support/listflow/data`
-- Windows: `%APPDATA%\listflow\data`
-- Linux: `~/.config/listflow/data`
+- macOS: `~/Library/Application Support/weft/data`
+- Windows: `%APPDATA%\weft\data`
+- Linux: `~/.config/weft/data`
 
-The CLI uses `~/.listflow`.
+The CLI uses `~/.weft`.
+
+Weft used to be called Listflow. The first time Weft starts, it moves the old `listflow` folder (and the CLI's
+`~/.listflow`) to the new name, so chats and settings stay. Close Listflow first: while it has the folder open, Weft
+asks you to close it and quits. On macOS an API key saved by Listflow can't be read after the move; enter it again in
+Settings.
 
 ```
 chats.json                     chat index (title, folder, agent session id)
@@ -161,7 +166,7 @@ With the enterprise layer on, `enterprise-state.json` (cached policy, unsent aud
 
 ## Enterprise layer (off by default)
 
-Listflow can run under a company's enterprise server (`../../enterprise-layer`; its `docs/integration-guide.md` and `docs/plugin-contract.md`). It turns on when an organization's server URL is set, through the `LISTFLOW_ENTERPRISE_URL` environment variable (for IT to set on managed machines) or `enterpriseUrl` in `settings.json`. With neither set, nothing below runs and Listflow works as it always did.
+Weft can run under a company's enterprise server (`../../enterprise-layer`; its `docs/integration-guide.md` and `docs/plugin-contract.md`). It turns on when an organization's server URL is set, through the `WEFT_ENTERPRISE_URL` environment variable (for IT to set on managed machines) or `enterpriseUrl` in `settings.json`. With neither set, nothing below runs and Weft works as it always did.
 
 When it's on (all in `src/enterprise/`, which wraps the agent adapters; the engine and Claude Code run as before):
 - **Sign-in:** Settings, Organization. A short code, confirmed in the browser with the company's single sign-on. The refresh token is encrypted with your OS keychain in `enterprise-state.json` in the user-data folder.
@@ -173,7 +178,7 @@ When it's on (all in `src/enterprise/`, which wraps the agent adapters; the engi
 Where this departs from the layer's integration guide, and why:
 - Commands are checked with the contract's `evaluateCommand`, not the SDK's `checkCommand`: the SDK's version records each blocked command's text in the audit log, which is more than session details.
 - The check is a `PreToolUse` hook, not `canUseTool` as the guide suggests: Claude Code skips `canUseTool` in Full access and for tools your settings already allow. The hook still runs when a cloned repo's settings set `disableAllHooks` (tested).
-- Listflow sends permission levels as ladder names (`read-only` … `full-auto`), because its Antigravity modes don't match the layer's `PERMISSION_MAP`. Antigravity is refused at Full access, since its commands can't be checked first.
+- Weft sends permission levels as ladder names (`read-only` … `full-auto`), because its Antigravity modes don't match the layer's `PERMISSION_MAP`. Antigravity is refused at Full access, since its commands can't be checked first.
 
 Limits: the server URL comes from an environment variable or the user's own `settings.json`, so a user can remove it and switch the layer off; IT-managed config that users can't change (registry, macOS profile) isn't done. A turn is refused when the session is refused, so a daily token budget or the concurrent-session limit stops new sessions, not turns in a running one.
 
@@ -238,19 +243,38 @@ against the real `agy` or a real claude.ai plan limit.
 ## Processed history
 
 Claude Code sends Claude the whole conversation on every call: every earlier
-prompt, reply, tool call and tool result. Listflow sends what matters instead.
+prompt, reply, tool call and tool result. Weft sends what matters instead.
 
-- **After each turn**, the finished turn is processed in the background into
-  one entry: your message, Claude's final answer, and a work log (files read,
-  written and edited, commands run and their errors, searches, your answers to
-  its questions and plans). Thinking, tool output and subagent internals are
-  left out. Entries are appended to `processed-history.jsonl` and never edited.
-  A processor's `processTurn` hook can replace the built-in processing.
+- **After each turn is sorted** (decided 2026-12-15), it becomes one entry:
+  your message, then the sorted items whose importance passes the cutoff for
+  their category, grouped as Needs you, Built, Findings and Next steps (title,
+  file, evidence and the quote). The cutoff is 4 (scores 4 and 5) for each,
+  and can be set per category in ⚙ Settings (`historyMinImportance`). Left
+  out entirely: Bugs & fixes (own and preexisting, whatever the score), items
+  with no score, the sorter's one-line summary, and everything the sorter
+  doesn't make an item of (narration, tool calls and output, thinking). Your
+  answers to Claude's questions and plans during the turn stay. Entries are
+  appended to `processed-history.jsonl` and never edited, so a new cutoff
+  applies to replies sorted after it. A processor's `processTurn` hook can
+  replace this.
+- **Waiting for the sort:** a message sent while an earlier reply is still
+  being sorted waits for it (the chat shows "waiting"). Unsorted earlier
+  replies are queued then too, and a failed sort gets its second try. After
+  5 minutes the message goes anyway, with the raw history. With more than 3
+  replies to sort (an old or imported chat), it doesn't wait: it goes with
+  the raw history while they're sorted. Stop cancels the waiting message and
+  puts it back in the composer, with any messages queued after it, in the
+  order you wrote them.
+- **A turn that can't be sorted** (Antigravity isn't installed, sorting is
+  off for the organization, the reply was empty, or both tries failed) goes as
+  your message and Claude's final reply, without a work log.
+- Entries made before 2026-12-15 (the answer and a work log) are replaced by
+  a new entry once, so each chat's cache is rebuilt once.
 - **At a turn's first call**, the capture proxy swaps the earlier turns in
   Claude Code's request for the processed entries, one user/assistant pair
   per turn, plain text. Claude Code's own start (the `<system-reminder>`
   blocks with CLAUDE.md and the environment message) is kept, and a short
-  note tells Claude that earlier turns are summaries. The history is fixed at
+  note tells Claude that earlier turns are condensed. The history is fixed at
   that moment: every later call of the same turn gets exactly the same
   prefix, and the turn's own messages (tool calls, results, thinking) go
   through untouched. That keeps the cache valid and Claude's thinking blocks
@@ -261,8 +285,8 @@ prompt, reply, tool call and tool result. Listflow sends what matters instead.
   Writing a 1-hour entry costs 2x the input price (5 minutes: 1.25x); reading
   it costs 0.1x either way. Turn **Keep Claude's cache for an hour** off to go
   back to 5 minutes, where Claude Code's own markers are left as they are.
-- **Falls back to the raw history** when the previous turn's entry isn't
-  ready yet, when processed history is off, on a chat's first turn, and on
+- **Falls back to the raw history** when an earlier turn's entry isn't
+  ready yet (its sort didn't finish within 5 minutes, or was stopped), when processed history is off, on a chat's first turn, and on
   Side Ask. `turn.end` says which (`history.mode`, `history.reason`).
 - Only the main agent's calls are changed. Subagents, compaction's own
   summary call and title calls have a different system prompt and pass
@@ -307,7 +331,7 @@ their permissions set before they start.
 ## Changing the design
 
 - Colours, type and spacing come from `tailwind.config.cjs`, made from
-  `listflow_design_system.md`.
+  `weft_design_system.md`.
 - Components are in `ui/src/components/`.
 - After editing, run `npm run build:ui`, or use `npm run ui:preview` and
   refresh the browser.
@@ -327,4 +351,4 @@ their permissions set before they start.
   Anthropic doesn't allow third-party apps to offer claude.ai login unless
   approved. If you package it with electron-builder, unpack the SDK from the
   asar (`asarUnpack: ["node_modules/@anthropic-ai/**"]`) or set
-  `LISTFLOW_CLAUDE_EXECUTABLE`.
+  `WEFT_CLAUDE_EXECUTABLE`.

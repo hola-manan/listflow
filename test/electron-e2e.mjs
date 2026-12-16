@@ -11,7 +11,7 @@ import { _electron as electron } from 'playwright';
 import { startMockApi } from './mock-api.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-electron-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-electron-'));
 const work = path.join(tmp, 'project');
 const home = path.join(tmp, 'home');
 fs.mkdirSync(work); fs.mkdirSync(home);
@@ -22,12 +22,12 @@ const mock = await startMockApi(work);
 const app = await electron.launch({
   args: [root, '--no-sandbox'],
   env: {
-    ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(tmp, 'config'), LISTFLOW_USER_DATA: path.join(tmp, 'user-data'), ANTHROPIC_API_KEY: 'sk-ant-test-not-real',
-    LISTFLOW_UPSTREAM: mock.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
+    ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(tmp, 'config'), WEFT_USER_DATA: path.join(tmp, 'user-data'), ANTHROPIC_API_KEY: 'sk-ant-test-not-real',
+    WEFT_UPSTREAM: mock.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
     // Claude Code's own folder in the temp dir too: the test's chats stay out of ~/.claude, and the app finds no chats to offer importing.
     CLAUDE_CONFIG_DIR: path.join(tmp, 'claude-config'),
     // The fake agy, so Side Ask and sorting never reach the real Antigravity.
-    LISTFLOW_AGY_COMMAND: JSON.stringify([process.execPath, path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agy.mjs')]),
+    WEFT_AGY_COMMAND: JSON.stringify([process.execPath, path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agy.mjs')]),
   },
 });
 const win = await app.firstWindow();

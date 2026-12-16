@@ -5,9 +5,9 @@
  */
 import path from 'node:path';
 import os from 'node:os';
-import { Store } from './core/index.js';
+import { LEGACY_APP_NAME, Store, adoptLegacyFolder } from './core/index.js';
 
-const store = new Store(process.env.LISTFLOW_DATA ?? path.join(os.homedir(), '.listflow'));
+const store = new Store(process.env.WEFT_DATA ?? adoptLegacyFolder(path.join(os.homedir(), `.${LEGACY_APP_NAME}`), path.join(os.homedir(), '.weft')));
 const id = process.argv[2];
 if (!id) {
   console.table(store.listChats().map((c) => {

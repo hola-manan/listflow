@@ -7,12 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { Engine, readJsonl } from '../dist/core/index.js';
+import { Engine, HISTORY_NOTE, readJsonl } from '../dist/core/index.js';
 import { createProcessors } from '../dist/processors/index.js';
 import { claudeAdapter, createAntigravityAdapter } from '../dist/adapters/index.js';
 import { startMockApi, QUESTION, PLAN } from './mock-api.mjs';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-test-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-test-'));
 const work = path.join(tmp, 'project');
 fs.mkdirSync(work);
 fs.writeFileSync(path.join(work, 'hello.txt'), 'hello from the test file\n');
@@ -26,6 +26,8 @@ const sortLog = path.join(tmp, 'agy-sort.jsonl');
 /** Would answer Claude's questions and plans for the user if the engine let it. */
 const overeager = { name: 'overeager', onToolRequest: ({ toolName }) => (['AskUserQuestion', 'ExitPlanMode'].includes(toolName) ? 'allow' : undefined) };
 let isSortingOn = true;
+/** Processed history waits for earlier replies to be sorted before a message goes; off where a test needs a reply left unsorted. */
+let isHistoryOn = true;
 const processorsFor = () => [overeager, ...createProcessors({ sortReplies: { adapter: fakeAgyAdapter, isEnabled: () => isSortingOn, env: { ...process.env, FAKE_AGY_LOG: sortLog } } })];
 const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const PLAN_FEEDBACK = 'Use fewer steps';
@@ -42,7 +44,7 @@ const answerAs = (eng) => (e) => {
 const home = path.join(tmp, 'home');
 fs.mkdirSync(home);
 const engine = new Engine({
-  dataDir: path.join(tmp, 'data'), apiKey: 'sk-ant-test-not-real', upstream: mock.url,
+  dataDir: path.join(tmp, 'data'), apiKey: 'sk-ant-test-not-real', upstream: mock.url, processedHistory: () => isHistoryOn,
   extraEnv: {
     HOME: home, USERPROFILE: home, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
     FAKE_AGY_LOG: agyLog, FAKE_AGY_FLAKY_MARKER: path.join(tmp, 'agy-flaked'),
@@ -120,19 +122,72 @@ await offDone;
 await new Promise((r) => setTimeout(r, 300));
 const runsWhileOff = sorterRuns().length - runsBeforeOff;
 isSortingOn = true;
+// Processed history is made of the sorted items: a message sent while the last reply is being sorted waits for it,
+// then Claude gets the items that pass the cutoff (4+), with Bugs & fixes left out.
+const mainBodies = (from) => mock.requests.slice(from).filter((r) => r.url.startsWith('/v1/messages') && r.body?.tools?.some((t) => t.name === 'Write')).map((r) => r.body);
+const turnEnded = (chatId) => new Promise((resolve) => { const off = engine.on('turn.end', (e) => { if (e.chatId === chatId) { off(); resolve(e); } }); });
+const waiter = engine.createChat({ cwd: work });
+const waiterShown = replyFor(engine, waiter.chatId, (r) => r.isSorting);
+await engine.send(waiter.chatId, 'Write notes');
+await waiterShown;
+const waiterFrom = mock.requests.length;
+const waiterEnded = turnEnded(waiter.chatId);
+await engine.send(waiter.chatId, 'Write more notes');
+const waiterEnd = await waiterEnded;
+const waiterBodies = mainBodies(waiterFrom);
+await sortedFor(engine, waiter.chatId);
+// A reply whose sort fails: the message waits for its second try, then Claude gets the final reply instead.
+const failing = engine.createChat({ cwd: work });
+const failingShown = replyFor(engine, failing.chatId, (r) => r.isSorting);
+await engine.send(failing.chatId, 'Write notes too');
+await failingShown;
+const failingFrom = mock.requests.length;
+const failingEnded = turnEnded(failing.chatId);
+await engine.send(failing.chatId, 'Write notes');
+const failingEnd = await failingEnded;
+const failingBodies = mainBodies(failingFrom);
+await sortedFor(engine, failing.chatId);
+
 // A middle reply whose sort fails: retried later, it must not see (or settle) the open items of the reply after it.
+// (With processed history on, the third message would wait for the retry instead: see processed-history.e2e.mjs.)
+isHistoryOn = false;
 const middle = engine.createChat({ cwd: work });
 for (const prompt of ['Write notes', 'Write notes too', 'Write notes']) {
   const settled = sortedFor(engine, middle.chatId);
   await engine.send(middle.chatId, prompt);
   await settled;
 }
+isHistoryOn = true;
+// More replies to sort than a message waits for (an old or imported chat): the message goes at once, and the
+// backlog is sorted meanwhile.
+isSortingOn = false;
+const backlog = engine.createChat({ cwd: work });
+for (const prompt of ['Write notes', 'Write notes', 'Write notes', 'Write notes']) {
+  const shown = structuredFor(backlog.chatId);
+  await engine.send(backlog.chatId, prompt);
+  await shown;
+}
+await new Promise((r) => setTimeout(r, 300));
+isSortingOn = true;
+const backlogFrom = seen.length;
+const backlogEnded = turnEnded(backlog.chatId);
+await engine.send(backlog.chatId, 'Write notes');
+await backlogEnded;
+const backlogSeen = seen.slice(backlogFrom).filter((e) => e.chatId === backlog.chatId);
+await waitFor(() => engine.unsortedReplyCount(backlog.chatId) === 0, 'the backlog to be sorted');
 // A sort still running when the engine stops (settings change, quit) must not leave the reply spinning.
 const slowSorter = engine.createChat({ cwd: work });
 const slowShown = replyFor(engine, slowSorter.chatId, (r) => r.isSorting);
 const slowSettled = sortedFor(engine, slowSorter.chatId);
 await engine.send(slowSorter.chatId, 'Write notes [slow]');
 await slowShown;
+// A message waiting for that sort can be stopped: it isn't sent, and the chat is idle again.
+const stopWhileWaiting = engine.send(slowSorter.chatId, 'Write notes').then(() => 'sent', (e) => e.message);
+await waitFor(() => seen.some((e) => e.chatId === slowSorter.chatId && e.type === 'status' && e.state === 'waiting'), 'the message to wait for the sort');
+// A message sent while another waits for the sort queues behind it (the chat is busy, as while a reply runs).
+const queuedWhileWaiting = await engine.send(slowSorter.chatId, 'And this too');
+await engine.interrupt(slowSorter.chatId);
+const stoppedWaiting = await stopWhileWaiting;
 await new Promise((r) => setTimeout(r, 500));
 await engine.stop();
 const stoppedSort = await slowSettled;
@@ -269,6 +324,50 @@ check('a sorter agy left unused (sorting turned off mid-turn) is closed when the
   assert(!unusedSorters[0].isAlive, 'still running after the turn ended');
 });
 check('no sorter agy starts while sorting is off', () => assert.equal(runsWhileOff, 0));
+const textOfBody = (b) => JSON.stringify(b.messages);
+check('processed history: a message sent while the last reply is sorted waits, then Claude gets its important items only', () => {
+  const [t1, t2] = of(waiter.chatId, 'turn.start');
+  const waited = of(waiter.chatId, 'status').find((e) => e.state === 'waiting' && e.seq > t1.seq);
+  const sorted = of(waiter.chatId, 'reply.structured').find((e) => e.reply.turnId === t1.turnId && e.reply.isSorted);
+  assert(waited && sorted && waited.seq < sorted.seq && sorted.seq < t2.seq, 'the second turn started before the first reply was sorted');
+  assert.equal(waiterEnd.history?.mode, 'processed');
+  const body = waiterBodies[0];
+  assert(body && textOfBody(body).includes(HISTORY_NOTE.slice(0, 40)), 'the first call has no processed history');
+  const history = textOfBody(body);
+  assert(history.includes('Needs you:\\n- Wants to know what else: Anything else?'), history);
+  assert(history.includes('Built:\\n- Created notes.md (notes.md; evidence: not run): added a three-line summary in notes.md'), history);
+  for (const left of ['Fixed a typo', 'Work log', 'I wrote the notes file and checked the project.']) assert(!history.includes(left), `${left} reached Claude`);
+  const [entry] = engine.getStore().readProcessedHistory(waiter.chatId);
+  assert.deepEqual([entry.turnId, entry.by, entry.user], [t1.turnId, 'sorted', 'Write notes']);
+});
+check('processed history: a reply whose sort fails twice goes as its final reply, after the second try', () => {
+  const [t1, t2] = of(failing.chatId, 'turn.start');
+  const last = of(failing.chatId, 'reply.structured').filter((e) => e.reply.turnId === t1.turnId && e.seq < t2.seq).at(-1);
+  assert.equal(last.reply.sortAttempts, 2);
+  assert.equal(failingEnd.history?.mode, 'processed');
+  const [entry] = engine.getStore().readProcessedHistory(failing.chatId);
+  assert.equal(entry.by, 'reply');
+  assert(textOfBody(failingBodies[0]).includes('I wrote the notes file and checked the project.'), 'the final reply is missing');
+  assert(!textOfBody(failingBodies[0]).includes('Work log'));
+});
+check('processed history: a message never waits on a backlog of unsorted replies; the backlog sorts meanwhile', () => {
+  assert(!backlogSeen.some((e) => e.type === 'status' && e.state === 'waiting'), 'the message waited');
+  const [firstTurn] = of(backlog.chatId, 'turn.start');
+  const sortedBacklog = new Set(of(backlog.chatId, 'reply.structured').filter((e) => e.reply.isSorted).map((e) => e.reply.turnId));
+  assert(sortedBacklog.has(firstTurn.turnId), 'the backlog was not sorted');
+  assert.equal(sortedBacklog.size, 5);
+});
+check('processed history: stopping a message that waits for a sort cancels it', () => {
+  assert.match(stoppedWaiting, /Stopped before sending/);
+  assert.equal(of(slowSorter.chatId, 'turn.start').length, 1);
+  const statuses = of(slowSorter.chatId, 'status').map((e) => e.state);
+  assert.deepEqual(statuses.slice(statuses.lastIndexOf('waiting'), statuses.lastIndexOf('waiting') + 2), ['waiting', 'idle']);
+});
+check('processed history: a message sent while another waits for a sort is queued, and stays queued after Stop', () => {
+  assert.ok(queuedWhileWaiting.queuedId, JSON.stringify(queuedWhileWaiting));
+  assert.deepEqual(of(slowSorter.chatId, 'queue.updated').at(-1).queued.map((q) => q.text), ['And this too']);
+  assert.equal(of(slowSorter.chatId, 'error').filter((e) => e.where === 'queue').length, 0, 'Stop showed a queue error');
+});
 check('a failed middle reply is retried with only earlier open items, and given up after 2 tries', () => {
   assert.deepEqual(middleOpened.sorting, [middleTurnIds[1]]);
   assert.deepEqual([middleRetry.reply.turnId, middleRetry.reply.isSorted, middleRetry.reply.sortAttempts], [middleTurnIds[1], undefined, 2]);
@@ -325,8 +424,9 @@ check('questions reach you even in Full access mode', () => {
   assert(fullAccessReply.reply.summary.includes('Blue'), fullAccessReply.reply.summary);
 });
 check('reopened chat replays its stored events', () => assert(reopened.events.some((e) => e.type === 'reply.structured')));
-check('after restart the chat resumes with full history', () => {
+check('after restart the chat resumes with its history (the earlier prompt and its sorted items)', () => {
   const reqs = engine.getStore().readExchanges(a.chatId).filter((x) => JSON.stringify(x.request?.messages ?? '').includes('And one more thing'));
-  assert(reqs.length && JSON.stringify(reqs[0].request.messages).includes('I wrote the notes file'));
+  const sent = reqs.length ? JSON.stringify(reqs[0].request.messages) : '';
+  assert(sent.includes('Write notes. key') && sent.includes('Anything else?'), sent.slice(0, 400));
 });
 console.log(`\nData in ${tmp}/data`);

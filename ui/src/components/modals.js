@@ -2,6 +2,9 @@
 import { html, Icon, cx, useState, useEffect, useLayoutEffect, useRef, fmtSize, fileIcon } from '../lib.js';
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
 import { ShortcutsModal } from './shortcuts-modal.js';
+import { CATEGORIES, MIN_IMPORTANCE, MAX_IMPORTANCE } from '../categories.js';
+
+const IMPORTANCE_LEVELS = Array.from({ length: MAX_IMPORTANCE - MIN_IMPORTANCE + 1 }, (_, i) => MIN_IMPORTANCE + i);
 
 /** After switching project: an empty chat moves to the new folder. */
 const moveEmptyChat = async () => { if (activeChat()?.turns.length === 0) await newChat(); };
@@ -195,7 +198,7 @@ function GitModal() {
       </div>`}
     ${busy && S.gitProgress && html`<p class="font-mono text-mono-md text-dark-on-surface-variant truncate">${S.gitProgress}</p>`}
     ${err && html`<p class="font-body text-body-sm text-accent break-words">${err}</p>`}
-    <p class="font-body text-body-sm text-dark-on-surface-variant">Uses your own git and its saved credentials. Repos are cloned to ~/Listflow/repos, and connecting one again brings it up to date.</p>
+    <p class="font-body text-body-sm text-dark-on-surface-variant">Uses your own git and its saved credentials. Repos are cloned to ~/Weft/repos, and connecting one again brings it up to date.</p>
   <//>`;
 }
 
@@ -208,6 +211,8 @@ function SettingsModal() {
   const [switchBack, setSwitchBack] = useState(s.switchBackToClaude ?? true);
   const [processed, setProcessed] = useState(s.processedHistory ?? true);
   const [oneHour, setOneHour] = useState(s.cacheOneHour ?? true);
+  // The app fills in every category Claude can get, with its default (the rule lives in the core: processed-history.ts).
+  const [historyMin, setHistoryMin] = useState(() => ({ ...s.historyMinImportance }));
   const hasAgy = S.app.agents.some((a) => a.id === 'antigravity');
   const [busy, setBusy] = useState(false);
   const save = async () => {
@@ -216,11 +221,12 @@ function SettingsModal() {
       const r = await window.claude.saveSettings({
         userName: name, ...(key ? { apiKey: key } : {}), ...(capture !== s.captureTraffic ? { captureTraffic: capture } : {}),
         autoSwitchToAgy: autoSwitch, switchBackToClaude: switchBack, processedHistory: processed, cacheOneHour: oneHour,
+        historyMinImportance: historyMin,
       });
       await refreshApp(); close();
       const restarted = r?.restarted ?? (key || capture !== s.captureTraffic);
       if (restarted) await resortOpenChats();
-      if (restarted) toast('Saved. Listflow restarted its agents: a reply in progress was stopped, and chats continue on your next message.', 'info');
+      if (restarted) toast('Saved. Weft restarted its agents: a reply in progress was stopped, and chats continue on your next message.', 'info');
     } catch (e) { toast(e.message); }
     setBusy(false);
   };
@@ -241,7 +247,22 @@ function SettingsModal() {
       </span>
     </label>
     <${Check} checked=${processed} onChange=${setProcessed} title="Send Claude processed history"
-      sub="Each earlier turn goes to Claude as a short summary of what you asked, what it answered and what it did, instead of every message and tool result. A reply in progress is never changed. Turn off to send the full history." />
+      sub="Each earlier turn goes to Claude as what you asked plus the important items Antigravity sorted from the reply, instead of every message and tool result. Bugs & fixes and narration are left out. Your next message waits until the last replies are sorted. A reply in progress is never changed. Turn off to send the full history." />
+    <div class=${cx('flex flex-col gap-1.5 pl-7', !processed && 'opacity-50')}>
+      <span class="font-body text-label-md text-dark-on-surface">Importance Claude gets, per category</span>
+      <div class="flex flex-wrap gap-3">
+        ${Object.keys(historyMin).map((id) => html`
+          <label key=${id} class="inline-flex items-center gap-1.5 font-body text-body-sm text-dark-on-surface-variant">
+            ${CATEGORIES.find((c) => c.id === id)?.label ?? id}
+            <select disabled=${!processed} value=${historyMin[id]} aria-label=${`Lowest importance for ${CATEGORIES.find((c) => c.id === id)?.label ?? id}`}
+              onChange=${(e) => setHistoryMin({ ...historyMin, [id]: Number(e.currentTarget.value) })}
+              class="rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant py-0.5 pl-2 pr-7 font-body text-body-sm focus:ring-dark-primary">
+              ${IMPORTANCE_LEVELS.map((n) => html`<option value=${n}>${n === MAX_IMPORTANCE ? `${n} only` : `${n}+`}</option>`)}
+            </select>
+          </label>`)}
+      </div>
+      <span class="font-body text-body-sm text-dark-on-surface-variant">Applies to replies sorted from now on; earlier turns keep what Claude already has, so its cache stays valid.</span>
+    </div>
     <${Check} checked=${oneHour} onChange=${setOneHour} title="Keep Claude’s cache for an hour"
       sub="Claude reuses the start of the conversation for an hour instead of 5 minutes. Saving it costs a little more (2x instead of 1.25x the input price), and reusing it stays at a tenth." />
     <${Check} checked=${autoSwitch} onChange=${setAutoSwitch} title="Switch to Antigravity when Claude hits its limit"
@@ -283,7 +304,7 @@ function OrganizationSection({ ent }) {
       <span class=${muted}>Reply sorting: ${ent.hasStructurer ? 'included in your license' : 'not included in your license, so replies show unsorted'}.</span>
       <button type="button" onClick=${() => run(() => window.claude.enterpriseSignOut())} disabled=${busy} class=${link}>Sign out</button>`
     : html`
-      <span class=${muted}>Your organization manages Listflow through ${ent.serverUrl}. Sign in to start chats.</span>
+      <span class=${muted}>Your organization manages Weft through ${ent.serverUrl}. Sign in to start chats.</span>
       <button type="button" onClick=${() => run(() => window.claude.enterpriseSignIn())} disabled=${busy} class=${link}>Sign in with your company account</button>`}
     ${ent.problem && html`<span class=${muted}>${ent.problem}</span>`}
   </div>`;

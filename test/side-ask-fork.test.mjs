@@ -12,7 +12,7 @@ const check = async (name, fn) => {
   try { await fn(); results.push(`✓ ${name}`); } catch (e) { results.push(`✗ ${name}\n    ${e.stack?.split('\n').slice(0, 10).join('\n    ')}`); }
 };
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-side-fork-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-side-fork-'));
 
 /** A stand-in agent that can fork. Each session keeps its own sink, start options and prompts. */
 function forkingAgent(id) {

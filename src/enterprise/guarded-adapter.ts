@@ -17,7 +17,7 @@ export interface SessionGate {
   checkCommand(command: string): CommandCheck;
 }
 
-/** The layer's per-session handle, narrowed to what Listflow reports: session details only. */
+/** The layer's per-session handle, narrowed to what Weft reports: session details only. */
 export interface SessionRecord {
   usage(u: { inputTokens?: number; outputTokens?: number; costUsd?: number; durationMs?: number; model?: string }): void;
   event(action: `app.${string}`, metadata?: Record<string, unknown>): void;

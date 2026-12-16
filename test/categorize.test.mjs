@@ -205,7 +205,7 @@ const tests = {
     assert(t.entries.join('').includes('KEY=[REDACTED]'));
   },
   'deleting a chat deletes processor files named after it'() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-store-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-store-'));
     const store = new Store(dir);
     store.saveChat({ chatId: 'chat-1', kind: 'chat', title: 't', agent: 'claude', cwd: dir, permissionMode: 'default', createdAt: '', updatedAt: '' });
     const sorter = store.processorDir('sort-replies');

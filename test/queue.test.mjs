@@ -12,7 +12,7 @@ const check = async (name, fn) => {
   try { await fn(); results.push(`✓ ${name}`); } catch (e) { results.push(`✗ ${name}\n    ${e.stack?.split('\n').slice(0, 10).join('\n    ')}`); }
 };
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-queue-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-queue-'));
 const dataDir = path.join(tmp, 'data');
 
 /**
@@ -76,8 +76,8 @@ await check('a message sent while a turn runs is queued, not refused, and isn’
 });
 
 await check('reopening the chat shows the running turn and the queue', () => {
-  const { running, queued } = engine.openChat(chat);
-  assert.equal(running, true);
+  const { status, queued } = engine.openChat(chat);
+  assert.equal(status, 'running');
   assert.equal(queued.length, 2);
 });
 
