@@ -20,7 +20,7 @@ import {
 import type { Processor, ProcessorContext, TurnSummary } from './processor.js';
 import {
   addUsage, emptyUsage,
-  type AgentEvent, type AgentSwitchReason, type ApiExchange, type CacheTtl, type ChatInfo, type FailoverState, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
+  type AgentEvent, type AgentSwitchReason, type ApiExchange, type CacheTtl, type ChatInfo, type ChatStatus, type FailoverState, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
   type NewChatOptions, type NewEvent, type PermissionDecision, type PermissionMode, type PermissionResponse, type QueuedMessage, type StructuredReply, type TokenUsage,
 } from './types.js';
 
@@ -105,6 +105,11 @@ const MAX_SORT_ATTEMPTS = 2;
 const MAX_BACKFILL_PER_OPEN = 20;
 /** How long a message waits for the sorter to finish the chat's earlier replies; after that it goes with Claude Code's full history. */
 const HISTORY_SORT_WAIT_MS = 5 * 60_000;
+/**
+ * A message waits only for the replies of the last few turns. A longer backlog (an imported or old chat) is sorted in
+ * the background and the message goes with the raw history meanwhile, rather than waiting on dozens of sorts.
+ */
+const MAX_SORTS_TO_WAIT_FOR = 3;
 const STOPPED_WAITING = 'Stopped before sending: Weft was waiting for Antigravity to sort the earlier replies.';
 /** How long stop() waits for cancelled sorts to report, so an engine restart doesn't race their notes. */
 const SORT_STOP_WAIT_MS = 5_000;
@@ -192,14 +197,14 @@ export class Engine {
    * Replies not sorted yet start sorting now, which sends those turns to the sorter (Google, for agy):
    * call it only to show the chat to the user. `sorting` lists every turn id being sorted.
    */
-  openChat(chatId: string): { chat: ChatInfo; events: CoreEvent[]; running: boolean; sorting: string[]; queued: QueuedMessage[] } {
+  openChat(chatId: string): { chat: ChatInfo; events: CoreEvent[]; status: ChatStatus; sorting: string[]; queued: QueuedMessage[] } {
     const info = this.store.getChat(chatId);
     if (!info) throw new Error(`Unknown chat ${chatId}`);
     const rt = this.chats.get(chatId) ?? this.runtime(info);
     const events = this.store.readEvents(chatId);
     this.sortOlderReplies(rt, events);
     const sorting = [...this.sortsInFlight.keys()].filter((key) => key.startsWith(`${chatId}:`)).map((key) => key.slice(chatId.length + 1));
-    return { chat: rt.info, events, running: !!rt.turn || rt.isSendingQueue || !!rt.sendWait, sorting, queued: rt.queue.map((q) => ({ ...q })) };
+    return { chat: rt.info, events, status: this.statusOf(rt), sorting, queued: rt.queue.map((q) => ({ ...q })) };
   }
 
   /**
@@ -242,11 +247,27 @@ export class Engine {
     if (rt.info.kind === 'chat' && !options.retryOf) this.moveForLimits(rt);
     await this.ensureSession(rt);
     // Processed history is made of the sorter's items: an earlier reply still being sorted is waited for first.
+    let hasWaited = false;
     if (rt.info.kind === 'chat' && rt.proxy && this.isProcessedHistoryOn()) {
       // Another message may have started waiting while the session got ready.
       if (this.isBusy(rt, options)) return this.enqueue(rt, text, attachments, options);
-      await this.waitForSorts(rt);
+      hasWaited = await this.waitForSorts(rt);
     }
+    if (!hasWaited || options.isFromQueue) return this.startTurn(rt, text, attachments, options, false);
+    // The chat showed 'waiting': when no turn starts after all (an error, or the agent began one meanwhile), it shows
+    // what it is doing instead. A queue flush does this itself (sendQueue).
+    let isStarted = false;
+    try {
+      const result = await this.startTurn(rt, text, attachments, options, true);
+      isStarted = 'turnId' in result;
+      return result;
+    } finally {
+      if (!isStarted && this.chats.get(chatId) === rt) this.emitStatus(rt);
+    }
+  }
+
+  /** `hasWaited`: the message waited for sorts, so if it has to queue now it goes before messages written after it. */
+  private async startTurn(rt: ChatRuntime, text: string, attachments: string[], options: SendOptions, hasWaited: boolean): Promise<{ turnId: string } | { queuedId: string }> {
     // Side Ask and handoff context go in before the processors run, so redact-secrets also cleans the transcript.
     const handoff = rt.info.kind === 'chat' ? this.handoffText(rt, text, !!options.retryOf) : null;
     let sent = rt.info.kind === 'side' ? this.sideAskText(rt, text) : handoff?.text ?? text;
@@ -256,7 +277,7 @@ export class Engine {
     }
     if (attachments.length) sent = `${sent}\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}`;
     // The agent may have started a turn of its own while this one was getting ready.
-    if (this.isBusy(rt, options)) return this.enqueue(rt, text, attachments, options);
+    if (this.isBusy(rt, options)) return this.enqueue(rt, text, attachments, options, hasWaited);
     options.onStart?.();
     const turnId = randomUUID();
     const history = rt.proxy ? new TurnRewriter(this.historyPlan(rt, sent, options.retryOf)) : undefined;
@@ -292,11 +313,12 @@ export class Engine {
     return isBusy;
   }
 
-  private enqueue(rt: ChatRuntime, text: string, attachments: string[], options: SendOptions) {
+  private enqueue(rt: ChatRuntime, text: string, attachments: string[], options: SendOptions, isFirst = false) {
     // The queue's own turn doesn't queue again (it would lose its place and its separate messages): it waits as it is.
     if (options.isFromQueue) throw new QueueDeferred();
     const queuedId = randomUUID();
-    rt.queue.push({ queuedId, text, attachments, at: new Date().toISOString() });
+    const message = { queuedId, text, attachments, at: new Date().toISOString() };
+    if (isFirst) rt.queue.unshift(message); else rt.queue.push(message);
     this.emitQueue(rt);
     return { queuedId };
   }
@@ -335,7 +357,7 @@ export class Engine {
     } finally {
       rt.isSendingQueue = false;
       // A closed or deleted chat gets no event: writing one would bring a deleted chat's folder back.
-      if (!rt.turn && isOpen()) this.emit(rt, { type: 'status', state: 'idle' });
+      if (!rt.turn && isOpen()) this.emitStatus(rt);
     }
   }
 
@@ -389,9 +411,11 @@ export class Engine {
     if (id) { this.closeChat(id); this.sideChatOf.delete(parentChatId); }
   }
 
+  /** Stops the running turn; with none, cancels the message waiting for sorts (waitForSorts). */
   async interrupt(chatId: string) {
     const rt = this.chats.get(chatId);
-    if (rt?.sendWait) { rt.sendWait.abort(); return; }
+    // A turn the agent started while a message waits is what shows as running, so Stop ends that first.
+    if (rt?.sendWait && !rt.turn) { rt.sendWait.abort(); return; }
     await rt?.session?.interrupt();
   }
 
@@ -585,10 +609,12 @@ export class Engine {
       this.failOverNow(rt, t.limit!, t.turnId);
       await this.send(rt.info.chatId, t.original, t.attachments, { retryOf: t.turnId });
     } catch (e) {
+      // Stopped while the retry waited for sorts: the user cancelled it, and the queue stays for them to take back.
+      if ((e as Error).message === STOPPED_WAITING) return;
       this.emit(rt, { type: 'error', message: `Couldn't continue on ${this.labelOf(this.settings.failover!.to)}: ${(e as Error).message}`, where: 'failover' });
       // The queue waited for the retry; with no retry, it goes out now.
       if (rt.queue.length && !rt.turn && !rt.isSendingQueue) { rt.isSendingQueue = true; await this.sendQueue(rt); }
-      else if (!rt.turn) this.emit(rt, { type: 'status', state: 'idle' });
+      else if (!rt.turn) this.emitStatus(rt);
     }
   }
 
@@ -759,7 +785,8 @@ export class Engine {
     // Queued messages go out next, so the chat stays running (and new messages queue behind them). One flush at a
     // time: a turn that started and ended while another flush waits leaves the queue to it.
     else if (rt.queue.length && isOpen && !rt.isSendingQueue) rt.isSendingQueue = isFlushing = true;
-    else if (!rt.isSendingQueue) this.emit(rt, { type: 'status', state: 'idle' });
+    // A message still waiting for sorts (or a queue flush waiting) shows as waiting again, so Stop can cancel it.
+    else if (!rt.isSendingQueue || rt.sendWait) this.emitStatus(rt);
     try {
       if (sorter) this.startSort(rt, sorter, summary, shown);
       // Main chats only; a reply cut off by a limit runs again on the failover agent, and that retry gets the entry.
@@ -779,6 +806,15 @@ export class Engine {
   private cacheTtl(): CacheTtl { return this.settings.cacheTtl?.() ?? DEFAULT_CACHE_TTL; }
 
   private historyCutoffs() { return this.settings.historyCutoffs?.() ?? {}; }
+
+  /** A turn running (or the queue about to start one), a message waiting for sorts, or idle. */
+  private statusOf(rt: ChatRuntime): ChatStatus {
+    if (rt.turn) return 'running';
+    if (rt.sendWait) return 'waiting';
+    return rt.isSendingQueue ? 'running' : 'idle';
+  }
+
+  private emitStatus(rt: ChatRuntime) { this.emit(rt, { type: 'status', state: this.statusOf(rt) }); }
 
   /**
    * A processor's `processTurn` hook makes the finished turn's entry, if one does. Otherwise a turn that won't be
@@ -828,38 +864,48 @@ export class Engine {
   }
 
   /**
-   * Before a message goes, every earlier reply of the chat that can still be sorted is sorted: replies being sorted
-   * are waited for, unsorted ones are queued (a failed one gets its second try). The chat shows 'waiting' meanwhile;
-   * stopping it cancels the message. After HISTORY_SORT_WAIT_MS the message goes anyway (with the full history).
+   * Before a message goes, the earlier replies that can still be sorted are sorted: replies being sorted are waited
+   * for, unsorted ones are queued (a failed one gets its second try). The chat shows 'waiting' meanwhile; stopping it
+   * cancels the message. After HISTORY_SORT_WAIT_MS the message goes anyway (with the full history), and with more
+   * than MAX_SORTS_TO_WAIT_FOR replies to sort it goes at once. Returns whether the chat showed 'waiting'.
    */
-  private async waitForSorts(rt: ChatRuntime) {
+  private async waitForSorts(rt: ChatRuntime): Promise<boolean> {
+    const events = this.store.readEvents(rt.info.chatId);
+    if (this.sortableReplies(rt, events).length > MAX_SORTS_TO_WAIT_FOR) { this.sortOlderReplies(rt, events); return false; }
     const chatKey = `${rt.info.chatId}:`;
     const queuedHere = new Map<string, number>();
     const deadline = Date.now() + (this.settings.historySortWaitMs ?? HISTORY_SORT_WAIT_MS);
     const controller = new AbortController();
+    const aborted = new Promise<void>((resolve) => controller.signal.addEventListener('abort', () => resolve(), { once: true }));
     rt.sendWait = controller;
     let isWaiting = false;
     try {
       for (;;) {
         // Each reply is queued at most MAX_SORT_ATTEMPTS times here, so a sort that keeps being skipped can't loop.
-        const queued = this.sortOlderReplies(rt, this.store.readEvents(rt.info.chatId), Infinity, (turnId) => (queuedHere.get(turnId) ?? 0) < MAX_SORT_ATTEMPTS);
+        const queued = this.sortOlderReplies(rt, this.store.readEvents(rt.info.chatId), MAX_BACKFILL_PER_OPEN, (turnId) => (queuedHere.get(turnId) ?? 0) < MAX_SORT_ATTEMPTS);
         for (const q of queued) queuedHere.set(q.turnId, (queuedHere.get(q.turnId) ?? 0) + 1);
         const pending = [...this.sortResults].filter(([key]) => key.startsWith(chatKey)).map(([, outcome]) => outcome);
         const left = deadline - Date.now();
-        if (!pending.length || left <= 0) return;
+        if (!pending.length || left <= 0) return isWaiting;
         if (!isWaiting) { isWaiting = true; this.emit(rt, { type: 'status', state: 'waiting' }); }
         let timer: NodeJS.Timeout | undefined;
-        const aborted = new Promise<void>((resolve) => controller.signal.addEventListener('abort', () => resolve(), { once: true }));
         await Promise.race([Promise.allSettled(pending), aborted, new Promise<void>((resolve) => { timer = setTimeout(resolve, left); })]);
         clearTimeout(timer);
         if (controller.signal.aborted) {
-          if (this.chats.get(rt.info.chatId) === rt) this.emit(rt, { type: 'status', state: 'idle' });
+          rt.sendWait = null;
+          if (this.chats.get(rt.info.chatId) === rt) this.emitStatus(rt);
           throw new Error(STOPPED_WAITING);
         }
       }
     } finally {
       rt.sendWait = null;
     }
+  }
+
+  /** Replies of the chat that aren't sorted and would be: a sorter takes them and they failed fewer than MAX_SORT_ATTEMPTS times. */
+  private sortableReplies(rt: ChatRuntime, events: CoreEvent[]) {
+    return unsortedTurns(events).filter(({ summary, reply }) =>
+      summary.turnId !== rt.turn?.turnId && (reply.sortAttempts ?? 0) < MAX_SORT_ATTEMPTS && !!this.sorterFor(rt, summary));
   }
 
   /**

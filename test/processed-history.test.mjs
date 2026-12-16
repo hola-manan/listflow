@@ -71,6 +71,12 @@ const tests = {
     assert.deepEqual(historyCutoffs(), { needs_you: 4, built: 4, findings: 4, next: 4 });
     assert.deepEqual(historyCutoffs({ findings: 2, next: 9, built: 'x', bugs: 1 }), { needs_you: 4, built: 4, findings: 2, next: 5 });
   },
+  'cutoffs: anything not a number (a hand-edited settings file) gets the default, never 1'() {
+    const defaults = { needs_you: 4, built: 4, findings: 4, next: 4 };
+    for (const set of [null, 'x', 3, []]) assert.deepEqual(historyCutoffs(set), defaults, JSON.stringify(set));
+    assert.deepEqual(historyCutoffs({ needs_you: null, built: '', findings: [], next: true }), defaults);
+    assert.deepEqual(historyCutoffs({ next: 2.6 }), { ...defaults, next: 3 });
+  },
   'kept items: 4 and 5 only by default; bugs and unscored items never'() {
     assert.deepEqual(keptItems(sortedReply.items).map((i) => i.id), ['s1', 's3', 's5']);
     assert.deepEqual(keptItems(sortedReply.items, { findings: 1, built: 3, next: 5 }).map((i) => i.id), ['s1', 's2', 's3', 's4']);
