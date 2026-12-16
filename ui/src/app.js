@@ -1,6 +1,6 @@
 // Root layout: three zones (left rail · tabs + content + composer · Side Ask).
 import { html, render, Icon } from './lib.js';
-import { S, onChange, init, activeChat } from './state.js';
+import { S, onChange, init, activeChat, dismissToast } from './state.js';
 import { Sidebar } from './components/sidebar.js';
 import { TabBar } from './components/tabs.js';
 import { ChatView } from './components/chat.js';
@@ -11,15 +11,16 @@ import { Modals } from './components/modals.js';
 import { refreshTreeOnTurnEnd } from './workspace.js';
 import { offerImport } from './claude-code-import.js';
 import { ImportModal } from './components/import-chats.js';
+import { installShortcuts } from './shortcuts.js';
 
 function Toast() {
   if (!S.toast) return null;
   const info = S.toast.kind === 'info';
   return html`
-  <div class="fixed top-14 left-1/2 -translate-x-1/2 z-50 max-w-lg rounded-md border px-4 py-2.5 shadow-lg flex items-center gap-2 animate-enter
+  <div role="status" title="Click to dismiss" onClick=${dismissToast} class="fixed top-14 left-1/2 -translate-x-1/2 z-50 max-w-lg cursor-pointer rounded-md border px-4 py-2.5 shadow-lg flex items-center gap-2 animate-enter
     ${info ? 'bg-dark-surface-container-high border-dark-outline-variant text-dark-on-surface' : 'bg-dark-secondary-container border-dark-secondary-container text-dark-on-secondary-container'}">
     <${Icon} name=${info ? 'info' : 'error'} size=${16} class=${info ? 'text-dark-primary' : ''} />
-    <span class="font-body text-body-sm">${S.toast.message}</span>
+    <span class="font-body text-body-sm whitespace-pre-wrap break-words min-w-0">${S.toast.message}</span>
   </div>`;
 }
 
@@ -42,6 +43,8 @@ function App() {
   <${ImportModal} />
   <${Toast} />`;
 }
+
+installShortcuts();
 
 const root = document.getElementById('app');
 const draw = () => render(html`<${App} />`, root);

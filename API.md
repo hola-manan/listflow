@@ -9,10 +9,11 @@ these methods (all return promises) and listens for events. In a plain browser
 **App & settings**
 | Method | |
 |---|---|
-| `getAppState()` | `{ settings, project, recentRepos, agents, chats, enterprise }`. `enterprise` is `null` when the enterprise layer is off, else `{ serverUrl, isSignedIn, user?, org?, licenseState?, hasStructurer, allowedPermissionModes, signIn?: { userCode, url }, problem? }` |
+| `getAppState()` | `{ settings, project, recentRepos, agents, chats, enterprise, isDev }`. `isDev`: the app runs from source (not packaged), so `devRestart` exists. `enterprise` is `null` when the enterprise layer is off, else `{ serverUrl, isSignedIn, user?, org?, licenseState?, hasStructurer, allowedPermissionModes, signIn?: { userCode, url }, problem? }` |
 | `saveSettings({ apiKey?, userName?, captureTraffic?, autoSwitchToAgy?, switchBackToClaude?, processedHistory?, cacheOneHour?, historyMinImportance?, sortWith? })` → `{ restarted }` | API key is encrypted with your OS keychain. `autoSwitchToAgy` (default on): move a chat to Antigravity when Claude hits its limit. `switchBackToClaude` (default on): move it back on the first message after the limit resets. `processedHistory` (default on): send Claude earlier turns as processed entries. `historyMinImportance` (`{ needs_you?, built?, findings?, next? }`, 1-5, default 4 each): the lowest score of a sorted item Claude gets. `cacheOneHour` (default on): cache markers ask for 1 hour instead of 5 minutes. These four apply from the next turn, without restarting agents. `sortWith` (`{ agent?, models? }`): `agent` sorts every chat's replies (left out: each chat's own agent); `models` maps an agent id to a model id (left out: the agent's cheap model; `agent-default`: the agent's own default). It applies from the next sort. `restarted`: the agents were restarted (a new key, traffic recording, or the proxy starting or stopping) |
 | `enterpriseSignIn()` | Device-flow sign-in to the organization: opens the browser and resolves once approved there (the code arrives in `enterprise.status`). Rejects with `aborted` after `enterpriseCancelSignIn()` |
 | `enterpriseCancelSignIn()`, `enterpriseSignOut()` | |
+| `devRestart()` | Development only (`isDev`): runs `npm run build`, then closes the window (the usual shutdown) and reopens the app. Rejects with the end of the build output if the build fails, leaving the app running |
 
 **Project**
 | Method | |
@@ -30,8 +31,9 @@ these methods (all return promises) and listens for events. In a plain browser
 | Method | |
 |---|---|
 | `createChat({ model?, effort?, permissionMode?, agent? })` | → `ChatInfo` (agent starts on first send). `permissionMode` defaults to the project's access, or `'bypassPermissions'` with no folder |
-| `openChat(chatId)` | → `{ chat, events, running, sorting }`. Replay events to redraw. `sorting`: turn ids being sorted, including older unsorted replies (never sorted, failed or cut off) that opening the chat just queued, oldest first. Show those as sorting; any other reply left with `isSorting` was cut off. For an imported chat still waiting in "sort every reply", opening it queues all its unsorted replies, not only the newest 20 |
-| `send(chatId, text, attachments?)` | attachments are project-relative paths |
+| `openChat(chatId)` | → `{ chat, events, running, sorting, queued }`. Replay events to redraw. `running`: a turn is still going (show it as running, not cut off). `queued`: messages waiting to go out, as in `queue.updated`. `sorting`: turn ids being sorted, including older unsorted replies (never sorted, failed or cut off) that opening the chat just queued, oldest first. Show those as sorting; any other reply left with `isSorting` was cut off. For an imported chat still waiting in "sort every reply", opening it queues all its unsorted replies, not only the newest 20 |
+| `send(chatId, text, attachments?)` | → `{ turnId }`, or `{ queuedId }` when the chat is busy: a turn is running (yours, or one the agent started itself). Queued messages go out together, as one message, when the turn ends (finished, stopped or failed); `queue.updated` tracks them. They aren't saved, so quitting drops them. Side Ask doesn't queue: it rejects while busy. Attachments are project-relative paths |
+| `cancelQueued(chatId, queuedId)` | take a queued message back |
 | `sideAsk(chatId, text)` | off-record, read-only question, answered by Antigravity (`agy`, if installed) with the chat's whole transcript as context, otherwise by a fork of the chat's own session; events arrive on a side chat whose `chat.updated` has `kind:'side', parentChatId, agent` |
 | `resetSideAsk(chatId)` | |
 | `interrupt(chatId)` | stop the current turn |
@@ -54,7 +56,8 @@ Every event has `type, seq, at, chatId, sessionId`.
 | type | fields |
 |---|---|
 | `chat.updated` | `chat` (ChatInfo) |
-| `turn.start` | `turnId, text` (as sent), `originalText`, `attachments`, `handoff?: { fromAgent?, events }` (the prompt carried a transcript of that many events the agent missed), `retryOf?` (the turn id of a request cut off by a limit, sent again on the new agent) |
+| `turn.start` | `turnId, text` (as sent), `originalText`, `attachments`, `handoff?: { fromAgent?, events }` (the prompt carried a transcript of that many events the agent missed), `retryOf?` (the turn id of a request cut off by a limit, sent again on the new agent), `startedBy?: 'agent'` (the agent carried on by itself, e.g. Claude Code after a background task it started finished: `originalText` is empty and `text` says no message came from the user) |
+| `queue.updated` | `queued: { queuedId, text, attachments, at }[]`, every message waiting to go out (not saved with the chat's events) |
 | `assistant.delta` | `kind: 'text'\|'thinking'\|'tool_input', text, blockIndex, subagent` |
 | `assistant.message` | `messageId, model, content[], usage, subagent` |
 | `tool.call` / `tool.result` | `toolUseId, name, input` / `toolUseId, content, isError` |
@@ -67,8 +70,8 @@ Every event has `type, seq, at, chatId, sessionId`.
 | `processor.output` | `processor, data` |
 | `agent.limit` | `kind: 'usage'\|'rate'\|'billing', message, resetsAt?` (ISO). The agent stopped at a limit; arrives before that turn's `turn.end` |
 | `agent.switched` | `from, to, reason: 'limit'\|'limit_reset'\|'manual', message?, resetsAt?, permissionMode` (what the new agent runs at), `requestedPermissionMode?` (when the policy lowered it), `isRetrying` (the cut-off request is being sent again) |
-| `status` | `state: 'idle'\|'waiting'\|'running'\|'closed'`. `waiting`: a message is held until the chat's earlier replies are sorted (processed history) |
-| `error` | `message, where` (`claude-stderr` lines are noisy; the UI logs them to the console) |
+| `status` | `state: 'idle'\|'waiting'\|'running'\|'closed'`. `waiting`: a message is held until the chat's earlier replies are sorted (processed history); messages sent meanwhile queue. `running` can also arrive with no turn running: between a turn's end and the queued turn's start |
+| `error` | `message, where` (`claude-stderr` lines are noisy; the UI logs them to the console; `queue`: the queued messages couldn't go out, and stay queued) |
 | `git.progress` | `line` (no chatId) |
 | `import.progress` | `sorted, failed, skipped, total` (no chatId): imported replies sorted so far, while sorting every imported reply. `skipped`: not tried because sorting was turned off meanwhile (picked up at a later start) |
 | `enterprise.status` | `status`, the same shape as `getAppState().enterprise` (no chatId) |

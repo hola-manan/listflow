@@ -1,7 +1,7 @@
 // A finished reply: sorted into categories once the sorter has sorted it,
 // otherwise the plain split. "See original reply" is always at the bottom.
 import { html, Icon, Markdown, cx } from '../lib.js';
-import { S, isOpen, toggleOpen, importanceOfReply, setReplyImportance, commitImportance } from '../state.js';
+import { S, toast, isOpen, toggleOpen, importanceOfReply, setReplyImportance, commitImportance } from '../state.js';
 import { openFile } from '../workspace.js';
 import { CATEGORIES, FOLDED_KINDS, MIN_IMPORTANCE, MAX_IMPORTANCE, groupReply, passesImportance } from '../categories.js';
 
@@ -151,6 +151,11 @@ export function ItemCard({ chatId, turnId, item, n, showTurn }) {
             <button type="button" onClick=${() => openFile(item.file)}
               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-dark-surface-container-low text-dark-on-surface hover:bg-dark-surface-container border border-dark-outline-variant font-body text-label-md">
               <${Icon} name="open_in_new" size=${14} class="text-dark-primary" />Open ${item.file.split(/[\\/]/).pop()}
+            </button>`}
+          ${item.file && item.diff && window.claude.openDiff && html`
+            <button type="button" onClick=${() => window.claude.openDiff(item.file).catch((e) => toast(e.message))}
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-dark-surface-container-low text-dark-on-surface hover:bg-dark-surface-container border border-dark-outline-variant font-body text-label-md">
+              <${Icon} name="difference" size=${14} class="text-dark-primary" />View diff
             </button>`}
           ${item.scores?.importance && html`<span class="font-mono text-mono-md text-dark-on-surface-variant">Importance ${item.scores.importance}</span>`}
         </div>`}

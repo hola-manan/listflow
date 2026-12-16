@@ -23,6 +23,11 @@ export interface AgentCapabilities {
   livePermissions: boolean;
   /** Can branch a session (used by Side Ask). */
   fork: boolean;
+  /**
+   * Can go on working with no message from the user (Claude Code does when a background task it started finishes).
+   * Only then does work arriving between turns get a turn of its own; any other agent's stray events never start one.
+   */
+  continuesOnItsOwn?: boolean;
   efforts: Effort[];
 }
 

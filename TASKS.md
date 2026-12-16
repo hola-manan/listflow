@@ -6,23 +6,18 @@ Last updated 2026-12-13. Done so far: the plumbing (engine, IPC, stored events, 
 
 ---
 
-## 1. Questions from Claude ✅ done 2026-12-12
+## Follow-ups from finished work
 
-Question card (options, "Other", Skip → `[No preference]`), plan card (Approve / Keep planning with feedback; plan found in the turn because Claude Code passes an empty input), processors can't auto-answer them, tested against the real Claude Code runtime including Full access mode.
-
-## 2. Categorized reply view ✅ done 2026-12-12
-
-Spec in `docs/spec.md`; code in `src/categorize/`, `ui/src/categories.js`, `ui/src/components/{reply,chat-summary,requests}.js`. Always on (no opt-in since 2026-12-13); per-category Importance sliders; Replies / Whole chat views; "See original reply".
-
-Follow-ups:
 - [ ] `src/core/engine.ts` is now ~470 lines: move Side Ask and reply finishing out.
+- [ ] Dev Restart button: the app test checks it's there but never clicks it (Playwright doesn't follow a relaunch), so a failing build and the relaunch are only checked by hand.
 
 ## 3. Gaps from the frontend vs backend review
 - [ ] Side Ask thread is lost when the tab closes and isn't restored on reopen.
-- [ ] Closing a tab with a running agent stops it without asking.
-- [ ] Reopening a chat forces "idle" and ignores the backend's `running` flag (`state.js`).
+- [x] Closing a tab with a running agent stops it without asking. (Asks first now, 2026-12-14.)
+- [x] Reopening a chat forces "idle" and ignores the backend's `running` flag (`state.js`). (Fixed 2026-12-14.)
 - [ ] Rename chats in the UI (`renameChat` exists in the backend).
-- [ ] Smaller: diff viewer, keyboard shortcuts, ignore patterns in the Git modal, data-folder setting, searchable recent lists (capped at 30 today).
+- [x] Keyboard shortcuts (done 2026-12-13; README, Keyboard shortcuts). Ctrl/Cmd+W closes the tab, which asks first when its chat is working; the tab's × button still doesn't ask (the gap above).
+- [ ] Smaller: diff viewer, ignore patterns in the Git modal, data-folder setting, searchable recent lists (capped at 30 today).
 
 ## 4. From using the app (2026-12-13)
 

@@ -191,7 +191,7 @@ class ClaudeSession implements AgentSession {
 export const claudeAdapter: AgentAdapter = {
   id: 'claude',
   label: 'Claude Code',
-  capabilities: { captureProxy: true, livePermissions: true, fork: true, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  capabilities: { captureProxy: true, livePermissions: true, fork: true, continuesOnItsOwn: true, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   models: () => [
     { id: 'opus', label: 'Opus', note: 'Most capable' },
     { id: 'sonnet', label: 'Sonnet', note: 'Fast and capable' },

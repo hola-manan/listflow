@@ -8,7 +8,7 @@ import chatExport from './chat-export.js';
 import { autoApproveReads, redactSecrets } from './examples.js';
 
 export interface ProcessorOptions {
-  /** Sort finished replies into categories with this agent (Antigravity). Left out: replies stay as the plain split. */
+  /** Sort finished replies into categories (with the chat's own agent by default). Left out: replies stay as the plain split. */
   sortReplies?: SortRepliesOptions;
 }
 

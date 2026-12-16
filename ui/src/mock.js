@@ -167,7 +167,7 @@ export function installMock() {
     async readFile(p) { const text = FILES[p] ?? `// ${p}\n`; return { path: p, size: text.length, text, language: languageOf(p), projectName: 'acme-api', branch: 'main' }; },
     async createChat(o = {}) { const id = uid(); chats[id] = { chatId: id, kind: 'chat', title: 'New chat', agent: 'claude', cwd: project.path, model: o.model, effort: o.effort ?? 'high', permissionMode: o.permissionMode ?? 'bypassPermissions', sessionId: uid(), createdAt: now(), updatedAt: now() }; return chatInfo(chats[id]); },
     async listChats() { return Object.values(chats); },
-    async openChat(id) { return { chat: chatInfo(chats[id]), events: [], running: false, sorting: [] }; },
+    async openChat(id) { return { chat: chatInfo(chats[id]), events: [], running: false, sorting: [], queued: [] }; },
     async send(id, text, attachments) { chats[id]._attach = attachments; void runTurn(id, text); return { turnId: 'x' }; },
     async sideAsk(parent, text) {
       let side = Object.values(chats).find((c) => c.parentChatId === parent);
@@ -176,6 +176,7 @@ export function installMock() {
       return { chatId: side.chatId };
     },
     async resetSideAsk(parent) { for (const c of Object.values(chats)) if (c.parentChatId === parent) delete chats[c.chatId]; },
+    async cancelQueued() {},
     async interrupt(id) { if (chats[id]) chats[id].stop = true; chats[id]?.pending?.r(); },
     async respondPermission(id, requestId) { const p = chats[id]?.pending; if (p?.requestId === requestId) { chats[id].pending = null; p.r(); } },
     async setPermissionMode(id, m) { chats[id].permissionMode = m; },

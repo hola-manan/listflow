@@ -45,6 +45,13 @@ const step = async (name, fn) => {
 await step('app opens on the empty state', async () => { await win.getByText('See only what’s important').waitFor({ timeout: 20000 }); });
 if (shots) await win.screenshot({ path: path.join(shots, 'e1_empty.png') });
 
+// Not clicked: it would rebuild and reopen the app, and Playwright doesn't follow a relaunch.
+await step('run from source: the app says so and shows the Restart button', async () => {
+  assert.equal((await win.evaluate(() => window.claude.getAppState())).isDev, true);
+  assert.equal(await win.evaluate(() => typeof window.claude.devRestart), 'function');
+  await win.getByRole('button', { name: 'Rebuild and restart' }).waitFor({ timeout: 5000 });
+});
+
 await step('connect a folder through the modal', async () => {
   await win.getByText('Connect folder', { exact: true }).click();
   await win.getByPlaceholder('~/code/my-project').fill(work);
@@ -54,7 +61,10 @@ await step('connect a folder through the modal', async () => {
   await access.selectOption('ask'); // the next step needs a permission card
   await win.getByRole('button', { name: 'Attach folder' }).click();
   await win.getByText('Folder: project/').waitFor();
-  assert.equal(await win.locator('[aria-label="Open tabs"] [role=tab]').count(), 1, 'empty chat replaced, not duplicated');
+  // The swap (remove the empty chat, create one in the folder) finishes after the folder shows: wait for it to settle.
+  const tabs = win.locator('[aria-label="Open tabs"] [role=tab]');
+  for (const startedAt = Date.now(); (await tabs.count()) !== 1 && Date.now() - startedAt < 5000;) await win.waitForTimeout(100);
+  assert.equal(await tabs.count(), 1, 'empty chat replaced, not duplicated');
 });
 
 await step('send a prompt in a new chat', async () => {
@@ -71,6 +81,8 @@ await step('permission card appears and Allow works', async () => {
 
 await step('structured reply renders as a list', async () => {
   await win.getByText('I wrote the notes file and checked the project.').waitFor({ timeout: 60000 });
+  // The summary can show a moment before its items do, so wait for the second item first.
+  await win.locator('details').nth(1).waitFor();
   assert.equal(await win.locator('details').count(), 2);
   await win.getByText('notes.md · +3/-0').waitFor();
 });
@@ -78,7 +90,7 @@ await step('structured reply renders as a list', async () => {
 await step('the agent really wrote the file', async () => { assert.equal(fs.readFileSync(path.join(work, 'notes.md'), 'utf8'), 'a\nb\nc'); });
 
 await step('expand an item and open its file in a tab', async () => {
-  await win.getByText('Create notes.md', { exact: true }).click();
+  await win.getByText('Created notes.md', { exact: true }).click();
   await win.getByRole('button', { name: 'Open notes.md' }).click();
   await win.getByText('3 lines').waitFor();
   await win.locator('[aria-label="Open tabs"] [role=tab]', { hasText: 'Write some notes' }).click();
@@ -104,6 +116,59 @@ await step('closed chat reopens from Recent lists with its list', async () => {
   await win.locator('nav').getByText('Write some notes please').click();
   await win.getByText('I wrote the notes file and checked the project.').waitFor({ timeout: 5000 });
   await win.getByText('notes.md · +3/-0').waitFor();
+});
+
+await step('keys: ? opens the shortcuts list and Esc closes it', async () => {
+  await win.evaluate(() => document.activeElement?.blur());
+  await win.keyboard.press('Shift+Slash');
+  await win.getByRole('dialog').getByRole('heading', { name: 'Keyboard shortcuts' }).waitFor({ timeout: 5000 });
+  await win.keyboard.press('Escape');
+  await win.getByRole('dialog').waitFor({ state: 'detached', timeout: 5000 });
+});
+
+const tabCount = () => win.locator('[aria-label="Open tabs"] [role=tab]').count();
+await step('keys: Mod+T opens a new chat tab and Mod+W closes it, not the app', async () => {
+  const before = await tabCount();
+  await win.keyboard.press('ControlOrMeta+t');
+  await win.waitForFunction((n) => document.querySelectorAll('[aria-label="Open tabs"] [role=tab]').length === n, before + 1, { timeout: 5000 });
+  await win.keyboard.press('ControlOrMeta+w');
+  await win.waitForFunction((n) => document.querySelectorAll('[aria-label="Open tabs"] [role=tab]').length === n, before, { timeout: 5000 });
+  assert.equal(app.windows().length, 1);
+});
+
+const waitForTabs = (n) => win.waitForFunction((count) => document.querySelectorAll('[aria-label="Open tabs"] [role=tab]').length === count, n, { timeout: 5000 });
+await step('keys: a dialog opened while typing takes focus, and Esc gives it back to the prompt box', async () => {
+  await win.keyboard.press('ControlOrMeta+t');
+  await win.locator('#composer-input').click();
+  await win.keyboard.type('A first prompt');
+  await win.keyboard.press('ControlOrMeta+,');
+  await win.getByRole('dialog').waitFor({ timeout: 5000 });
+  await win.waitForFunction(() => document.querySelector('[role=dialog]')?.contains(document.activeElement), null, { timeout: 5000 });
+  await win.keyboard.press('Escape');
+  await win.getByRole('dialog').waitFor({ state: 'detached', timeout: 5000 });
+  await win.waitForFunction(() => document.activeElement?.id === 'composer-input', null, { timeout: 5000 });
+  assert.equal(await win.locator('#composer-input').inputValue(), 'A first prompt');
+});
+
+await step('keys: Mod+W on a new chat with a typed prompt asks first', async () => {
+  const before = await tabCount();
+  win.once('dialog', (d) => d.dismiss());
+  await win.keyboard.press('ControlOrMeta+w');
+  await win.waitForTimeout(300);
+  assert.equal(await tabCount(), before, 'turning the question down keeps the tab');
+  win.once('dialog', (d) => d.accept());
+  await win.keyboard.press('ControlOrMeta+w');
+  await waitForTabs(before - 1);
+});
+
+// Pressing keys above goes straight to the page, so check the menu itself: its Close Window would catch Mod+W first.
+await step('keys: the app menu has no Close Window, and keeps quit, zoom and dev tools', async () => {
+  const roles = await app.evaluate(({ Menu }) => {
+    const all = (items) => items.flatMap((i) => [i.role?.toLowerCase(), ...(i.submenu ? all(i.submenu.items) : [])]);
+    return all(Menu.getApplicationMenu().items);
+  });
+  assert.ok(!roles.includes('close'), 'menu still has Close Window');
+  for (const role of ['quit', 'zoomin', 'resetzoom', 'toggledevtools', 'copy', 'paste']) assert.ok(roles.includes(role), `menu lost ${role}`);
 });
 
 await step('no UI errors', async () => { assert.deepEqual(errors.filter((e) => !/Autofill|DevTools/.test(e)), []); });

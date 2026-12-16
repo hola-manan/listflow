@@ -1,6 +1,8 @@
 // Right drawer: Side Ask, off-record questions that never enter the main chat.
 import { html, Icon, Markdown, useState, useRef, useLayoutEffect } from '../lib.js';
 import { S, activeChatId, sideAsk, resetSideAsk, setLayout, stop } from '../state.js';
+import { withKeys } from '../keys.js';
+import { isMac } from '../shortcuts.js';
 
 export function SidePanel() {
   const chatId = activeChatId();
@@ -36,7 +38,7 @@ export function SidePanel() {
               class="inline-flex items-center justify-center w-7 h-7 rounded text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
               <${Icon} name="delete_sweep" />
             </button>`}
-          <button type="button" aria-label="Collapse Side Ask" onClick=${() => setLayout({ right: false })}
+          <button type="button" aria-label="Collapse Side Ask" title=${withKeys('Close Side Ask', 'sideAsk', isMac)} onClick=${() => setLayout({ right: false })}
             class="inline-flex items-center justify-center w-7 h-7 rounded text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
             <${Icon} name="chevron_right" />
           </button>
@@ -72,7 +74,7 @@ export function SidePanel() {
       <label class="flex flex-col gap-1.5 w-full">
         <span class="font-body text-label-md text-dark-on-surface">Ask on the side</span>
         <div class="flex items-center gap-2">
-          <input type="text" value=${q} onInput=${(e) => setQ(e.currentTarget.value)} disabled=${!chatId} placeholder="Quick check (off-record)..."
+          <input id="side-ask-input" type="text" value=${q} onInput=${(e) => setQ(e.currentTarget.value)} disabled=${!chatId} placeholder="Quick check (off-record)..."
             class="w-full px-3 py-2 rounded bg-dark-surface-container-lowest text-dark-on-surface placeholder:text-dark-on-surface-variant border border-dark-outline-variant focus:border-dark-primary focus:ring-2 focus:ring-dark-primary/20 focus:outline-none font-body text-body-md" />
           <button type="submit" aria-label="Send Side Ask" disabled=${running || !q.trim()}
             class="inline-flex items-center justify-center w-9 h-9 rounded bg-dark-secondary text-dark-on-secondary hover:opacity-90 disabled:opacity-50 transition-opacity duration-state-change shrink-0">
