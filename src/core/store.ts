@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ApiExchange, ChatInfo, CoreEvent } from './types.js';
-import type { ProcessedTurn } from './processed-history.js';
+import { isCurrentEntry, type ProcessedTurn } from './processed-history.js';
 
 export class Store {
   private chats: Record<string, ChatInfo>;
@@ -66,9 +66,12 @@ export class Store {
     return readJsonl(path.join(this.chatDir(chatId), 'api.jsonl')) as ApiExchange[];
   }
 
-  /** Entries are never changed: a turn that already has one keeps it (returns false). */
+  /**
+   * Entries are never changed: a turn that already has one keeps it (returns false). A summary from before
+   * 2026-12-15 doesn't count: the turn gets a new entry, which is read in its place.
+   */
   appendProcessedTurn(chatId: string, entry: ProcessedTurn): boolean {
-    if (this.readProcessedHistory(chatId).some((e) => e.turnId === entry.turnId)) return false;
+    if (this.readProcessedHistory(chatId).some((e) => e.turnId === entry.turnId && isCurrentEntry(e))) return false;
     this.append(chatId, 'processed-history', JSON.stringify(entry));
     return true;
   }

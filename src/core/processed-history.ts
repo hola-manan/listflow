@@ -3,10 +3,17 @@
  *
  * Claude Code keeps every earlier turn in full (each tool call, each file it
  * read, its narration) and sends all of it with every API call. With
- * processed history on, each finished turn is turned into one short entry
- * (the user's message, the final answer, a work log), appended to the chat's
- * processed history and never changed afterwards. The capture proxy then
- * swaps the earlier turns in each request for those entries.
+ * processed history on, each finished turn becomes one short entry, appended
+ * to the chat's processed history and never changed afterwards. The capture
+ * proxy then swaps the earlier turns in each request for those entries.
+ *
+ * What an entry holds (decided 2026-12-15): the user's message, then the
+ * items the sorter (agy) found in the reply whose importance passes the
+ * cutoff for their category (default: 4 or 5). Bugs & fixes are left out
+ * whatever their score, and so is everything the sorter doesn't make an item
+ * of (narration, tool calls and output) and the sorter's one-line summary.
+ * The next turn waits for the sort (see Engine.send). A turn that can't be
+ * sorted (no sorter, or every try failed) gets its final reply instead.
  *
  * The rules that keep the prompt cache working, and the turn itself intact:
  *
@@ -27,7 +34,7 @@
 import { createHash } from 'node:crypto';
 import { redactSecrets } from './redact.js';
 import type { TurnSummary } from './processor.js';
-import type { CacheTtl, ContentBlock, CoreEvent, EventOf, HistoryUse, RewriteNote } from './types.js';
+import type { CacheTtl, ContentBlock, CoreEvent, EventOf, HistoryUse, ListItem, ReplyCategory, RewriteNote, StructuredReply } from './types.js';
 
 /** One finished turn, processed. Stored in the chat's processed-history.jsonl and never changed. */
 export interface ProcessedTurn {
@@ -36,7 +43,11 @@ export interface ProcessedTurn {
   user: string;
   /** What came of it: the answer and the work, as Claude should remember it. */
   assistant: string;
-  /** Who processed it: 'default' or a processor's name. */
+  /**
+   * Who processed it: 'sorted' (the sorter's items), 'reply' (the final reply: the turn couldn't be sorted),
+   * or a processor's name. 'default' marks the summaries made before 2026-12-15 (answer and work log);
+   * they are no longer used, and the turn gets a new entry.
+   */
   by: string;
   at: string;
 }
@@ -46,24 +57,106 @@ export interface ProcessedTurnText { user: string; assistant: string }
 
 /** Said once, at the start of the processed history, so Claude knows the earlier turns are condensed. */
 export const HISTORY_NOTE =
-  '[Weft: the earlier turns of this chat are condensed. Each shows what the user asked, then the final answer and a log of the work done. ' +
-  'File contents and tool output are left out: read files again when you need them.]';
+  '[Weft: the earlier turns of this chat are condensed. Each shows what the user asked, then only the important points of the reply, ' +
+  'by kind (Needs you, Built, Findings, Next steps). Narration, tool calls, tool output and bugs met along the way are left out: ' +
+  'read files again when you need them. A turn that could not be sorted shows its final reply instead.]';
+
+/** Entries made before 2026-12-15 (the answer and a work log): replaced by a new entry for the same turn. */
+export const LEGACY_ENTRY_BY = 'default';
+export const isCurrentEntry = (e: ProcessedTurn) => e.by !== LEGACY_ENTRY_BY;
+
+/** The categories that can reach Claude, in display order. Bugs & fixes never do. */
+export const HISTORY_CATEGORIES = ['needs_you', 'built', 'findings', 'next'] as const satisfies readonly ReplyCategory[];
+export type HistoryCategory = (typeof HISTORY_CATEGORIES)[number];
+/** The lowest importance kept, per category. A missing category uses the default. */
+export type HistoryCutoffs = Partial<Record<HistoryCategory, number>>;
+/** The sorter scores importance from 1 to 5. */
+const MIN_IMPORTANCE = 1;
+const MAX_IMPORTANCE = 5;
+/** "More than 3": items scored 4 or 5. */
+export const DEFAULT_HISTORY_MIN_IMPORTANCE = 4;
+const CATEGORY_LABEL: Record<HistoryCategory, string> = { needs_you: 'Needs you', built: 'Built', findings: 'Findings', next: 'Next steps' };
 
 const MAX_DETAIL = 200;
+/** An item's quote from the reply; the sorter's quotes are short, so this only stops a runaway one. */
+const MAX_QUOTE = 1000;
 const MAX_ERROR = 400;
 /** Claude's limit on cache_control markers in one request. */
 const MAX_CACHE_MARKERS = 4;
 
 // ───────────────────────── processing a turn ─────────────────────────
 
-/** The built-in processing: the user's message, the final answer, and a short log of what was done. Deterministic. */
+/**
+ * The cutoff for each category, with values kept within the importance scale. Anything that isn't a number (a
+ * hand-edited settings file can hold null, text or a list) gets the default.
+ */
+export function historyCutoffs(set?: unknown): Record<HistoryCategory, number> {
+  const given = (set && typeof set === 'object' ? set : {}) as Record<string, unknown>;
+  return Object.fromEntries(HISTORY_CATEGORIES.map((c) => {
+    const value = given[c];
+    const isNumber = typeof value === 'number' && Number.isFinite(value);
+    return [c, isNumber ? Math.min(MAX_IMPORTANCE, Math.max(MIN_IMPORTANCE, Math.round(value))) : DEFAULT_HISTORY_MIN_IMPORTANCE];
+  })) as Record<HistoryCategory, number>;
+}
+
+/** The sorted items that reach Claude: not bugs, scored, and at or above their category's cutoff. Unscored items are left out. */
+export function keptItems(items: ListItem[], cutoffs: HistoryCutoffs = {}): ListItem[] {
+  const min = historyCutoffs(cutoffs);
+  return items.filter((i) => {
+    const category = HISTORY_CATEGORIES.find((c) => c === i.category);
+    const importance = i.scores?.importance;
+    return !!category && typeof importance === 'number' && importance >= min[category];
+  });
+}
+
+/**
+ * A sorted turn: the user's message, then the kept items grouped by category (title, file, evidence, the quote).
+ * What the user answered during the turn (question cards, plan approval, refusals) goes too: it's the user's own words.
+ */
+export function sortedTurnText(turn: TurnSummary, reply: StructuredReply, cutoffs: HistoryCutoffs = {}): ProcessedTurnText {
+  const items = keptItems(reply.items, cutoffs);
+  const parts: string[] = [];
+  for (const c of HISTORY_CATEGORIES) {
+    const lines = items.filter((i) => i.category === c).map(itemLine);
+    if (lines.length) parts.push(`${CATEGORY_LABEL[c]}:\n${lines.join('\n')}`);
+  }
+  const decisions = userDecisions(turn);
+  if (decisions.length) parts.push(`During the turn:\n${decisions.join('\n')}`);
+  return { user: userText(turn), assistant: parts.join('\n\n') || '(Nothing in this reply passed the importance cutoff.)' };
+}
+
+function itemLine(i: ListItem): string {
+  const evidence = i.facts?.find((f) => f.label === 'Evidence')?.value;
+  const about = [i.file, evidence ? `evidence: ${evidence}` : ''].filter(Boolean).join('; ');
+  const quote = i.description ? clip(oneLine(i.description), MAX_QUOTE) : '';
+  return `- ${i.title}${about ? ` (${about})` : ''}${quote ? `: ${quote}` : ''}`;
+}
+
+/** A turn that couldn't be sorted: the user's message and the final reply, without the work log. */
+export function unsortedTurnText(turn: TurnSummary): ProcessedTurnText {
+  const end = turn.events.find((e): e is EventOf<'turn.end'> => e.type === 'turn.end');
+  const parts: string[] = [];
+  const failed = !!end && !end.ok;
+  if (!end) parts.push('(This turn was cut off before it finished.)');
+  if (failed) parts.push(`(This turn ended early: ${clip(end.resultText || 'stopped', MAX_ERROR)})`);
+  const answer = (failed ? turn.allText.at(-1) ?? '' : turn.finalText).trim();
+  if (answer) parts.push(answer);
+  const decisions = userDecisions(turn);
+  if (decisions.length) parts.push(`During the turn:\n${decisions.join('\n')}`);
+  return { user: userText(turn), assistant: parts.join('\n\n') || '(No reply.)' };
+}
+
+/**
+ * The summary used before 2026-12-15: the user's message, the final answer and a short log of what was done.
+ * Kept for processors that want it; the engine no longer sends it.
+ */
 export function processTurn(turn: TurnSummary): ProcessedTurnText {
   const start = turn.events.find((e): e is EventOf<'turn.start'> => e.type === 'turn.start');
   const end = turn.events.find((e): e is EventOf<'turn.end'> => e.type === 'turn.end');
   return { user: userText(turn, start), assistant: assistantText(turn, end) };
 }
 
-function userText(turn: TurnSummary, start?: EventOf<'turn.start'>): string {
+function userText(turn: TurnSummary, start = turn.events.find((e): e is EventOf<'turn.start'> => e.type === 'turn.start')): string {
   // A prompt that carried a transcript (Side Ask context, a handoff): only what the user wrote. The transcript's turns have entries of their own.
   if (start?.handoff) {
     const files = start.attachments.length ? `\n\nAttached files: ${start.attachments.join(', ')}` : '';
@@ -90,8 +183,6 @@ function workLog(turn: TurnSummary): string[] {
   const calls = new Map<string, EventOf<'tool.call'>>();
   const lines: string[] = [];
   const reads: string[] = [];
-  const answers = new Map<string, EventOf<'permission.resolved'>>();
-  for (const e of turn.events) if (e.type === 'permission.resolved' && (e.answers || e.message)) answers.set(e.requestId, e);
   const requests = turn.events.filter((e): e is EventOf<'permission.request'> => e.type === 'permission.request');
   for (const e of turn.events) {
     if (e.type === 'tool.call' && !e.subagent) {
@@ -102,19 +193,34 @@ function workLog(turn: TurnSummary): string[] {
       const call = calls.get(e.toolUseId);
       lines.push(`- ${call?.name ?? 'Tool'} failed: ${clip(resultText(e.content), MAX_ERROR)}`);
     } else if (e.type === 'permission.resolved') {
-      const req = requests.find((r) => r.requestId === e.requestId);
-      if (!req) continue;
-      if (req.toolName === 'AskUserQuestion' && e.answers) {
-        lines.push(`- The user answered: ${Object.entries(e.answers).map(([q, a]) => `${clip(q, MAX_DETAIL)} → ${clip(a, MAX_DETAIL)}`).join('; ')}`);
-      } else if (req.toolName === 'ExitPlanMode') {
-        lines.push(e.decision === 'deny' ? `- The user sent the plan back${e.message ? `: ${clip(e.message, MAX_ERROR)}` : ''}` : '- The user approved the plan');
-      } else if (e.decision === 'deny' && e.by === 'ui') {
-        lines.push(`- The user refused ${req.toolName}${e.message ? `: ${clip(e.message, MAX_DETAIL)}` : ''}`);
-      }
+      const line = decisionLine(e, requests);
+      if (line) lines.push(line);
     }
   }
   if (reads.length) lines.unshift(`- Read ${reads.join(', ')}`);
   return lines;
+}
+
+/** The user's own answers during the turn: question cards, plan approvals, refused tools. */
+function userDecisions(turn: TurnSummary): string[] {
+  const requests = turn.events.filter((e): e is EventOf<'permission.request'> => e.type === 'permission.request');
+  return turn.events.flatMap((e) => {
+    const line = e.type === 'permission.resolved' ? decisionLine(e, requests) : null;
+    return line ? [line] : [];
+  });
+}
+
+function decisionLine(e: EventOf<'permission.resolved'>, requests: EventOf<'permission.request'>[]): string | null {
+  const req = requests.find((r) => r.requestId === e.requestId);
+  if (!req) return null;
+  if (req.toolName === 'AskUserQuestion' && e.answers) {
+    return `- The user answered: ${Object.entries(e.answers).map(([q, a]) => `${clip(q, MAX_DETAIL)} → ${clip(a, MAX_DETAIL)}`).join('; ')}`;
+  }
+  if (req.toolName === 'ExitPlanMode') {
+    return e.decision === 'deny' ? `- The user sent the plan back${e.message ? `: ${clip(e.message, MAX_ERROR)}` : ''}` : '- The user approved the plan';
+  }
+  if (e.decision === 'deny' && e.by === 'ui') return `- The user refused ${req.toolName}${e.message ? `: ${clip(e.message, MAX_DETAIL)}` : ''}`;
+  return null;
 }
 
 function describeCall(name: string, i: Record<string, any>, reads: string[]): string | null {
@@ -142,6 +248,7 @@ function describeCall(name: string, i: Record<string, any>, reads: string[]): st
 
 const lineCount = (s: unknown) => (typeof s === 'string' && s.length ? s.split('\n').length : 0);
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 function clip(s: string, max: number) {
   const one = s.replace(/\s+/g, ' ').trim();
   return one.length > max ? `${one.slice(0, max)}…` : one;
