@@ -107,4 +107,4 @@ await engine.stop();
 mock.close();
 console.log(results.join('\n'));
 console.log(process.exitCode ? 'some failed' : `all ${results.length} passed`);
-fs.rmSync(tmp, { recursive: true, force: true });
+try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { console.warn(`Couldn't remove ${tmp}: ${e.message}`); }

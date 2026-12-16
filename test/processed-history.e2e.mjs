@@ -181,4 +181,4 @@ mock.close();
 
 console.log(results.join('\n'));
 if (process.exitCode) console.log(`Data in ${tmp}`);
-else fs.rmSync(tmp, { recursive: true, force: true });
+else { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { console.warn(`Couldn't remove ${tmp}: ${e.message}`); } }
