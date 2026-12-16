@@ -1,6 +1,6 @@
 # IDE extension
 
-`extension/` packages Listflow as a VS Code extension, so it runs in VS Code and in editors built on it (Antigravity, Cursor, Windsurf, VSCodium).
+`extension/` packages Weft as a VS Code extension, so it runs in VS Code and in editors built on it (Antigravity, Cursor, Windsurf, VSCodium).
 
 ## How it works
 
@@ -8,20 +8,20 @@
 Webview (ui/)  ── window.claude ──►  media/shim.js
      ▲                                    │ postMessage
      │ events                             ▼
-ListflowPanel, one per chat tab (extension/src/panel.ts) ─► ListflowService (src/host/service.ts) ─► Engine (src/core)
+WeftPanel, one per chat tab (extension/src/panel.ts) ─► WeftService (src/host/service.ts) ─► Engine (src/core)
                                               ▲
 Electron main.ts (src/electron/) ────────────┘   (the desktop app uses the same service)
 ```
 
 - `src/host/service.ts` holds the engine and every `window.claude` method (API.md). Everything platform-specific is behind `HostPlatform`: `extension/src/platform.ts` for VS Code, `createPlatform()` in `src/electron/main.ts` for Electron. The organization (enterprise) layer is optional: Electron passes it in `HostPlatform.enterprise`; the extension doesn't have it.
-- The screen is the app's own `ui/`, copied to `extension/media/ui` by `npm run build`. It adapts to its host through optional `window.claude` members: `confirm`, `openInEditor`, `openDiff`, `ready`, `chatPanel`, and `window.__listflowStorage` for saved preferences. Electron has none of them and behaves as before.
-- Layout: the editor does what the app's own chrome does. The **Lists** view in the Listflow side bar (`extension/src/chats-tree.ts`) is a tree of the chats, with New chat, Settings and Refresh in its title and Delete on each chat. Each chat opens in its own editor tab, so tabs, splits and groups are the editor's; `window.claude.chatPanel` tells the screen to show that one chat, without its rail and tab strip. **Toggle Side Ask** and **New Chat** sit in the editor title bar of a Listflow tab. A new chat opens beside the code being edited (or in the group the other chats are in), Side Ask starts hidden, and the cursor goes to the composer whenever a chat is opened or a dialog closes.
+- The screen is the app's own `ui/`, copied to `extension/media/ui` by `npm run build`. It adapts to its host through optional `window.claude` members: `confirm`, `openInEditor`, `openDiff`, `ready`, `chatPanel`, and `window.__weftStorage` for saved preferences. Electron has none of them and behaves as before.
+- Layout: the editor does what the app's own chrome does. The **Lists** view in the Weft side bar (`extension/src/chats-tree.ts`) is a tree of the chats, with New chat, Settings and Refresh in its title and Delete on each chat. Each chat opens in its own editor tab, so tabs, splits and groups are the editor's; `window.claude.chatPanel` tells the screen to show that one chat, without its rail and tab strip. **Toggle Side Ask** and **New Chat** sit in the editor title bar of a Weft tab. A new chat opens beside the code being edited (or in the group the other chats are in), Side Ask starts hidden, and the cursor goes to the composer whenever a chat is opened or a dialog closes.
 - Look: the shim sets `<html data-host="ide">` and fills the palette (`--c-dark-*`) from the editor's theme colors (`--vscode-*`), again on every theme change, so any theme works. Under `data-host="ide"` the screen uses the editor's UI and code fonts, its 13px text, small corners, and the editor's own icons (codicons, bundled into `media/codicons`).
-- Keys: `Ctrl+Alt+L` adds the selection to the chat, or with nothing selected opens the chat in use; in Listflow, `Ctrl+Alt+N` starts a chat and `Ctrl+Alt+S` shows or hides Side Ask (`Cmd+Alt` on macOS).
+- Keys: `Ctrl+Alt+L` adds the selection to the chat, or with nothing selected opens the chat in use; in Weft, `Ctrl+Alt+N` starts a chat and `Ctrl+Alt+S` shows or hides Side Ask (`Cmd+Alt` on macOS).
 - Editor features: **Add Selection to Chat** (editor menu, `Ctrl+Alt+L`) and **Add File to Chat** (Explorer menu) put code or a file in the active chat's composer. File buttons, the file tree and Markdown links open files in the editor; **View diff** on a changed file opens the editor's git diff (`git.openChange`, against the last commit; the plain file if there's no git). The host waits for `window.claude.ready()` before sending the screen anything.
 - Closing a chat's tab: a working chat keeps running, and a notice says so with a Reopen button. An unused chat (still "New chat") is deleted; any other is closed and stays in Lists. The editor restores open chat tabs after a reload (`registerWebviewPanelSerializer`, with the chat id kept through the webview's `setState`).
 - Platform mapping: API key in `SecretStorage`; data in the extension's global storage; the open workspace folder is the project (Connect folder and Connect Git still work and override it); links open through `vscode.env.openExternal`.
-- `claude` is found from `listflow.claudePath`, then PATH (widened with the usual install folders, as an editor started from the desktop has a short PATH). The 280 MB native binary the Agent SDK can ship is not bundled.
+- `claude` is found from `weft.claudePath`, then PATH (widened with the usual install folders, as an editor started from the desktop has a short PATH). The 280 MB native binary the Agent SDK can ship is not bundled.
 - `@enterprise-layer/*` are `optionalDependencies`, so `npm install` works without that folder, and the Electron app loads the layer only when a server URL is set. `tsc` still reports errors in `src/enterprise/` until the layer is there.
 
 ## Build, test, install
@@ -29,7 +29,7 @@ Electron main.ts (src/electron/) ────────────┘   (the 
 ```bash
 cd extension && npm install
 npm run build          # dist/extension.js + media/ui
-npm run package        # listflow-<version>.vsix
+npm run package        # weft-<version>.vsix
 node test/run.mjs      # opens VS Code with the extension; set VSCODE_BIN=/usr/share/code/code
 ```
 
@@ -37,6 +37,6 @@ The desktop app's own UI test (`node test/electron-e2e.mjs`) needs Electron's bi
 
 ## Not done yet
 
-- Not tested in Antigravity, Cursor or Windsurf, or on Windows and macOS. Publishing (Open VSX for Antigravity, the VS Code Marketplace) isn't set up; the publisher id `pygarv` is a placeholder.
+- Not tested in Antigravity, Cursor or Windsurf, or on Windows and macOS. Publishing to the VS Code Marketplace as `weftcode.weftcode`: `npx vsce login weftcode` once, then `npm run publish` in `extension/`. Open VSX, where Antigravity, Cursor and Windsurf look for extensions, isn't set up yet.
 - The enterprise layer isn't in the extension.
 - Lists shows every chat, as the app's Recent lists does, not only this workspace's (other folders are named in the description).

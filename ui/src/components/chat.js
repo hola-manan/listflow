@@ -1,6 +1,6 @@
 // The conversation stream: prompts, live work, sorted replies, and the whole-chat view.
 import { html, Icon, Markdown, cx, useRef, useLayoutEffect, toolLabel, toolIcon } from '../lib.js';
-import { S, update, draftOf, stop } from '../state.js';
+import { S, update, draftOf, stop, cancelQueued } from '../state.js';
 import { openFile } from '../workspace.js';
 import { Reply, ErrorNote } from './reply.js';
 import { RequestCard } from './requests.js';
@@ -32,6 +32,32 @@ function SwitchNote({ sw }) {
   </div>`;
 }
 const switchesBefore = (chat, i) => (chat.switches ?? []).filter((sw) => sw.beforeTurn === i).map((sw) => html`<${SwitchNote} key=${sw.seq} sw=${sw} />`);
+
+/** In place of the user's message: the agent started this turn itself (a background task it started finished). */
+function AgentStartedNote() {
+  return html`
+  <div class="flex items-center gap-2 text-dark-on-surface-variant">
+    <${Icon} name="autorenew" size=${16} />
+    <p class="font-body text-label-md">The agent carried on by itself, with no message from you (usually a background task it started has finished).</p>
+  </div>`;
+}
+
+/** Messages sent while the chat worked: they go out together, as one message, when the reply ends. */
+function QueuedMessages({ chat }) {
+  if (!chat.queued?.length) return null;
+  return html`
+  <div class="flex flex-col items-end gap-2">
+    ${chat.queued.map((q) => html`
+      <div key=${q.queuedId} class="max-w-xl rounded-lg border border-dashed border-dark-outline-variant px-4 py-3 flex items-start gap-3">
+        <p class="font-body text-body-lg text-dark-on-surface-variant whitespace-pre-wrap break-words">${q.text}</p>
+        <button type="button" aria-label="Remove queued message" title="Remove" onClick=${() => cancelQueued(chat.info.chatId, q.queuedId)}
+          class="inline-flex shrink-0 text-dark-on-surface-variant hover:text-dark-on-surface"><${Icon} name="close" size=${16} /></button>
+      </div>`)}
+    <p class="flex items-center gap-1.5 font-body text-label-md text-dark-on-surface-variant">
+      <${Icon} name="schedule_send" size=${15} />Queued: ${chat.queued.length > 1 ? 'they go out together' : 'it goes out'} ${chat.status === 'idle' ? 'with your next message' : 'when this reply ends'}
+    </p>
+  </div>`;
+}
 
 function UserBubble({ turn }) {
   return html`
@@ -177,12 +203,13 @@ export function ChatView({ chat }) {
       ${isWholeChat ? html`<${ChatSummary} chat=${chat} />` : chat.turns.map((t, i) => html`
         <div key=${t.turnId} class="flex flex-col gap-4">
           ${switchesBefore(chat, i)}
-          ${!t.retryOf && html`<${UserBubble} turn=${t} />`}
+          ${t.startedBy === 'agent' ? html`<${AgentStartedNote} />` : !t.retryOf && html`<${UserBubble} turn=${t} />`}
           ${t.reply ? html`<${Reply} chatId=${id} turn=${t} />`
             : t.running ? html`<${Working} chat=${chat} turn=${t} />`
             : html`<${Interrupted} turn=${t} />`}
         </div>`)}
       ${!isWholeChat && switchesBefore(chat, chat.turns.length)}
+      <${QueuedMessages} chat=${chat} />
       ${chat.error && html`<${ErrorNote} text=${chat.error} />`}
     </div>
   </div>`;

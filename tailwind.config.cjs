@@ -1,4 +1,4 @@
-/** Listflow design tokens (from listflow_design_system.md). */
+/** Weft design tokens (from weft_design_system.md). */
 const config = {
   content: ['./ui/index.html', './ui/src/**/*.js'],
   plugins: [require('@tailwindcss/forms'), require('@tailwindcss/container-queries')],

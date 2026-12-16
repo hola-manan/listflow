@@ -6,12 +6,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-vscode-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-vscode-'));
 const code = process.env.VSCODE_BIN ?? 'code';
 const child = spawn(code, [
   `--extensionDevelopmentPath=${here}`, `--extensionTestsPath=${path.join(here, 'test/suite.cjs')}`,
   `--user-data-dir=${path.join(tmp, 'user')}`, `--extensions-dir=${path.join(tmp, 'ext')}`,
   '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--new-window', here,
 ], { stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined } });
-const timer = setTimeout(() => { console.error('timed out'); child.kill(); }, 120000);
-child.on('exit', (c) => { clearTimeout(timer); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(c ?? 1); });
+const TEST_TIMEOUT_MS = 120_000;
+// On Windows, VS Code's helper processes can hold the profile folder for a moment after it exits.
+const CLEANUP = { maxRetries: 10, retryDelay: 300 };
+const timer = setTimeout(() => { console.error('timed out'); child.kill(); }, TEST_TIMEOUT_MS);
+child.on('exit', (c) => {
+  clearTimeout(timer);
+  // The result is VS Code's; a temp folder that won't go away is only worth a warning.
+  try { fs.rmSync(tmp, { recursive: true, force: true, ...CLEANUP }); } catch (e) { console.warn(`Could not remove ${tmp}: ${e.message}`); }
+  process.exit(c ?? 1);
+});

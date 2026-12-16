@@ -9,7 +9,7 @@ import { Engine, Store, HISTORY_NOTE, readJsonl } from '../dist/core/index.js';
 import { claudeAdapter } from '../dist/adapters/index.js';
 import { startMockApi, FINAL } from './mock-api.mjs';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-history-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-history-'));
 const work = path.join(tmp, 'project');
 fs.mkdirSync(work);
 fs.writeFileSync(path.join(work, 'CLAUDE.md'), 'Always answer politely.\n');
@@ -72,12 +72,13 @@ check('the first turn has no earlier history, so it keeps Claude Code’s own me
   for (const b of main1) assert(!JSON.stringify(b.messages).includes(HISTORY_NOTE));
   assert.equal(t1.end.history?.mode, 'raw');
 });
-check('later turns start with the processed history: the note, then one pair per earlier turn', () => {
+check('later turns start with the processed history: the note, then one pair per earlier turn (the final reply, as nothing sorts here)', () => {
   assert(main2.length >= 2, `${main2.length} main calls`);
   const m = main2[0].messages;
   assert(textOf(m[0]).includes(HISTORY_NOTE) && textOf(m[0]).includes('Write notes first'));
   const reply = m.find((x) => x.role === 'assistant');
-  assert(textOf(reply).startsWith(FINAL) && textOf(reply).includes('Work log:') && textOf(reply).includes('notes.md'));
+  // No sorter in this engine: each earlier turn goes as its final reply, without the work log.
+  assert(textOf(reply).startsWith(FINAL) && !textOf(reply).includes('Work log:'));
   assert(!JSON.stringify(m).includes('tool_use'), 'no raw tool calls from the earlier turn on the first call');
   assert(textOf(m.at(-1)).includes('Write notes second'));
   assert.deepEqual(t2.end.history, { mode: 'processed', entries: 1, calls: main2.length });

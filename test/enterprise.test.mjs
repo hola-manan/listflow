@@ -40,7 +40,7 @@ await check('remotes become host/owner/name without credentials', () => {
   assert.equal(normalizeRemote('ssh://git@gitlab.example.com:22/team/app'), 'gitlab.example.com/team/app');
   assert.equal(normalizeRemote('not a url'), undefined);
 });
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-enterprise-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-enterprise-'));
 await check('repo id comes from the origin remote, or the folder name', () => {
   const repo = path.join(tmp, 'cloned', 'src');
   fs.mkdirSync(path.join(tmp, 'cloned', '.git'), { recursive: true });
@@ -86,7 +86,7 @@ const policy = (levels) => ({
   permissions: { allowed: levels },
   repositories: { allow: ['**'], deny: ['local/blocked-*'] },
   commands: { deny: [...DEFAULT_POLICY.commands.deny, 'pwned'] },
-  // Even with full capture on, Listflow sends no prompts.
+  // Even with full capture on, Weft sends no prompts.
   data: { promptCapture: 'full', redactSecrets: true, retentionDays: 30 },
 });
 ctx.policies.save(org.id, policy(['read-only', 'ask', 'auto-edit', 'full-auto']), owner.id);
@@ -247,7 +247,7 @@ await check('a running session can\'t switch to a mode the policy turned off; al
   await session.setPermissionMode('default');
   assert.equal(started[0].opts.permissionMode, 'default');
 });
-await check('Antigravity can\'t run at Full access: Listflow can\'t check its commands', async () => {
+await check('Antigravity can\'t run at Full access: Weft can\'t check its commands', async () => {
   const { adapter, started: agy } = fakeAgent('antigravity');
   const s = collector();
   ent.guard(adapter).start(startOpts(work, 'bypassPermissions'), s).send('hi');

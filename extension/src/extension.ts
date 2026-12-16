@@ -1,11 +1,11 @@
 import * as vscode from 'vscode';
 import { widenPath, findOnPath } from './paths.js';
-import { ListflowPanel, type PanelDeps } from './panel.js';
+import { WeftPanel, type PanelDeps } from './panel.js';
 import { ChatsTree } from './chats-tree.js';
-import type { ListflowService } from '../../src/host/service.js';
+import type { WeftService } from '../../src/host/service.js';
 import { createPlatform } from './platform.js';
 
-let service: ListflowService | undefined;
+let service: WeftService | undefined;
 let starting: Promise<void> | undefined;
 
 export async function activate(context: vscode.ExtensionContext) {
@@ -15,53 +15,55 @@ export async function activate(context: vscode.ExtensionContext) {
 
   /** Starts the engine the first time it's needed (after PATH is widened: the agent registry reads it on load). */
   const startService = async () => {
-    const { ListflowService } = await import('../../src/host/service.js');
-    const created = new ListflowService(createPlatform(context, (channel, payload) => {
-      ListflowPanel.emit(channel, payload);
+    const { WeftService } = await import('../../src/host/service.js');
+    const created = new WeftService(createPlatform(context, (channel, payload) => {
+      WeftPanel.emit(channel, payload);
       if (channel === 'claude:event') tree.onEvent(payload as { type?: string });
     }));
     await created.start();
     service = created;
     tree.refresh();
-    if (!vscode.workspace.getConfiguration('listflow').get<string>('claudePath') && !findOnPath('claude')) {
-      void vscode.window.showWarningMessage('Listflow runs Claude Code, but `claude` was not found. Install it, or set "listflow.claudePath".', 'Open settings')
-        .then((pick) => { if (pick) void vscode.commands.executeCommand('workbench.action.openSettings', 'listflow.claudePath'); });
+    if (!vscode.workspace.getConfiguration('weft').get<string>('claudePath') && !findOnPath('claude')) {
+      void vscode.window.showWarningMessage('Weft runs Claude Code, but `claude` was not found. Install it, or set "weft.claudePath".', 'Open settings')
+        .then((pick) => { if (pick) void vscode.commands.executeCommand('workbench.action.openSettings', 'weft.claudePath'); });
     }
   };
   /** Concurrent callers (restored tabs, the side bar, a command) share one start. */
   const ensureService = () => (starting ??= startService().catch((e) => { starting = undefined; throw e; }));
 
-  const openChat = async (chatId?: string) => { await ensureService(); return ListflowPanel.show(deps, chatId); };
+  const openChat = async (chatId?: string) => { await ensureService(); return WeftPanel.show(deps, chatId); };
   /** The tab in use, or a new chat when none is open. */
-  const currentPanel = async () => ListflowPanel.active() ?? openChat();
+  const currentPanel = async () => WeftPanel.active() ?? openChat();
 
-  const view = vscode.window.createTreeView('listflow.chats', { treeDataProvider: tree, showCollapseAll: false });
+  const view = vscode.window.createTreeView('weft.chats', { treeDataProvider: tree, showCollapseAll: false });
   tree.attach(view);
-  if (view.visible) void ensureService();
+  /** The side bar starts Weft on its own, so nothing else would show a failed start. */
+  const startFromSideBar = () => ensureService().catch((e: Error) => { void vscode.window.showErrorMessage(`Weft couldn't start: ${e.message}`); });
+  if (view.visible) void startFromSideBar();
 
   context.subscriptions.push(
     view,
-    view.onDidChangeVisibility(() => { if (view.visible) void ensureService(); }),
-    vscode.commands.registerCommand('listflow.open', async () => {
-      const panel = ListflowPanel.active();
+    view.onDidChangeVisibility(() => { if (view.visible) void startFromSideBar(); }),
+    vscode.commands.registerCommand('weft.open', async () => {
+      const panel = WeftPanel.active();
       if (panel) panel.reveal(); else await openChat();
     }),
-    vscode.commands.registerCommand('listflow.newChat', () => openChat()),
-    vscode.commands.registerCommand('listflow.openChat', (chatId: string) => openChat(chatId)),
-    vscode.commands.registerCommand('listflow.deleteChat', async (chat?: { chatId: string; title: string }) => {
+    vscode.commands.registerCommand('weft.newChat', () => openChat()),
+    vscode.commands.registerCommand('weft.openChat', (chatId: string) => openChat(chatId)),
+    vscode.commands.registerCommand('weft.deleteChat', async (chat?: { chatId: string; title: string }) => {
       if (!chat) return;
       await ensureService();
       const pick = await vscode.window.showWarningMessage(`Delete "${chat.title}"? Its logs are deleted too.`, { modal: true }, 'Delete');
       if (pick !== 'Delete') return;
-      ListflowPanel.closeChat(chat.chatId);
+      WeftPanel.closeChat(chat.chatId);
       await service!.handlers().deleteChat(chat.chatId);
       tree.refresh();
     }),
-    vscode.commands.registerCommand('listflow.refreshChats', () => tree.refresh()),
-    vscode.commands.registerCommand('listflow.settings', async () => (await currentPanel()).showModal('settings')),
-    vscode.commands.registerCommand('listflow.connectFolder', async () => (await currentPanel()).showModal('folder')),
-    vscode.commands.registerCommand('listflow.toggleSideAsk', () => ListflowPanel.active()?.toggleSideAsk()),
-    vscode.commands.registerCommand('listflow.addSelection', async () => {
+    vscode.commands.registerCommand('weft.refreshChats', () => tree.refresh()),
+    vscode.commands.registerCommand('weft.settings', async () => (await currentPanel()).showModal('settings')),
+    vscode.commands.registerCommand('weft.connectFolder', async () => (await currentPanel()).showModal('folder')),
+    vscode.commands.registerCommand('weft.toggleSideAsk', () => WeftPanel.active()?.toggleSideAsk()),
+    vscode.commands.registerCommand('weft.addSelection', async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.selection.isEmpty) return void vscode.window.showInformationMessage('Select some code first.');
       const { selection, document } = editor;
@@ -73,7 +75,7 @@ export async function activate(context: vscode.ExtensionContext) {
       panel.reveal();
       panel.compose({ text });
     }),
-    vscode.commands.registerCommand('listflow.addFile', async (uri?: vscode.Uri) => {
+    vscode.commands.registerCommand('weft.addFile', async (uri?: vscode.Uri) => {
       const target = uri ?? vscode.window.activeTextEditor?.document.uri;
       const folder = target && vscode.workspace.getWorkspaceFolder(target);
       if (!target || !folder) return void vscode.window.showInformationMessage('Open a file inside your workspace first.');
@@ -81,13 +83,15 @@ export async function activate(context: vscode.ExtensionContext) {
       panel.reveal();
       panel.compose({ attachments: [vscode.workspace.asRelativePath(target, false).replace(/\\/g, '/')] });
     }),
-    vscode.window.registerWebviewPanelSerializer(ListflowPanel.viewType, {
-      deserializeWebviewPanel: async (panel, state) => { await ensureService(); ListflowPanel.restore(panel, deps, state as { chatId?: string } | undefined); },
+    vscode.window.registerWebviewPanelSerializer(WeftPanel.viewType, {
+      deserializeWebviewPanel: async (panel, state) => { await ensureService(); WeftPanel.restore(panel, deps, state as { chatId?: string } | undefined); },
     }),
   );
-  return { calls: () => [...ListflowPanel.calls], service: () => service };
+  return { calls: () => [...WeftPanel.calls], service: () => service };
 }
 
 export async function deactivate() {
+  // A start still under way would leave its engine running: let it finish, then stop it.
+  await starting?.catch(() => undefined);
   await service?.stop();
 }

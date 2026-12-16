@@ -22,10 +22,11 @@ export const S = {
   chatView: {},        // chatId -> 'replies' | 'chat'
   // Inside an IDE a chat tab shares the editor with code, so Side Ask starts hidden (the tab's title bar shows it).
   layout: { left: true, right: !IDE, sidebarView: 'chats', ...persist.get('layout', {}) }, // sidebarView: 'chats' | 'files'
-  modal: null,         // 'folder' | 'git' | 'settings' | 'import' | null
+  modal: null,         // 'folder' | 'git' | 'settings' | 'import' | 'shortcuts' | null
   importOffer: null,   // the one-time question about Claude Code chats: { chatCount, folderCount, replyCount, canSort }
   importProgress: null, // sorting every imported reply: { sorted, failed, skipped, total }
   toast: null,
+  isRestarting: false, // development only: rebuilding before the app reopens
 };
 
 // ── re-render scheduling ──
@@ -38,7 +39,7 @@ export const update = () => {
   requestAnimationFrame(() => { queued = false; renderFn(); });
 };
 
-const newChatState = (info) => ({ info, turns: [], switches: [], status: 'idle', permissions: [], error: null });
+const newChatState = (info) => ({ info, turns: [], switches: [], status: 'idle', permissions: [], error: null, queued: [] });
 
 const curTurn = (c) => c.turns.at(-1);
 
@@ -46,7 +47,7 @@ const curTurn = (c) => c.turns.at(-1);
 function reduce(c, ev) {
   switch (ev.type) {
     case 'turn.start':
-      c.turns.push({ turnId: ev.turnId, retryOf: ev.retryOf, prompt: ev.originalText, attachments: ev.attachments ?? [], live: '', texts: [], tools: [], subagentTools: 0, running: true, reply: null, end: null, errors: [] });
+      c.turns.push({ turnId: ev.turnId, retryOf: ev.retryOf, startedBy: ev.startedBy, prompt: ev.originalText, attachments: ev.attachments ?? [], live: '', texts: [], tools: [], subagentTools: 0, running: true, reply: null, end: null, errors: [] });
       c.status = 'running';
       break;
     case 'assistant.delta': {
@@ -102,6 +103,9 @@ function reduce(c, ev) {
     case 'chat.updated':
       c.info = ev.chat;
       break;
+    case 'queue.updated':
+      c.queued = ev.queued;
+      break;
     case 'agent.switched': // shown before the turn that comes next
       (c.switches ??= []).push({ ...ev, beforeTurn: c.turns.length });
       break;
@@ -121,7 +125,8 @@ function compose({ text, attachments }) {
 }
 
 /** Puts the cursor in the composer once the screen has drawn. */
-export const focusComposer = () => setTimeout(() => document.getElementById('composer-input')?.focus(), 50);
+/** A dialog that opened in the meantime keeps the cursor: the composer gets it back when the dialog closes (app.js). */
+export const focusComposer = () => setTimeout(() => { if (!S.modal) document.getElementById('composer-input')?.focus(); }, 50);
 
 function handleEvent(ev) {
   if (ev.type === 'host.compose') return compose(ev);
@@ -172,6 +177,25 @@ export const activeChatId = () => S.tabs.find((t) => t.id === S.activeTab && t.k
 export const activeChat = () => S.chats[activeChatId()] ?? null;
 export const draftOf = (chatId) => (S.drafts[chatId] ??= { text: '', attachments: [] });
 
+/** Puts messages back in the chat's draft, in the order given, before what's typed there now. */
+function returnToDraft(chatId, messages) {
+  const d = draftOf(chatId);
+  d.text = [...messages.map((m) => m.text), d.text].filter((x) => x.trim()).join('\n\n');
+  d.attachments = [...new Set([...messages.flatMap((m) => m.attachments), ...d.attachments])];
+}
+
+/**
+ * The chat's queued messages leave the queue and go back to the draft (after `first`, when given). The local queue is
+ * emptied at once, so a second Stop (or a close) before the engine's queue.updated can't put them back twice.
+ */
+function takeBackQueued(chatId, first = []) {
+  const c = S.chats[chatId];
+  const queued = c?.queued ?? [];
+  if (c) c.queued = [];
+  returnToDraft(chatId, [...first, ...queued]);
+  for (const q of queued) void cancelQueued(chatId, q.queuedId);
+}
+
 export async function newChat(opts = {}) {
   const last = activeChat()?.info;
   // Replace an unused empty chat instead of piling up blank tabs.
@@ -196,11 +220,12 @@ export async function newChat(opts = {}) {
 export async function openChat(chatId) {
   const existing = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
   if (existing) { S.activeTab = existing.id; return update(); }
-  const { chat, events, running = false, sorting = [] } = await api().openChat(chatId);
+  const { chat, events, sorting = [], status = 'idle', queued = [] } = await api().openChat(chatId);
   const c = newChatState(chat);
   for (const ev of events) reduce(c, ev);
-  // A turn still running in the engine goes on; any other turn without a reply was cut off.
-  c.turns.forEach((t, i) => { if (t.running && !t.reply && !(running && i === c.turns.length - 1)) { t.running = false; t.interrupted = true; } });
+  // A turn the engine still runs (after the window reloads) shows as running, not cut off.
+  const live = status === 'running' ? c.turns.at(-1) : null;
+  for (const t of c.turns) if (t.running && !t.reply && t !== live) { t.running = false; t.interrupted = true; }
   // `sorting` includes older replies that opening the chat queued for sorting; anything else still marked sorting was cut off.
   for (const t of c.turns) {
     if (!t.reply) continue;
@@ -208,8 +233,9 @@ export async function openChat(chatId) {
     if (sorting.includes(t.turnId)) t.reply = { ...reply, isSorting: true };
     else if (t.reply.isSorting) t.reply = { ...reply, isSorting: false, sortError: 'Sorting stopped before it finished.' };
   }
-  c.status = running ? 'running' : 'idle';
-  if (!running) c.permissions = [];
+  c.status = status;
+  if (status === 'idle') c.permissions = [];
+  c.queued = queued;
   S.chats[chatId] = c;
   const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
   S.tabs.push(tab);
@@ -217,17 +243,37 @@ export async function openChat(chatId) {
   update();
 }
 
-export async function closeTab(tabId) {
+/**
+ * Closing a chat's tab stops its agent, so a chat that's working or waiting for you asks first, and so does a new chat
+ * whose typed prompt would be thrown away. The one place that asks: the tab's close button and Mod+W both come here.
+ */
+async function confirmClose(chatId) {
+  const c = S.chats[chatId];
+  const title = c?.info.title ?? 'This chat';
+  const isWaiting = c?.permissions.length > 0;
+  const isWorking = c?.status === 'running' || c?.status === 'waiting' || S.side[chatId]?.status === 'running';
+  if (isWaiting) return confirmAction(`"${title}" is waiting for you. Closing its tab turns down what it asked and stops it. Close anyway?`, 'Close tab');
+  if (isWorking) return confirmAction(`"${title}" is still working. Closing its tab stops it. Close anyway?`, 'Close tab');
+  // A chat that never ran is deleted when its tab closes, and the prompt typed in it with it.
+  if (c?.turns.length === 0 && draftOf(chatId).text.trim() !== '') return confirmAction('Closing this new chat throws away the prompt you typed. Close anyway?', 'Close tab');
+  return true;
+}
+
+/** `ask: false` when the user already said yes (deleting the chat asks its own question). */
+export async function closeTab(tabId, { ask = true } = {}) {
   let i = S.tabs.findIndex((t) => t.id === tabId);
   if (i < 0) return;
   const tab = S.tabs[i];
-  if (tab.kind === 'chat' && S.chats[tab.chatId]?.status === 'running'
-    && !(await confirmAction('This chat is still working. Close it and stop the agent?', 'Close tab'))) return;
+  if (ask && tab.kind === 'chat' && !(await confirmClose(tab.chatId))) return;
   i = S.tabs.findIndex((t) => t.id === tabId);
   if (i < 0) return;
   S.tabs.splice(i, 1);
   if (S.activeTab === tabId) S.activeTab = (S.tabs[i] ?? S.tabs[i - 1])?.id ?? null;
   if (tab.kind === 'chat') {
+    // Closing stops the chat's agent, and its queue with it: the queued messages go back to the draft, not lost.
+    const closing = S.chats[tab.chatId];
+    returnToDraft(tab.chatId, closing?.queued ?? []);
+    if (closing) closing.queued = [];
     await api().closeChat(tab.chatId);
     delete S.chats[tab.chatId];
     delete S.side[tab.chatId];
@@ -241,7 +287,9 @@ export async function closeTab(tabId) {
 
 export async function deleteChat(chatId) {
   const tab = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
-  if (tab) await closeTab(tab.id);
+  if (tab) await closeTab(tab.id, { ask: false });
+  // Closing put any queued messages back in its draft; the chat is going, so they go with it.
+  delete S.drafts[chatId];
   await api().deleteChat(chatId);
   S.app.chats = S.app.chats.filter((c) => c.chatId !== chatId);
   forgetReplyImportance(chatId);
@@ -256,12 +304,43 @@ export async function send() {
   if (!text) return;
   const attachments = d.attachments;
   S.drafts[chatId] = { text: '', attachments: [] };
+  // Shown while the message waits for earlier replies to be sorted (status 'waiting'); it goes once they are.
+  // A message sent while the chat is busy queues instead (and shows in the queue).
+  const c = S.chats[chatId];
+  if (c && c.status !== 'running' && c.status !== 'waiting') c.pending = text;
   update();
   try { await api().send(chatId, text, attachments); }
-  catch (e) { S.drafts[chatId] = { text, attachments }; toast(e.message); }
+  catch (e) {
+    // Stopped while it waited for sorting: the messages queued after it come back with it, in the order written.
+    if (c?.isStoppingWait) takeBackQueued(chatId, [{ text, attachments }]);
+    else returnToDraft(chatId, [{ text, attachments }]);
+    // A closed tab already put its messages back; it needs no toast.
+    if (S.tabs.some((t) => t.kind === 'chat' && t.chatId === chatId)) toast(e.message);
+  } finally {
+    if (c) c.isStoppingWait = false;
+    if (c?.pending === text) c.pending = null;
+    update();
+  }
 }
 
-export const stop = (chatId = activeChatId()) => chatId && api().interrupt(chatId);
+/**
+ * Stops the reply. A message waiting for sorting is cancelled instead: send() puts it back in the composer, and a
+ * queue flush that waited goes back to the composer here (no send() of this window is waiting on it). If the waited
+ * message's turn has just started, Stop ends that turn and send() puts nothing back.
+ */
+export async function stop(chatId = activeChatId()) {
+  if (!chatId) return;
+  const c = S.chats[chatId];
+  const isWaiting = c?.status === 'waiting';
+  if (isWaiting && c.pending) c.isStoppingWait = true;
+  await api().interrupt(chatId);
+  if (isWaiting && !c.pending) { takeBackQueued(chatId); update(); }
+}
+
+/** Take back a message queued while the chat was busy. */
+export async function cancelQueued(chatId, queuedId) {
+  try { await api().cancelQueued(chatId, queuedId); } catch (e) { toast(e.message); }
+}
 
 /** `extra`: { answers, annotations } for a question card, { message } for plan feedback. */
 export async function respondPermission(chatId, requestId, decision, extra) {
@@ -298,7 +377,7 @@ export async function setChatOption(key, value) {
 export async function setChatAgent(agent) {
   const c = activeChat();
   if (!c || c.info.agent === agent) return;
-  if (c.status === 'running') return toast('This chat is still replying. Stop it or wait, then switch.', 'info');
+  if (c.status === 'running' || c.status === 'waiting') return toast('This chat is still replying. Stop it or wait, then switch.', 'info');
   try { c.info = await api().setAgent(c.info.chatId, agent); update(); } catch (e) { toast(e.message); }
 }
 
@@ -393,10 +472,30 @@ export async function resortOpenChats() {
   update();
 }
 
+/** Development only (S.app.isDev): rebuild and reopen the app. On success the window closes; a failed build stays open with its output. */
+export async function devRestart() {
+  if (S.isRestarting) return;
+  S.isRestarting = true;
+  update();
+  try { await api().devRestart(); } catch (e) {
+    S.isRestarting = false;
+    toast(e.message.replace(IPC_ERROR_PREFIX, ''), 'error', BUILD_ERROR_MS);
+  }
+}
+/** Electron's wrapping around an error thrown in the main process. */
+const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+': (Error: )?/;
+/** Long enough to read a failed build's output. */
+const BUILD_ERROR_MS = 30000;
+
 let toastTimer;
-export function toast(message, kind = 'error') {
+export function toast(message, kind = 'error', ms = kind === 'info' ? 3500 : 7000) {
   S.toast = { message, kind };
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { S.toast = null; update(); }, kind === 'info' ? 3500 : 7000);
+  toastTimer = setTimeout(dismissToast, ms);
+  update();
+}
+export function dismissToast() {
+  clearTimeout(toastTimer);
+  S.toast = null;
   update();
 }

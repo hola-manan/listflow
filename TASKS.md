@@ -1,4 +1,4 @@
-# Listflow: pending tasks
+# Weft: pending tasks
 
 Last updated 2026-12-13. Done so far: the plumbing (engine, IPC, stored events, permissions, folder/Git connection, Side Ask answered by agy with the main chat's full context).
 
@@ -6,27 +6,22 @@ Last updated 2026-12-13. Done so far: the plumbing (engine, IPC, stored events, 
 
 ---
 
-## 1. Questions from Claude ✅ done 2026-12-12
+## Follow-ups from finished work
 
-Question card (options, "Other", Skip → `[No preference]`), plan card (Approve / Keep planning with feedback; plan found in the turn because Claude Code passes an empty input), processors can't auto-answer them, tested against the real Claude Code runtime including Full access mode.
-
-## 2. Categorized reply view ✅ done 2026-12-12
-
-Spec in `docs/spec.md`; code in `src/categorize/`, `ui/src/categories.js`, `ui/src/components/{reply,chat-summary,requests}.js`. Always on (no opt-in since 2026-12-13); per-category Importance sliders; Replies / Whole chat views; "See original reply".
-
-Follow-ups:
 - [ ] `src/core/engine.ts` is now ~470 lines: move Side Ask and reply finishing out.
+- [ ] Dev Restart button: the app test checks it's there but never clicks it (Playwright doesn't follow a relaunch), so a failing build and the relaunch are only checked by hand.
 
 ## 3. Gaps from the frontend vs backend review
 - [ ] Side Ask thread is lost when the tab closes and isn't restored on reopen.
 - [x] Closing a tab with a running agent stops it without asking. (Asks first now, 2026-12-14.)
 - [x] Reopening a chat forces "idle" and ignores the backend's `running` flag (`state.js`). (Fixed 2026-12-14.)
 - [ ] Rename chats in the UI (`renameChat` exists in the backend).
-- [ ] Smaller: diff viewer, keyboard shortcuts, ignore patterns in the Git modal, data-folder setting, searchable recent lists (capped at 30 today).
+- [x] Keyboard shortcuts (done 2026-12-13; README, Keyboard shortcuts). Ctrl/Cmd+W closes the tab, which asks first when its chat is working; the tab's × button still doesn't ask (the gap above).
+- [ ] Smaller: diff viewer, ignore patterns in the Git modal, data-folder setting, searchable recent lists (capped at 30 today).
 
 ## 4. From using the app (2026-12-13)
 
-- [x] **Enterprise layer wired in** (2026-12-13; README, Enterprise layer). Off unless a server URL is set. Not done: the UI to set the server URL (env var or `settings.json` for now); IT-managed config through the Windows registry or a macOS profile; filtering models in the picker by the policy (a refused model is caught when the session starts); usage for the capture-proxy token counts (the reported usage is Claude Code's own per-turn numbers); daily token budget and concurrent-session limits are checked only when a session starts, not on each turn; Listflow depends on the layer as a local folder (`file:../../enterprise-layer/...`), so packaging needs the SDK published or vendored. To decide: whether each reply sort counts as an agent session (today it does: it is policy-checked and audited like one, and counts towards the concurrent-session limit while the turn runs); whether a refused turn should skip sorting. The engine's plan approval stores "Ask before shell" before the guard can refuse it (core, left as is).
+- [x] **Enterprise layer wired in** (2026-12-13; README, Enterprise layer). Off unless a server URL is set. Not done: the UI to set the server URL (env var or `settings.json` for now); IT-managed config through the Windows registry or a macOS profile; filtering models in the picker by the policy (a refused model is caught when the session starts); usage for the capture-proxy token counts (the reported usage is Claude Code's own per-turn numbers); daily token budget and concurrent-session limits are checked only when a session starts, not on each turn; Weft depends on the layer as a local folder (`file:../../enterprise-layer/...`), so packaging needs the SDK published or vendored. To decide: whether each reply sort counts as an agent session (today it does: it is policy-checked and audited like one, and counts towards the concurrent-session limit while the turn runs); whether a refused turn should skip sorting. The engine's plan approval stores "Ask before shell" before the guard can refuse it (core, left as is).
 - [x] **New chats start in Full access** (decided 2026-12-13). New folders and git repos default to the Full access level, and a chat with no folder starts in Full access in the home folder. A folder saved with another level keeps it. Open question: approving a plan still drops the chat to Ask before shell (`PLAN_APPROVED_MODE` in `src/core/engine.ts`), not back to the mode it had before.
 - [x] **Importance applies forward only** (done 2026-12-13; rules in `docs/spec.md`, Filtering). Moving a category's slider today re-filters that category in every reply (one global value per category in `S.importance`, `ui/src/state.js`). Wanted: each reply keeps the value it was shown with. Moving a slider changes that reply only, and becomes the default for replies that come after. Earlier replies don't change.
 - [x] **No title bar or menu bar** (done 2026-12-13). The Windows title bar and the File / Edit / View / Window menu are gone; "Expand all" is dropped. First built as our own minimize / maximize / close at the right end of the tab strip, then switched the same day to the system's own buttons (`titleBarOverlay` in `src/electron/main.ts`), to keep Windows 11 snap layouts: they're in the tab strip's colors, over its right end, or over a band above Side Ask when it's open. The tab strip (and that band) drag the window. macOS keeps its title bar.
@@ -43,9 +38,9 @@ Follow-ups:
 
 - notification system
 - 
-## 6. Claude Code chats in Listflow ✅ done 2026-12-13
+## 6. Claude Code chats in Weft ✅ done 2026-12-13
 
-Spec in `docs/spec.md` (section 3); code in `src/import/`, `ui/src/claude-code-import.js`, `ui/src/components/import-chats.js`. Offered once per user; imports every Claude Code chat Listflow doesn't have (not test runs in temp folders), resumable; sorting everything sorts up to four replies at a time across chats (was two for everything; one place stays free for live replies), queues six chats at a time, and picks up again after a restart. Chat files are read one at a time, so the app stays responsive. A dry run on this computer found 22 chats with 302 replies in 9 folders (0.8 s to find, 1 s to import, 48 MB).
+Spec in `docs/spec.md` (section 3); code in `src/import/`, `ui/src/claude-code-import.js`, `ui/src/components/import-chats.js`. Offered once per user; imports every Claude Code chat Weft doesn't have (not test runs in temp folders), resumable; sorting everything sorts up to four replies at a time across chats (was two for everything; one place stays free for live replies), queues six chats at a time, and picks up again after a restart. Chat files are read one at a time, so the app stays responsive. A dry run on this computer found 22 chats with 302 replies in 9 folders (0.8 s to find, 1 s to import, 48 MB).
 
 Follow-ups:
 - [ ] No way to run it again later (e.g. for chats made in the terminal since). A "Bring in new Claude Code chats" button in Settings would reuse the same import (it skips chats already in).
@@ -58,7 +53,7 @@ Follow-ups:
 
 ## 5. Tech debt
 
-- [ ] The Electron UI test (`npm run test:app`) now passes `LISTFLOW_AGY_COMMAND` so the app runs `test/fake-agy.mjs` instead of the real `agy` (2026-12-13, not run yet: Electron couldn't run where it was written). Run it once and tick this. Since 2026-12-13 the test keeps its data in a temp folder (`LISTFLOW_USER_DATA`); before that it wrote to the real app data on Windows.
+- [ ] The Electron UI test (`npm run test:app`) now passes `WEFT_AGY_COMMAND` so the app runs `test/fake-agy.mjs` instead of the real `agy` (2026-12-13, not run yet: Electron couldn't run where it was written). Run it once and tick this. Since 2026-12-13 the test keeps its data in a temp folder (`WEFT_USER_DATA`); before that it wrote to the real app data on Windows.
 - [ ] Try the switch at Claude's limit against the real `agy` and a real claude.ai plan limit (only fakes so far: `test/failover.test.mjs`). Check that agy honours the deny rules in Read + Edit, and how its own usage limit shows (the adapter doesn't detect agy limits; a chat on agy that hits one just stops with agy's error).
 - [ ] `send()` can double-send if called twice quickly (pre-existing race in `src/core/engine.ts`).
 - [ ] Make `npm test` strip inherited `CLAUDE*` env vars itself. Running from inside a Claude Code session makes nested Claude report "Not logged in".

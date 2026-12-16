@@ -1,11 +1,11 @@
 ---
-name: "Listflow"
+name: "Weft"
 description: "Editorial Cobalt design system for a structured, list-first AI assistant with tonal layered cards and geometric typography."
 ---
 
 ## Overview
 
-Listflow is a **Charcoal Slate** dark-mode workspace designed for structured AI conversations where every assistant response is delivered as an expandable, scannable list rather than a wall of prose. The visual tone is calm, low-glare, and focused—combining deep charcoal surfaces (`#202124` and `#292A2D`) with elevated slate cards (`#303134`), cool sky-blue actions (`#8AB4F8`), and soft coral accents (`#F28B82`) for off-thread side inquiries.
+Weft is a **Charcoal Slate** dark-mode workspace designed for structured AI conversations where every assistant response is delivered as an expandable, scannable list rather than a wall of prose. The visual tone is calm, low-glare, and focused—combining deep charcoal surfaces (`#202124` and `#292A2D`) with elevated slate cards (`#303134`), cool sky-blue actions (`#8AB4F8`), and soft coral accents (`#F28B82`) for off-thread side inquiries.
 
 - **Brand Personality:** Analytical, structured, and responsive.
 - **Target Audience:** Planners, researchers, and builders who prefer scannable, modular answers they can tune and inspect item by item.
@@ -162,7 +162,7 @@ typography:
 
 ## Layout & Spacing
 
-Listflow uses a **Three-Zone Workspace** on desktop: a collapsible left thread rail (`240px`), a fluid central conversation stream (`max-w-3xl` content column) anchored by a persistent bottom composer, and a docked right-hand Side Ask drawer (`340px`) for off-record questions. A strict `4px` base unit (`8px` primary rhythm) governs all component padding and grid gaps.
+Weft uses a **Three-Zone Workspace** on desktop: a collapsible left thread rail (`240px`), a fluid central conversation stream (`max-w-3xl` content column) anchored by a persistent bottom composer, and a docked right-hand Side Ask drawer (`340px`) for off-record questions. A strict `4px` base unit (`8px` primary rhythm) governs all component padding and grid gaps.
 
 ```yaml
 spacing:

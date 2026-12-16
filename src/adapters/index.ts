@@ -2,7 +2,7 @@ import type { AgentAdapter } from '../core/adapter.js';
 import { claudeAdapter } from './claude.js';
 import { agyCommand, createAntigravityAdapter, isAgyInstalled } from './antigravity.js';
 
-/** LISTFLOW_AGY_COMMAND points Listflow at another agy (the tests' fake, say); otherwise agy on PATH. */
+/** WEFT_AGY_COMMAND points Weft at another agy (the tests' fake, say); otherwise agy on PATH. */
 const customAgy = (() => {
   try { return agyCommand(); } catch (e) { console.error(`${(e as Error).message} Using agy from PATH.`); return undefined; }
 })();

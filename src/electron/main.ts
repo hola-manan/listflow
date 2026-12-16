@@ -1,19 +1,25 @@
 /**
  * Electron main process: the window, the OS keychain, dialogs and the organization layer. The engine and every
- * `window.claude` method live in ListflowService (src/host/service.ts), shared with the IDE extension; this file
+ * `window.claude` method live in WeftService (src/host/service.ts), shared with the IDE extension; this file
  * gives it Electron's side of the platform and exposes it to the window (see preload.cjs and API.md).
  */
-import { app, BrowserWindow, ipcMain, dialog, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, Menu, ipcMain, dialog, safeStorage, shell, type MenuItemConstructorOptions } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Enterprise, EnterpriseStatus } from '../enterprise/index.js';
-import { ListflowService, type HostPlatform } from '../host/service.js';
+import { WeftService, type HostPlatform } from '../host/service.js';
+import { LEGACY_APP_NAME, adoptLegacyFolder } from '../core/index.js';
+import { rebuildAndRestart } from './dev-restart.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // Lets tests keep their data out of the real app's: on Windows, Electron finds
 // the user-data folder through the system, not through HOME or APPDATA.
-if (process.env.LISTFLOW_USER_DATA) app.setPath('userData', process.env.LISTFLOW_USER_DATA);
+const legacyUserData = path.join(app.getPath('appData'), LEGACY_APP_NAME);
+if (process.env.WEFT_USER_DATA) app.setPath('userData', process.env.WEFT_USER_DATA);
+else app.setPath('userData', adoptLegacyFolder(legacyUserData, app.getPath('userData')));
+/** The old folder couldn't be moved, usually because Listflow is still running and has it open. */
+const isStuckOnLegacyData = !process.env.WEFT_USER_DATA && app.getPath('userData') === legacyUserData;
 
 /**
  * On Windows and Linux there's no title bar or menu bar: the system's own minimize / maximize / close (Windows 11
@@ -29,7 +35,7 @@ const titleBar = process.platform === 'darwin' ? {} : { titleBarStyle: 'hidden' 
 /** What main.ts itself keeps in settings.json (the rest is the service's): the encrypted API key and the server URL. */
 interface Settings {
   apiKeyEnc?: string;
-  /** The organization's enterprise server. Left out (and no LISTFLOW_ENTERPRISE_URL): the enterprise layer is off. */
+  /** The organization's enterprise server. Left out (and no WEFT_ENTERPRISE_URL): the enterprise layer is off. */
   enterpriseUrl?: string;
   [key: string]: unknown;
 }
@@ -39,7 +45,7 @@ const readSettings = (): Settings => { try { return JSON.parse(fs.readFileSync(s
 const writeSettings = (s: Settings) => fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
 
 let win: BrowserWindow | null = null;
-let service: ListflowService;
+let service: WeftService;
 /** Null when the enterprise layer is off: everything then runs as it always did. */
 let enterprise: Enterprise | null = null;
 
@@ -49,7 +55,7 @@ const send = (channel: string, payload: unknown) => {
 };
 
 /** An admin can set the server for everyone through the environment (MDM); settings.json is the fallback. */
-const enterpriseUrl = () => process.env.LISTFLOW_ENTERPRISE_URL || readSettings().enterpriseUrl;
+const enterpriseUrl = () => process.env.WEFT_ENTERPRISE_URL || readSettings().enterpriseUrl;
 
 async function connectEnterprise() {
   const baseUrl = enterpriseUrl();
@@ -73,11 +79,14 @@ function createPlatform(): HostPlatform {
     workspaceFolder: () => undefined,
     // New chats never ask unless the folder says otherwise (decided 2026-12-13).
     defaultAccess: () => 'full',
-    claudeExecutable: () => process.env.LISTFLOW_CLAUDE_EXECUTABLE,
+    claudeExecutable: () => process.env.WEFT_CLAUDE_EXECUTABLE,
     secrets: {
       get: async () => {
         const enc = readSettings().apiKeyEnc;
-        return enc && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(enc, 'base64')) : undefined;
+        if (!enc || !safeStorage.isEncryptionAvailable()) return undefined;
+        // A key saved before the rename can't be read on macOS: the keychain entry that encrypted it was Listflow's.
+        // Then there's no saved key, and the user enters it again.
+        try { return safeStorage.decryptString(Buffer.from(enc, 'base64')); } catch { return undefined; }
       },
       set: async (value) => {
         const s = readSettings();
@@ -100,6 +109,24 @@ function createPlatform(): HostPlatform {
   };
 }
 
+/**
+ * The app's menu: Electron's default without Close Window, whose Cmd+W (Ctrl+W on Windows and Linux) would close
+ * Weft and stop every chat. The page uses that key to close a tab (ui/src/keys.js). Its other keys (copy and
+ * paste, undo, zoom, reload, developer tools, minimize, quit) stay as they were. Windows and Linux show no menu bar
+ * (titleBarStyle above), but its keys still work.
+ */
+function setAppMenu() {
+  const isMac = process.platform === 'darwin';
+  const template: MenuItemConstructorOptions[] = [
+    // Quit lives in the app menu on a Mac and in the File menu elsewhere (which holds nothing else off a Mac).
+    isMac ? { role: 'appMenu' } : { role: 'fileMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const }] : [])] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1440,
@@ -107,7 +134,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     backgroundColor: '#202124',
-    title: 'Listflow',
+    title: 'Weft',
     ...titleBar,
     webPreferences: { preload: path.join(root, 'src/electron/preload.cjs'), contextIsolation: true, nodeIntegration: false },
   });
@@ -118,17 +145,34 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // Running on the folder Listflow still has open would put two engines on the same chats.
+  if (isStuckOnLegacyData) {
+    dialog.showErrorBox('Close Listflow first', `Weft is the new name for Listflow, and moves its data to a new folder the first time it starts. It couldn't move ${legacyUserData}. Close Listflow if it's running, then start Weft again.`);
+    app.quit();
+    return;
+  }
   try { enterprise = await connectEnterprise(); }
-  catch (e) { dialog.showErrorBox('Organization sign-in unavailable', `Listflow couldn't start its connection to ${enterpriseUrl()}: ${(e as Error).message}`); app.quit(); return; }
-  service = new ListflowService(createPlatform());
+  catch (e) { dialog.showErrorBox('Organization sign-in unavailable', `Weft couldn't start its connection to ${enterpriseUrl()}: ${(e as Error).message}`); app.quit(); return; }
+  service = new WeftService(createPlatform());
   // The methods of `window.claude` (API.md); the preload script lists the same names.
-  for (const [name, fn] of Object.entries(service.handlers())) ipcMain.handle(`claude:${name}`, (_e, ...args) => fn(...args));
+  const handlers = service.handlers();
+  // Electron only: whether this is a development build, and (then) the Restart button's rebuild.
+  const getAppState = handlers.getAppState;
+  handlers.getAppState = () => ({ ...(getAppState() as object), isDev: !app.isPackaged });
+  // Development only: a packaged app has no source to build.
+  if (!app.isPackaged) handlers.devRestart = () => rebuildAndRestart(root);
+  for (const [name, fn] of Object.entries(handlers)) ipcMain.handle(`claude:${name}`, (_e, ...args) => fn(...args));
   await service.start();
+  setAppMenu();
   createWindow();
 });
 app.on('window-all-closed', async () => {
-  await service?.stop();
-  // After the engine: closing its sessions records their end, and this sends what's queued.
-  await enterprise?.close();
-  app.quit();
+  // Quit even if stopping fails: otherwise the app lives on with no window (and a dev restart never reopens it).
+  try {
+    await service?.stop();
+    // After the engine: closing its sessions records their end, and this sends what's queued.
+    await enterprise?.close();
+  } finally {
+    app.quit();
+  }
 });

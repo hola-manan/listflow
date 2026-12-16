@@ -1,7 +1,7 @@
-/** The Listflow side bar: the chats as an editor tree view. Clicking one opens it in its own editor tab. */
+/** The Weft side bar: the chats as an editor tree view. Clicking one opens it in its own editor tab. */
 import * as vscode from 'vscode';
 import path from 'node:path';
-import type { ListflowService } from '../../src/host/service.js';
+import type { WeftService } from '../../src/host/service.js';
 
 /** How many chats the list shows, newest first (imported Claude Code chats included), as the app does. */
 const LIMIT = 100;
@@ -26,7 +26,7 @@ export class ChatsTree implements vscode.TreeDataProvider<Chat> {
   private view: vscode.TreeView<Chat> | undefined;
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(private readonly service: () => ListflowService | undefined) {}
+  constructor(private readonly service: () => WeftService | undefined) {}
 
   attach(view: vscode.TreeView<Chat>) { this.view = view; }
 
@@ -57,7 +57,7 @@ export class ChatsTree implements vscode.TreeDataProvider<Chat> {
     item.tooltip = `${chat.title}\n${chat.cwd}`;
     item.iconPath = new vscode.ThemeIcon(running ? 'loading~spin' : 'checklist');
     item.contextValue = 'chat';
-    item.command = { command: 'listflow.openChat', title: 'Open chat', arguments: [chat.chatId] };
+    item.command = { command: 'weft.openChat', title: 'Open chat', arguments: [chat.chatId] };
     return item;
   }
 
