@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Engine, type ChatInfo, type Effort, type PermissionMode } from '../core/index.js';
+import { Engine, historyCutoffs, type ChatInfo, type Effort, type HistoryCutoffs, type PermissionMode } from '../core/index.js';
 import type { AgentAdapter } from '../core/adapter.js';
 import { permissionInput } from '../electron/permission-input.js';
 import { createProcessors } from '../processors/index.js';
@@ -75,6 +75,8 @@ interface Settings {
   autoSwitchToAgy?: boolean;
   switchBackToClaude?: boolean;
   processedHistory?: boolean;
+  /** Processed history: the lowest importance of a sorted item that Claude gets, per category. Default: 4 each. */
+  historyMinImportance?: HistoryCutoffs;
   cacheOneHour?: boolean;
 }
 
@@ -160,6 +162,7 @@ export class WeftService {
         dataDir: s.dataDir ?? path.join(this.p.dataRoot, 'data'),
         captureTraffic: s.captureTraffic ?? true,
         processedHistory: () => this.readSettings().processedHistory ?? true,
+        historyCutoffs: () => this.readSettings().historyMinImportance ?? {},
         cacheTtl: () => ((this.readSettings().cacheOneHour ?? true) ? '1h' : '5m'),
         upstream: process.env.WEFT_UPSTREAM,
         claudeExecutable: this.p.claudeExecutable(),
@@ -181,7 +184,7 @@ export class WeftService {
     );
     this.running.clear();
     this.engine.on('*', (ev) => {
-      if (ev.type === 'status') { if (ev.state === 'running') this.running.add(ev.chatId); else this.running.delete(ev.chatId); }
+      if (ev.type === 'status') { if (ev.state === 'running' || ev.state === 'waiting') this.running.add(ev.chatId); else this.running.delete(ev.chatId); }
       this.p.emit('claude:event', ev);
     });
     await this.engine.start();
@@ -210,6 +213,7 @@ export class WeftService {
             hasApiKey: !!this.apiKey, userName: s.userName ?? '', captureTraffic: s.captureTraffic ?? true,
             autoSwitchToAgy: s.autoSwitchToAgy ?? true, switchBackToClaude: s.switchBackToClaude ?? true,
             processedHistory: s.processedHistory ?? true, cacheOneHour: s.cacheOneHour ?? true,
+            historyMinImportance: historyCutoffs(s.historyMinImportance),
           },
           project: this.project(),
           recentRepos: this.recentRepos(),
@@ -230,6 +234,8 @@ export class WeftService {
         for (const k of ['userName', 'captureTraffic', 'autoSwitchToAgy', 'switchBackToClaude', 'processedHistory', 'cacheOneHour'] as const) {
           if (rest[k] !== undefined) (next as Record<string, unknown>)[k] = rest[k];
         }
+        // Read at each turn's start: no restart needed.
+        if (rest.historyMinImportance !== undefined) next.historyMinImportance = historyCutoffs(rest.historyMinImportance);
         this.writeSettings(next);
         const restart = apiKey !== undefined || rest.captureTraffic !== undefined || this.needsProxy(before) !== this.needsProxy(next);
         if (restart) await this.startEngine();

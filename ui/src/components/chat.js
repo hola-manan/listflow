@@ -54,7 +54,7 @@ function QueuedMessages({ chat }) {
           class="inline-flex shrink-0 text-dark-on-surface-variant hover:text-dark-on-surface"><${Icon} name="close" size=${16} /></button>
       </div>`)}
     <p class="flex items-center gap-1.5 font-body text-label-md text-dark-on-surface-variant">
-      <${Icon} name="schedule_send" size=${15} />Queued: ${chat.queued.length > 1 ? 'they go out together' : 'it goes out'} when this reply ends
+      <${Icon} name="schedule_send" size=${15} />Queued: ${chat.queued.length > 1 ? 'they go out together' : 'it goes out'} ${chat.status === 'idle' ? 'with your next message' : 'when this reply ends'}
     </p>
   </div>`;
 }

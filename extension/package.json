@@ -1,6 +1,6 @@
 {
-  "name": "weft",
-  "displayName": "Weft for Claude Code",
+  "name": "weftcode",
+  "displayName": "Weftcode",
   "description": "Claude Code as sorted, filterable lists: what needs you, what was built, findings, next steps and fixes. Runs in VS Code, Antigravity, Cursor and other VS Code-based editors.",
   "version": "0.1.0",
   "publisher": "weftcode",
@@ -9,10 +9,10 @@
   "icon": "media/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/hola-manan/weft.git"
+    "url": "https://github.com/hola-manan/listflow.git"
   },
-  "homepage": "https://github.com/hola-manan/weft/tree/main/extension#readme",
-  "bugs": "https://github.com/hola-manan/weft/issues",
+  "homepage": "https://github.com/hola-manan/listflow/tree/main/extension#readme",
+  "bugs": "https://github.com/hola-manan/listflow/issues",
   "keywords": [
     "claude",
     "claude code",
