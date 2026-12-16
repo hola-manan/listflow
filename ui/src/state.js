@@ -182,6 +182,25 @@ export const activeChatId = () => S.tabs.find((t) => t.id === S.activeTab && t.k
 export const activeChat = () => S.chats[activeChatId()] ?? null;
 export const draftOf = (chatId) => (S.drafts[chatId] ??= { text: '', attachments: [] });
 
+/** Puts messages back in the chat's draft, in the order given, before what's typed there now. */
+function returnToDraft(chatId, messages) {
+  const d = draftOf(chatId);
+  d.text = [...messages.map((m) => m.text), d.text].filter((x) => x.trim()).join('\n\n');
+  d.attachments = [...new Set([...messages.flatMap((m) => m.attachments), ...d.attachments])];
+}
+
+/**
+ * The chat's queued messages leave the queue and go back to the draft (after `first`, when given). The local queue is
+ * emptied at once, so a second Stop (or a close) before the engine's queue.updated can't put them back twice.
+ */
+function takeBackQueued(chatId, first = []) {
+  const c = S.chats[chatId];
+  const queued = c?.queued ?? [];
+  if (c) c.queued = [];
+  returnToDraft(chatId, [...first, ...queued]);
+  for (const q of queued) void cancelQueued(chatId, q.queuedId);
+}
+
 export async function newChat(opts = {}) {
   const last = activeChat()?.info;
   // Replace an unused empty chat instead of piling up blank tabs.
@@ -205,11 +224,11 @@ export async function newChat(opts = {}) {
 export async function openChat(chatId) {
   const existing = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
   if (existing) { S.activeTab = existing.id; return update(); }
-  const { chat, events, sorting = [], running = false, queued = [] } = await api().openChat(chatId);
+  const { chat, events, sorting = [], status = 'idle', queued = [] } = await api().openChat(chatId);
   const c = newChatState(chat);
   for (const ev of events) reduce(c, ev);
   // A turn the engine still runs (after the window reloads) shows as running, not cut off.
-  const live = running ? c.turns.at(-1) : null;
+  const live = status === 'running' ? c.turns.at(-1) : null;
   for (const t of c.turns) if (t.running && !t.reply && t !== live) { t.running = false; t.interrupted = true; }
   // `sorting` includes older replies that opening the chat queued for sorting; anything else still marked sorting was cut off.
   for (const t of c.turns) {
@@ -218,8 +237,8 @@ export async function openChat(chatId) {
     if (sorting.includes(t.turnId)) t.reply = { ...reply, isSorting: true };
     else if (t.reply.isSorting) t.reply = { ...reply, isSorting: false, sortError: 'Sorting stopped before it finished.' };
   }
-  c.status = running ? 'running' : 'idle';
-  if (!running) c.permissions = [];
+  c.status = status;
+  if (status === 'idle') c.permissions = [];
   c.queued = queued;
   S.chats[chatId] = c;
   const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
@@ -256,12 +275,9 @@ export async function closeTab(tabId, { ask = true } = {}) {
   if (S.activeTab === tabId) S.activeTab = (S.tabs[i] ?? S.tabs[i - 1])?.id ?? null;
   if (tab.kind === 'chat') {
     // Closing stops the chat's agent, and its queue with it: the queued messages go back to the draft, not lost.
-    const queued = S.chats[tab.chatId]?.queued ?? [];
-    if (queued.length) {
-      const d = draftOf(tab.chatId);
-      d.text = [...queued.map((q) => q.text), d.text].filter((x) => x.trim()).join('\n\n');
-      d.attachments = [...new Set([...queued.flatMap((q) => q.attachments), ...d.attachments])];
-    }
+    const closing = S.chats[tab.chatId];
+    returnToDraft(tab.chatId, closing?.queued ?? []);
+    if (closing) closing.queued = [];
     await api().closeChat(tab.chatId);
     delete S.chats[tab.chatId];
     delete S.side[tab.chatId];
@@ -298,11 +314,32 @@ export async function send() {
   if (c && c.status !== 'running' && c.status !== 'waiting') c.pending = text;
   update();
   try { await api().send(chatId, text, attachments); }
-  catch (e) { S.drafts[chatId] = { text, attachments }; toast(e.message); }
-  finally { if (c?.pending === text) { c.pending = null; update(); } }
+  catch (e) {
+    // Stopped while it waited for sorting: the messages queued after it come back with it, in the order written.
+    if (c?.isStoppingWait) takeBackQueued(chatId, [{ text, attachments }]);
+    else returnToDraft(chatId, [{ text, attachments }]);
+    // A closed tab already put its messages back; it needs no toast.
+    if (S.tabs.some((t) => t.kind === 'chat' && t.chatId === chatId)) toast(e.message);
+  } finally {
+    if (c) c.isStoppingWait = false;
+    if (c?.pending === text) c.pending = null;
+    update();
+  }
 }
 
-export const stop = (chatId = activeChatId()) => chatId && api().interrupt(chatId);
+/**
+ * Stops the reply. A message waiting for sorting is cancelled instead: send() puts it back in the composer, and a
+ * queue flush that waited goes back to the composer here (no send() of this window is waiting on it). If the waited
+ * message's turn has just started, Stop ends that turn and send() puts nothing back.
+ */
+export async function stop(chatId = activeChatId()) {
+  if (!chatId) return;
+  const c = S.chats[chatId];
+  const isWaiting = c?.status === 'waiting';
+  if (isWaiting && c.pending) c.isStoppingWait = true;
+  await api().interrupt(chatId);
+  if (isWaiting && !c.pending) { takeBackQueued(chatId); update(); }
+}
 
 /** Take back a message queued while the chat was busy. */
 export async function cancelQueued(chatId, queuedId) {

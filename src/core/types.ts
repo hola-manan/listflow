@@ -233,7 +233,7 @@ export type CoreEvent = Base &
     | { type: 'api.exchange'; exchange: ApiExchange }
     | { type: 'processor.output'; processor: string; data: unknown }
     /** waiting: a message is held until the sorter finishes the chat's earlier replies (processed history). */
-    | { type: 'status'; state: 'idle' | 'waiting' | 'running' | 'closed' }
+    | { type: 'status'; state: ChatStatus | 'closed' }
     | { type: 'chat.updated'; chat: ChatInfo }
     /** Messages sent while a turn ran, waiting to go together as the next turn. Not saved (like chat.updated). */
     | { type: 'queue.updated'; queued: QueuedMessage[] }
@@ -250,6 +250,9 @@ export type CoreEvent = Base &
         isRetrying: boolean;
       }
   );
+
+/** `waiting`: a message is held until the chat's earlier replies are sorted (processed history). */
+export type ChatStatus = 'idle' | 'waiting' | 'running';
 
 /** A message sent while the chat was busy; it goes out when the running turn ends. */
 export interface QueuedMessage { queuedId: string; text: string; attachments: string[]; at: string }

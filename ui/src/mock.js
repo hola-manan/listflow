@@ -40,7 +40,7 @@ const REPLY = [
   'Want me to add the audit event to the admin dashboard too?',
 ].join('\n');
 
-const settings = { hasApiKey: false, userName: 'Maya Lin', captureTraffic: true, processedHistory: true, cacheOneHour: true, sortWith: {} };
+const settings = { hasApiKey: false, userName: 'Maya Lin', captureTraffic: true, processedHistory: true, cacheOneHour: true, historyMinImportance: { needs_you: 4, built: 4, findings: 4, next: 4 }, sortWith: {} };
 const QUESTION = { question: 'Which token store should rotation use?', header: 'Store', multiSelect: false, options: [
   { label: 'Postgres', description: 'Keep sessions in the existing sessions table' },
   { label: 'Redis', description: 'Faster lookups; needs a new dependency', preview: 'SET refresh:<jti> <family> EX 2592000' },
@@ -167,7 +167,7 @@ export function installMock() {
     async readFile(p) { const text = FILES[p] ?? `// ${p}\n`; return { path: p, size: text.length, text, language: languageOf(p), projectName: 'acme-api', branch: 'main' }; },
     async createChat(o = {}) { const id = uid(); chats[id] = { chatId: id, kind: 'chat', title: 'New chat', agent: 'claude', cwd: project.path, model: o.model, effort: o.effort ?? 'high', permissionMode: o.permissionMode ?? 'bypassPermissions', sessionId: uid(), createdAt: now(), updatedAt: now() }; return chatInfo(chats[id]); },
     async listChats() { return Object.values(chats); },
-    async openChat(id) { return { chat: chatInfo(chats[id]), events: [], running: false, sorting: [], queued: [] }; },
+    async openChat(id) { return { chat: chatInfo(chats[id]), events: [], status: 'idle', sorting: [], queued: [] }; },
     async send(id, text, attachments) { chats[id]._attach = attachments; void runTurn(id, text); return { turnId: 'x' }; },
     async sideAsk(parent, text) {
       let side = Object.values(chats).find((c) => c.parentChatId === parent);

@@ -70,22 +70,32 @@ export const HISTORY_CATEGORIES = ['needs_you', 'built', 'findings', 'next'] as 
 export type HistoryCategory = (typeof HISTORY_CATEGORIES)[number];
 /** The lowest importance kept, per category. A missing category uses the default. */
 export type HistoryCutoffs = Partial<Record<HistoryCategory, number>>;
+/** The sorter scores importance from 1 to 5. */
+const MIN_IMPORTANCE = 1;
+const MAX_IMPORTANCE = 5;
 /** "More than 3": items scored 4 or 5. */
 export const DEFAULT_HISTORY_MIN_IMPORTANCE = 4;
 const CATEGORY_LABEL: Record<HistoryCategory, string> = { needs_you: 'Needs you', built: 'Built', findings: 'Findings', next: 'Next steps' };
 
 const MAX_DETAIL = 200;
+/** An item's quote from the reply; the sorter's quotes are short, so this only stops a runaway one. */
+const MAX_QUOTE = 1000;
 const MAX_ERROR = 400;
 /** Claude's limit on cache_control markers in one request. */
 const MAX_CACHE_MARKERS = 4;
 
 // ───────────────────────── processing a turn ─────────────────────────
 
-/** The cutoff for each category, with defaults filled in and values kept within 1–5. */
-export function historyCutoffs(set: HistoryCutoffs = {}): Record<HistoryCategory, number> {
+/**
+ * The cutoff for each category, with values kept within the importance scale. Anything that isn't a number (a
+ * hand-edited settings file can hold null, text or a list) gets the default.
+ */
+export function historyCutoffs(set?: unknown): Record<HistoryCategory, number> {
+  const given = (set && typeof set === 'object' ? set : {}) as Record<string, unknown>;
   return Object.fromEntries(HISTORY_CATEGORIES.map((c) => {
-    const n = Math.round(Number(set[c]));
-    return [c, Number.isFinite(n) ? Math.min(5, Math.max(1, n)) : DEFAULT_HISTORY_MIN_IMPORTANCE];
+    const value = given[c];
+    const isNumber = typeof value === 'number' && Number.isFinite(value);
+    return [c, isNumber ? Math.min(MAX_IMPORTANCE, Math.max(MIN_IMPORTANCE, Math.round(value))) : DEFAULT_HISTORY_MIN_IMPORTANCE];
   })) as Record<HistoryCategory, number>;
 }
 
@@ -118,7 +128,7 @@ export function sortedTurnText(turn: TurnSummary, reply: StructuredReply, cutoff
 function itemLine(i: ListItem): string {
   const evidence = i.facts?.find((f) => f.label === 'Evidence')?.value;
   const about = [i.file, evidence ? `evidence: ${evidence}` : ''].filter(Boolean).join('; ');
-  const quote = i.description ? oneLine(i.description) : '';
+  const quote = i.description ? clip(oneLine(i.description), MAX_QUOTE) : '';
   return `- ${i.title}${about ? ` (${about})` : ''}${quote ? `: ${quote}` : ''}`;
 }
 

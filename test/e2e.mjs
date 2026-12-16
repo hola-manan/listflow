@@ -160,6 +160,23 @@ for (const prompt of ['Write notes', 'Write notes too', 'Write notes']) {
   await settled;
 }
 isHistoryOn = true;
+// More replies to sort than a message waits for (an old or imported chat): the message goes at once, and the
+// backlog is sorted meanwhile.
+isSortingOn = false;
+const backlog = engine.createChat({ cwd: work });
+for (const prompt of ['Write notes', 'Write notes', 'Write notes', 'Write notes']) {
+  const shown = structuredFor(backlog.chatId);
+  await engine.send(backlog.chatId, prompt);
+  await shown;
+}
+await new Promise((r) => setTimeout(r, 300));
+isSortingOn = true;
+const backlogFrom = seen.length;
+const backlogEnded = turnEnded(backlog.chatId);
+await engine.send(backlog.chatId, 'Write notes');
+await backlogEnded;
+const backlogSeen = seen.slice(backlogFrom).filter((e) => e.chatId === backlog.chatId);
+await waitFor(() => engine.unsortedReplyCount(backlog.chatId) === 0, 'the backlog to be sorted');
 // A sort still running when the engine stops (settings change, quit) must not leave the reply spinning.
 const slowSorter = engine.createChat({ cwd: work });
 const slowShown = replyFor(engine, slowSorter.chatId, (r) => r.isSorting);
@@ -334,6 +351,13 @@ check('processed history: a reply whose sort fails twice goes as its final reply
   assert.equal(entry.by, 'reply');
   assert(textOfBody(failingBodies[0]).includes('I wrote the notes file and checked the project.'), 'the final reply is missing');
   assert(!textOfBody(failingBodies[0]).includes('Work log'));
+});
+check('processed history: a message never waits on a backlog of unsorted replies; the backlog sorts meanwhile', () => {
+  assert(!backlogSeen.some((e) => e.type === 'status' && e.state === 'waiting'), 'the message waited');
+  const [firstTurn] = of(backlog.chatId, 'turn.start');
+  const sortedBacklog = new Set(of(backlog.chatId, 'reply.structured').filter((e) => e.reply.isSorted).map((e) => e.reply.turnId));
+  assert(sortedBacklog.has(firstTurn.turnId), 'the backlog was not sorted');
+  assert.equal(sortedBacklog.size, 5);
 });
 check('processed history: stopping a message that waits for a sort cancels it', () => {
   assert.match(stoppedWaiting, /Stopped before sending/);

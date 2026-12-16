@@ -2,12 +2,10 @@
 import { html, Icon, cx, useState, useEffect, useLayoutEffect, useRef, fmtSize, fileIcon } from '../lib.js';
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
 import { ShortcutsModal } from './shortcuts-modal.js';
-import { CATEGORIES } from '../categories.js';
+import { CATEGORIES, MIN_IMPORTANCE, MAX_IMPORTANCE } from '../categories.js';
 import { AGENT_DEFAULT_MODEL, AGENT_VENDORS, sortModelChoices } from '../sorter.js';
 
-/** Categories whose sorted items can go into Claude's history (Bugs & fixes never do), and the default cutoff. */
-const HISTORY_CATEGORIES = ['needs_you', 'built', 'findings', 'next'];
-const DEFAULT_HISTORY_MIN = 4;
+const IMPORTANCE_LEVELS = Array.from({ length: MAX_IMPORTANCE - MIN_IMPORTANCE + 1 }, (_, i) => MIN_IMPORTANCE + i);
 
 /** After switching project: an empty chat moves to the new folder. */
 const moveEmptyChat = async () => { if (activeChat()?.turns.length === 0) await newChat(); };
@@ -214,7 +212,8 @@ function SettingsModal() {
   const [switchBack, setSwitchBack] = useState(s.switchBackToClaude ?? true);
   const [processed, setProcessed] = useState(s.processedHistory ?? true);
   const [oneHour, setOneHour] = useState(s.cacheOneHour ?? true);
-  const [historyMin, setHistoryMin] = useState(() => Object.fromEntries(HISTORY_CATEGORIES.map((c) => [c, s.historyMinImportance?.[c] ?? DEFAULT_HISTORY_MIN])));
+  // The app fills in every category Claude can get, with its default (the rule lives in the core: processed-history.ts).
+  const [historyMin, setHistoryMin] = useState(() => ({ ...s.historyMinImportance }));
   const hasAgy = S.app.agents.some((a) => a.id === 'antigravity');
   // '' = each chat's own agent; per agent, '' = its cheap default model.
   const [sortAgent, setSortAgent] = useState(s.sortWith?.agent ?? '');
@@ -253,17 +252,17 @@ function SettingsModal() {
       </span>
     </label>
     <${Check} checked=${processed} onChange=${setProcessed} title="Send Claude processed history"
-      sub="Each earlier turn goes to Claude as what you asked plus the important items sorted from the reply, instead of every message and tool result. Bugs & fixes and narration are left out. Your next message waits until the last reply is sorted. A reply in progress is never changed. Turn off to send the full history." />
+      sub="Each earlier turn goes to Claude as what you asked plus the important items sorted from the reply, instead of every message and tool result. Bugs & fixes and narration are left out. Your next message waits until the last replies are sorted. A reply in progress is never changed. Turn off to send the full history." />
     <div class=${cx('flex flex-col gap-1.5 pl-7', !processed && 'opacity-50')}>
       <span class="font-body text-label-md text-dark-on-surface">Importance Claude gets, per category</span>
       <div class="flex flex-wrap gap-3">
-        ${HISTORY_CATEGORIES.map((id) => html`
+        ${Object.keys(historyMin).map((id) => html`
           <label key=${id} class="inline-flex items-center gap-1.5 font-body text-body-sm text-dark-on-surface-variant">
             ${CATEGORIES.find((c) => c.id === id)?.label ?? id}
             <select disabled=${!processed} value=${historyMin[id]} aria-label=${`Lowest importance for ${CATEGORIES.find((c) => c.id === id)?.label ?? id}`}
               onChange=${(e) => setHistoryMin({ ...historyMin, [id]: Number(e.currentTarget.value) })}
               class="rounded bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant py-0.5 pl-2 pr-7 font-body text-body-sm focus:ring-dark-primary">
-              ${[1, 2, 3, 4, 5].map((n) => html`<option value=${n}>${n === 5 ? '5 only' : `${n}+`}</option>`)}
+              ${IMPORTANCE_LEVELS.map((n) => html`<option value=${n}>${n === MAX_IMPORTANCE ? `${n} only` : `${n}+`}</option>`)}
             </select>
           </label>`)}
       </div>
