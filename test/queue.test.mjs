@@ -12,7 +12,7 @@ const check = async (name, fn) => {
   try { await fn(); results.push(`✓ ${name}`); } catch (e) { results.push(`✗ ${name}\n    ${e.stack?.split('\n').slice(0, 10).join('\n    ')}`); }
 };
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-queue-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-queue-'));
 const dataDir = path.join(tmp, 'data');
 
 /**

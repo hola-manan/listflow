@@ -53,7 +53,7 @@ function runBuild(root: string): Promise<void> {
       const tail = output.trim().split(/\r?\n/).slice(-BUILD_OUTPUT_LINES).join('\n');
       // The relaunched app has no terminal, so the window may be the only place this shows; the log keeps it too.
       console.error(`[dev restart] ${BUILD_COMMAND} failed:\n${output}`);
-      reject(new Error(`Build failed, so Listflow wasn't restarted:\n${tail}`));
+      reject(new Error(`Build failed, so Weft wasn't restarted:\n${tail}`));
     });
   });
 }

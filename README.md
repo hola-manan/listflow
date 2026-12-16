@@ -1,13 +1,13 @@
-# Listflow
+# Weft
 
 A desktop app around Claude Code. Claude runs exactly as it does in the
-terminal; Listflow changes only what you see. Each reply is sorted into what
+terminal; Weft changes only what you see. Each reply is sorted into what
 needs you, what was built, findings, next steps and fixes, and every token
 that goes in or out is yours to process. What it shows and why: `docs/spec.md`.
 
 ```
 ┌ ui/ ─────────────────────────────────────────────────────────────┐
-│ Your Listflow screens (Preact + htm, Tailwind with your tokens)   │
+│ Your Weft screens (Preact + htm, Tailwind with your tokens)       │
 │ talks only to window.claude  (API.md)                             │
 └───────────────┬──────────────────────────────────────────────────┘
                 │ events ↑  commands ↓        (src/electron/)
@@ -28,7 +28,7 @@ switching to Antigravity when Claude hits its limit, have the Antigravity CLI
 (`agy`) on your PATH and signed in when the app starts. Without it, Side Ask
 runs on a read-only fork of the Claude session instead, replies stay as a plain
 split list, and a chat that hits Claude's limit just stops with the error.
-To use an agy that isn't on your PATH, set `LISTFLOW_AGY_COMMAND` to its path
+To use an agy that isn't on your PATH, set `WEFT_AGY_COMMAND` to its path
 (or a JSON array, such as `["node", "test/fake-agy.mjs"]` for the test fake).
 
 ```bash
@@ -75,7 +75,7 @@ npm run test:app     # drives the real app window (Linux: prefix with xvfb-run -
 | **Question and plan cards** | When Claude asks mid-task (`AskUserQuestion`), pick an option, type your own, or Skip; your answer goes back to Claude. When it asks to approve a plan (`ExitPlanMode`), read the plan, then Approve or Keep planning with feedback. Only you answer these, in every permission mode. |
 | **Side Ask** | Off-record questions in the right drawer, answered by Antigravity (`agy`). Its first question carries the chat's whole transcript (prompts, replies, tool calls and results); follow-ups carry only what the chat added since. It runs read-only, and nothing goes back into the chat. |
 | **Connect folder** | Sets the folder new chats work in, with ignore patterns and an access level (Full access by default). |
-| **Connect Git** | Clones from GitHub, GitLab, Bitbucket or SSH using your own git credentials, into `~/Listflow/repos/<name>` (`<owner>-<name>` when another repo already has that name), with submodules. The repo's default branch is picked first, or you choose one. Connecting a repo again brings it up to date; uncommitted changes and local commits are never touched. Closing the dialog stops a clone. Recent repos are remembered. |
+| **Connect Git** | Clones from GitHub, GitLab, Bitbucket or SSH using your own git credentials, into `~/Weft/repos/<name>` (`<owner>-<name>` when another repo already has that name), with submodules. The repo's default branch is picked first, or you choose one. Connecting a repo again brings it up to date; uncommitted changes and local commits are never touched. Closing the dialog stops a clone. Recent repos are remembered. |
 | **Claude Code chats** | The first time the app starts, it offers (once) to bring in the chats you had in Claude Code (`~/.claude/projects`). They appear in Recent lists with their titles and folders, and sending a message continues one where it left off. You choose whether every imported reply is sorted right away (three replies at a time across chats, so your live chats keep a free place; progress in the left rail) or as you open each chat. |
 | **Recent lists** | Saved chats. Reopening one redraws it from the logs and resumes its Claude session. |
 | **Keyboard shortcuts** | New chat, closing and switching tabs, the prompt box, Stop, moving through a reply's items, the sidebars and the dialogs. **?** or Ctrl+/ (⌘/ on a Mac) lists them, and so does the keyboard button next to ⚙ Settings. See [Keyboard shortcuts](#keyboard-shortcuts). |
@@ -138,11 +138,16 @@ agy holds about 140 MB of memory while Claude works.
 ## Where data goes
 
 App data is in your user-data folder:
-- macOS: `~/Library/Application Support/listflow/data`
-- Windows: `%APPDATA%\listflow\data`
-- Linux: `~/.config/listflow/data`
+- macOS: `~/Library/Application Support/weft/data`
+- Windows: `%APPDATA%\weft\data`
+- Linux: `~/.config/weft/data`
 
-The CLI uses `~/.listflow`.
+The CLI uses `~/.weft`.
+
+Weft used to be called Listflow. The first time Weft starts, it moves the old `listflow` folder (and the CLI's
+`~/.listflow`) to the new name, so chats and settings stay. Close Listflow first: while it has the folder open, Weft
+asks you to close it and quits. On macOS an API key saved by Listflow can't be read after the move; enter it again in
+Settings.
 
 ```
 chats.json                     chat index (title, folder, agent session id)
@@ -161,7 +166,7 @@ With the enterprise layer on, `enterprise-state.json` (cached policy, unsent aud
 
 ## Enterprise layer (off by default)
 
-Listflow can run under a company's enterprise server (`../../enterprise-layer`; its `docs/integration-guide.md` and `docs/plugin-contract.md`). It turns on when an organization's server URL is set, through the `LISTFLOW_ENTERPRISE_URL` environment variable (for IT to set on managed machines) or `enterpriseUrl` in `settings.json`. With neither set, nothing below runs and Listflow works as it always did.
+Weft can run under a company's enterprise server (`../../enterprise-layer`; its `docs/integration-guide.md` and `docs/plugin-contract.md`). It turns on when an organization's server URL is set, through the `WEFT_ENTERPRISE_URL` environment variable (for IT to set on managed machines) or `enterpriseUrl` in `settings.json`. With neither set, nothing below runs and Weft works as it always did.
 
 When it's on (all in `src/enterprise/`, which wraps the agent adapters; the engine and Claude Code run as before):
 - **Sign-in:** Settings, Organization. A short code, confirmed in the browser with the company's single sign-on. The refresh token is encrypted with your OS keychain in `enterprise-state.json` in the user-data folder.
@@ -173,7 +178,7 @@ When it's on (all in `src/enterprise/`, which wraps the agent adapters; the engi
 Where this departs from the layer's integration guide, and why:
 - Commands are checked with the contract's `evaluateCommand`, not the SDK's `checkCommand`: the SDK's version records each blocked command's text in the audit log, which is more than session details.
 - The check is a `PreToolUse` hook, not `canUseTool` as the guide suggests: Claude Code skips `canUseTool` in Full access and for tools your settings already allow. The hook still runs when a cloned repo's settings set `disableAllHooks` (tested).
-- Listflow sends permission levels as ladder names (`read-only` … `full-auto`), because its Antigravity modes don't match the layer's `PERMISSION_MAP`. Antigravity is refused at Full access, since its commands can't be checked first.
+- Weft sends permission levels as ladder names (`read-only` … `full-auto`), because its Antigravity modes don't match the layer's `PERMISSION_MAP`. Antigravity is refused at Full access, since its commands can't be checked first.
 
 Limits: the server URL comes from an environment variable or the user's own `settings.json`, so a user can remove it and switch the layer off; IT-managed config that users can't change (registry, macOS profile) isn't done. A turn is refused when the session is refused, so a daily token budget or the concurrent-session limit stops new sessions, not turns in a running one.
 
@@ -238,7 +243,7 @@ against the real `agy` or a real claude.ai plan limit.
 ## Processed history
 
 Claude Code sends Claude the whole conversation on every call: every earlier
-prompt, reply, tool call and tool result. Listflow sends what matters instead.
+prompt, reply, tool call and tool result. Weft sends what matters instead.
 
 - **After each turn is sorted** (decided 2026-12-15), it becomes one entry:
   your message, then the sorted items whose importance passes the cutoff for
@@ -323,7 +328,7 @@ their permissions set before they start.
 ## Changing the design
 
 - Colours, type and spacing come from `tailwind.config.cjs`, made from
-  `listflow_design_system.md`.
+  `weft_design_system.md`.
 - Components are in `ui/src/components/`.
 - After editing, run `npm run build:ui`, or use `npm run ui:preview` and
   refresh the browser.
@@ -343,4 +348,4 @@ their permissions set before they start.
   Anthropic doesn't allow third-party apps to offer claude.ai login unless
   approved. If you package it with electron-builder, unpack the SDK from the
   asar (`asarUnpack: ["node_modules/@anthropic-ai/**"]`) or set
-  `LISTFLOW_CLAUDE_EXECUTABLE`.
+  `WEFT_CLAUDE_EXECUTABLE`.

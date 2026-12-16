@@ -1,5 +1,5 @@
 /**
- * Listflow's backend for a host that isn't Electron (the IDE extension): the same `window.claude` methods as
+ * Weft's backend for a host that isn't Electron (the IDE extension): the same `window.claude` methods as
  * src/electron/main.ts (API.md), with everything platform-specific behind `HostPlatform`.
  * The organization (enterprise) layer is optional: a host that has it passes it in `HostPlatform.enterprise`.
  */
@@ -33,7 +33,7 @@ export interface HostPlatform {
   version: string;
   homeDir: string;
   tempDir: string;
-  /** Where Listflow keeps settings.json and its data folder. */
+  /** Where Weft keeps settings.json and its data folder. */
   dataRoot: string;
   /** Claude Code's config folder (its chats are read from `<dir>/projects`). */
   claudeConfigDir: string;
@@ -84,7 +84,7 @@ type Handler = (...args: any[]) => unknown;
 
 const tilde = (p: string, home: string) => p.replace(/^~(?=$|[\\/])/, home);
 
-export class ListflowService {
+export class WeftService {
   private engine!: Engine;
   private claudeCodeImport?: ClaudeCodeImport;
   private gitClone: AbortController | null = null;
@@ -164,7 +164,7 @@ export class ListflowService {
         processedHistory: () => this.readSettings().processedHistory ?? true,
         historyCutoffs: () => this.readSettings().historyMinImportance ?? {},
         cacheTtl: () => ((this.readSettings().cacheOneHour ?? true) ? '1h' : '5m'),
-        upstream: process.env.LISTFLOW_UPSTREAM,
+        upstream: process.env.WEFT_UPSTREAM,
         claudeExecutable: this.p.claudeExecutable(),
         plansDir: path.join(this.p.claudeConfigDir, 'plans'),
         failover: {

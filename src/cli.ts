@@ -6,7 +6,7 @@
 import readline from 'node:readline/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { Engine, type Effort } from './core/index.js';
+import { Engine, LEGACY_APP_NAME, adoptLegacyFolder, type Effort } from './core/index.js';
 import { processors } from './processors/index.js';
 import { adapters } from './adapters/index.js';
 
@@ -15,11 +15,11 @@ const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? a
 const cwd = path.resolve(flag('--cwd') ?? process.cwd());
 const model = flag('--model');
 const effort = flag('--effort') as Effort | undefined;
-const dataDir = flag('--data') ?? path.join(os.homedir(), '.listflow');
+const dataDir = flag('--data') ?? adoptLegacyFolder(path.join(os.homedir(), `.${LEGACY_APP_NAME}`), path.join(os.homedir(), '.weft'));
 const yes = args.includes('--yes') ? (args.splice(args.indexOf('--yes'), 1), true) : false;
 const prompt = args.join(' ');
 
-const engine = new Engine({ dataDir, apiKey: process.env.ANTHROPIC_API_KEY, upstream: process.env.LISTFLOW_UPSTREAM }, processors, adapters);
+const engine = new Engine({ dataDir, apiKey: process.env.ANTHROPIC_API_KEY, upstream: process.env.WEFT_UPSTREAM }, processors, adapters);
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
 engine.on('session.started', (e) => console.log(`\x1b[2m● ${e.model} · ${e.cwd}\x1b[0m`));

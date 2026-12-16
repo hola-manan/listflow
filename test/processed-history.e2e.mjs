@@ -9,7 +9,7 @@ import { Engine, Store, HISTORY_NOTE, readJsonl } from '../dist/core/index.js';
 import { claudeAdapter } from '../dist/adapters/index.js';
 import { startMockApi, FINAL } from './mock-api.mjs';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listflow-history-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-history-'));
 const work = path.join(tmp, 'project');
 fs.mkdirSync(work);
 fs.writeFileSync(path.join(work, 'CLAUDE.md'), 'Always answer politely.\n');

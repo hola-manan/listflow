@@ -200,7 +200,7 @@ function GitModal() {
       </div>`}
     ${busy && S.gitProgress && html`<p class="font-mono text-mono-md text-dark-on-surface-variant truncate">${S.gitProgress}</p>`}
     ${err && html`<p class="font-body text-body-sm text-accent break-words">${err}</p>`}
-    <p class="font-body text-body-sm text-dark-on-surface-variant">Uses your own git and its saved credentials. Repos are cloned to ~/Listflow/repos, and connecting one again brings it up to date.</p>
+    <p class="font-body text-body-sm text-dark-on-surface-variant">Uses your own git and its saved credentials. Repos are cloned to ~/Weft/repos, and connecting one again brings it up to date.</p>
   <//>`;
 }
 
@@ -227,7 +227,7 @@ function SettingsModal() {
       await refreshApp(); close();
       const restarted = r?.restarted ?? (key || capture !== s.captureTraffic);
       if (restarted) await resortOpenChats();
-      if (restarted) toast('Saved. Listflow restarted its agents: a reply in progress was stopped, and chats continue on your next message.', 'info');
+      if (restarted) toast('Saved. Weft restarted its agents: a reply in progress was stopped, and chats continue on your next message.', 'info');
     } catch (e) { toast(e.message); }
     setBusy(false);
   };
@@ -305,7 +305,7 @@ function OrganizationSection({ ent }) {
       <span class=${muted}>Reply sorting: ${ent.hasStructurer ? 'included in your license' : 'not included in your license, so replies show unsorted'}.</span>
       <button type="button" onClick=${() => run(() => window.claude.enterpriseSignOut())} disabled=${busy} class=${link}>Sign out</button>`
     : html`
-      <span class=${muted}>Your organization manages Listflow through ${ent.serverUrl}. Sign in to start chats.</span>
+      <span class=${muted}>Your organization manages Weft through ${ent.serverUrl}. Sign in to start chats.</span>
       <button type="button" onClick=${() => run(() => window.claude.enterpriseSignIn())} disabled=${busy} class=${link}>Sign in with your company account</button>`}
     ${ent.problem && html`<span class=${muted}>${ent.problem}</span>`}
   </div>`;

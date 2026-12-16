@@ -79,7 +79,7 @@ export function Sidebar() {
       <div class="flex items-center justify-between gap-2 px-1">
         <div class="flex items-center gap-2">
           <span class="inline-flex items-center justify-center w-8 h-8 rounded bg-dark-primary text-dark-on-primary"><${Icon} name="format_list_bulleted" /></span>
-          <span class="font-headline text-title-md text-dark-on-surface">Listflow</span>
+          <span class="font-headline text-title-md text-dark-on-surface">Weft</span>
         </div>
         <div class="flex items-center gap-1.5">
           <span class="font-mono text-mono-md text-dark-on-surface-variant bg-dark-surface-container px-2 py-0.5 rounded-full">v0.2</span>

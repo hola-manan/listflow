@@ -46,7 +46,7 @@ these methods (all return promises) and listens for events. In a plain browser
 | Method | |
 |---|---|
 | `getImportOffer()` | `{ status: 'new' \| 'imported' \| 'declined', chatCount, folderCount, replyCount, canSort, progress }`. With `'new'` it reads every Claude Code chat file to count them |
-| `importClaudeCodeChats({ isSortingAll })` | → `{ imported }`. Imports every Claude Code chat Listflow doesn't have; `isSortingAll` queues all their replies for sorting (progress arrives as `import.progress`). Fails if already imported or declined |
+| `importClaudeCodeChats({ isSortingAll })` | → `{ imported }`. Imports every Claude Code chat Weft doesn't have; `isSortingAll` queues all their replies for sorting (progress arrives as `import.progress`). Fails if already imported or declined |
 | `declineImport()` | records the answer; the question isn't asked again |
 
 ## Events: `on(type | '*', fn)` → unsubscribe
