@@ -4,7 +4,7 @@
  * is untouched.
  *
  * By default the chat's own agent sorts it, on that agent's cheap model at low
- * effort (sorter-choice.ts: Haiku for Claude Code, Gemini 4 Hydrogen for agy),
+ * effort (sorter-choice.ts: Haiku for Claude Code, Gemini 4 Hydrogen (low) for agy),
  * in a read-only job session: the turn goes only where it already went, and
  * sorting needs nothing the user doesn't already have. Settings can name
  * another agent, and a model per agent.
@@ -34,6 +34,7 @@ import { chooseSorter, type SorterChoice, type SorterPreference } from './sorter
 
 export const SORT_REPLIES_PROCESSOR = 'sort-replies';
 const DEFAULT_TIMEOUT_MS = 4 * 60_000;
+/** agy's light model id carries its effort too (gemini-4-hydrogen-low, antigravity.ts): change both together. */
 const DEFAULT_EFFORT: Effort = 'low';
 /** Older open items are dropped from what the sorter sees, so its prompt stays small. */
 const MAX_OPEN_ITEMS = 20;
@@ -58,8 +59,12 @@ export interface SortRepliesOptions {
 /** `startedAt`: when the item's turn started (missing in files written before it existed). */
 interface StoredOpenItem { ref: string; category: OpenItem['category']; title: string; startedAt?: string }
 interface WarmSorter { turnId: string; prepared: PreparedSession; choice: SorterChoice }
-/** An agent that turns the default light model down says so with the word "model"; then the sort runs on its default. */
-const MODEL_ERROR = /\bmodel\b/i;
+/**
+ * How an agent says it can't use the model asked for (then the sort runs on its default). Claude Code: "There's an
+ * issue with the selected model (…)"; agy: "invalid model selection (…): model … is not recognized". Narrow on
+ * purpose: other errors (a gateway, a policy) can name the model too, and a retry costs a second sort.
+ */
+const MODEL_ERROR = /issue with the selected model|invalid model selection|model\b[^\n]{0,80}\b(?:not recognized|not found|not available|does not exist)/i;
 
 export function createSortReplies(options: SortRepliesOptions): Processor {
   const queue = createSortQueue();

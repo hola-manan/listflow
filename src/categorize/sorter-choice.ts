@@ -42,15 +42,50 @@ export function chooseSorter(adapters: AgentAdapter[], chatAgent: string, prefer
   return { adapter, model: adapter.lightModels?.[0]?.id, isDefaultModel: true };
 }
 
+/** A model id from settings.json goes to the agent's command line: no flags, no control characters. */
+const isSafeModelId = (id: string) => !!id.trim() && !id.trim().startsWith('-') && !/[\u0000-\u001f\u007f]/.test(id);
+
 /** Keeps only well-formed parts (settings.json may be edited by hand). */
 export function sorterPreference(value: unknown): SorterPreference {
   if (!value || typeof value !== 'object') return {};
   const v = value as Record<string, unknown>;
   const models = v.models && typeof v.models === 'object'
-    ? Object.fromEntries(Object.entries(v.models as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string' && !!e[1].trim()))
+    ? Object.fromEntries(Object.entries(v.models as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string' && isSafeModelId(e[1])))
     : {};
   return {
     ...(typeof v.agent === 'string' && v.agent ? { agent: v.agent } : {}),
     ...(Object.keys(models).length ? { models } : {}),
   };
+}
+
+/** What Settings can show: an agent picked to sort every chat counts only while it's installed (otherwise each chat's own sorts). */
+export function installedPreference(adapters: AgentAdapter[], preference: SorterPreference): SorterPreference {
+  const { agent, ...rest } = preference;
+  return agent && adapters.some((a) => a.id === agent) ? preference : rest;
+}
+
+/**
+ * Settings only lists installed agents, so a save never names one that's uninstalled now: what was picked for it (as
+ * the sorting agent, or its model) is kept for when it's back.
+ */
+export function keepUninstalledPicks(adapters: AgentAdapter[], next: SorterPreference, before: SorterPreference): SorterPreference {
+  const isInstalled = (id: string) => adapters.some((a) => a.id === id);
+  const keptModels = Object.entries(before.models ?? {}).filter(([id]) => !isInstalled(id));
+  const models = { ...Object.fromEntries(keptModels), ...next.models };
+  const agent = next.agent ?? (before.agent && !isInstalled(before.agent) ? before.agent : undefined);
+  return { ...(agent ? { agent } : {}), ...(Object.keys(models).length ? { models } : {}) };
+}
+
+/** Who sorts a chat's replies, as the UI says it: the agent, its vendor and the model. */
+export interface SorterSummary { agent: string; label: string; vendor: string; model?: string; modelLabel?: string; isDefaultModel: boolean }
+
+/** Per agent a chat can run on: who sorts its replies (undefined when no agent is installed). */
+export function sortersByChatAgent(adapters: AgentAdapter[], preference: SorterPreference): Record<string, SorterSummary | undefined> {
+  return Object.fromEntries(adapters.map((chatAgent) => {
+    const choice = chooseSorter(adapters, chatAgent.id, preference);
+    if (!choice) return [chatAgent.id, undefined];
+    const { adapter, model, isDefaultModel } = choice;
+    const modelInfo = model ? [...(adapter.lightModels ?? []), ...adapter.models()].find((m) => m.id === model) : undefined;
+    return [chatAgent.id, { agent: adapter.id, label: adapter.label, vendor: adapter.vendor ?? adapter.label, model, modelLabel: modelInfo?.label ?? model, isDefaultModel }];
+  }));
 }

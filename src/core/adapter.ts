@@ -98,5 +98,7 @@ export interface AgentAdapter {
    * Left out or empty: jobs run on the agent's own default model.
    */
   lightModels?: AgentModel[];
+  /** Whose servers a turn goes to when this agent handles it (shown when a turn would go somewhere new). */
+  vendor?: string;
   start(opts: AgentStartOptions, sink: AgentSink): AgentSession;
 }

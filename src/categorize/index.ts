@@ -3,4 +3,7 @@ export { createSortReplies, nextOpenItems, SORT_REPLIES_PROCESSOR, type SortRepl
 export { turnTranscript } from './transcript.js';
 export { sortPrompt, INLINE_TURN_BYTES, SORTER_SYSTEM_PROMPT } from './prompt.js';
 export { parseSortReply, SortReplyError } from './parse.js';
-export { chooseSorter, sorterPreference, AGENT_DEFAULT_MODEL, type SorterChoice, type SorterPreference } from './sorter-choice.js';
+export {
+  chooseSorter, sorterPreference, installedPreference, keepUninstalledPicks, sortersByChatAgent, AGENT_DEFAULT_MODEL,
+  type SorterChoice, type SorterPreference, type SorterSummary,
+} from './sorter-choice.js';

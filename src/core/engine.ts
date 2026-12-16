@@ -175,7 +175,7 @@ export class Engine {
   getStore() { return this.store; }
 
   listAgents() {
-    return this.adapters.map((a) => ({ id: a.id, label: a.label, models: a.models(), lightModels: a.lightModels ?? [], capabilities: a.capabilities }));
+    return this.adapters.map((a) => ({ id: a.id, label: a.label, models: a.models(), lightModels: a.lightModels ?? [], vendor: a.vendor, capabilities: a.capabilities }));
   }
 
   /** Saved chats, newest first (main chats only). */
@@ -716,6 +716,21 @@ export class Engine {
   }
 
   /**
+   * The agent's process is gone: its turn ends as failed (so the chat isn't stuck running and the queue goes on), and
+   * the next message starts the agent again, resuming the same session.
+   */
+  private onSessionDied(rt: ChatRuntime, message: string) {
+    void rt.proxy?.close();
+    rt.session = null;
+    rt.sessionToken = null;
+    rt.proxy = null;
+    rt.starting = null;
+    // A new process counts its cost from zero.
+    rt.costOffset = rt.sessionCost;
+    if (rt.turn) this.onAgentEvent(rt, { type: 'turn.end', ok: false, resultText: message, usage: null, cumulativeCostUsd: null, durationMs: 0, numTurns: 0, raw: null });
+  }
+
+  /**
    * The main agent working (not a subagent reporting) in a main chat, on an agent that can carry on by itself.
    * The first streamed text counts, so the turn shows as running as soon as the agent starts; a limit counts, so it's
    * the turn's.
@@ -736,7 +751,11 @@ export class Engine {
       if (rt.turn) rt.turn.limit = e;
       if (e.kind === 'usage') this.rememberLimit(rt.info.agent, e);
     }
-    if (e.type !== 'turn.end') { this.emit(rt, e); return; }
+    if (e.type !== 'turn.end') {
+      this.emit(rt, e);
+      if (e.type === 'error' && e.isFatal && isCurrentSession) this.onSessionDied(rt, e.message);
+      return;
+    }
     if (rt.sideContextPending !== null) {
       if (e.ok) rt.sideContextSent = rt.sideContextPending;
       rt.sideContextPending = null;

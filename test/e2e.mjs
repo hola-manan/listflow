@@ -389,7 +389,7 @@ check('opening a chat sorts its older unsorted replies, oldest first, once', () 
 });
 check('sorter ran read-only', () => assert(readJsonl(sortLog).filter((e) => e.args).every((r) => r.args[r.args.indexOf('--settings') + 1].includes('write_file(*)'))));
 check('the Antigravity sorter runs on its cheap model at low effort', () => assert(readJsonl(sortLog).filter((e) => e.args).every((r) =>
-  r.args[r.args.indexOf('--model') + 1] === 'Gemini 4 Hydrogen' && r.args[r.args.indexOf('--effort') + 1] === 'low')));
+  r.args.includes('--model=gemini-4-hydrogen-low') && r.args[r.args.indexOf('--effort') + 1] === 'low')));
 check('side chats are not sorted', () => assert(!readJsonl(sortLog).some((e) => e.prompt?.includes('Side question'))));
 check('after a restart the sorter still knows the open items, and settles them', () => {
   const p = readJsonl(sortLog).filter((e) => e.prompt?.includes('And one more thing')).at(-1)?.prompt ?? '';

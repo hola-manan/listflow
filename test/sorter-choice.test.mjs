@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chooseSorter, sorterPreference, AGENT_DEFAULT_MODEL, createSortReplies, SORTER_SYSTEM_PROMPT } from '../dist/categorize/index.js';
+import { chooseSorter, sorterPreference, installedPreference, keepUninstalledPicks, sortersByChatAgent, AGENT_DEFAULT_MODEL, createSortReplies, SORTER_SYSTEM_PROMPT } from '../dist/categorize/index.js';
+import { runOnce, prepareSession } from '../dist/categorize/run-once.js';
 import { claudeAdapter, createAntigravityAdapter } from '../dist/adapters/index.js';
 
 const agy = createAntigravityAdapter(['agy-not-installed']);
@@ -55,10 +56,10 @@ async function sortOnce(processor, agent) {
 const tests = {
   'by default a chat is sorted by its own agent, on that agent’s cheap model'() {
     assert.deepEqual(pick(chooseSorter(installed, 'claude')), ['claude', 'haiku', true]);
-    assert.deepEqual(pick(chooseSorter(installed, 'antigravity')), ['antigravity', 'Gemini 4 Hydrogen', true]);
+    assert.deepEqual(pick(chooseSorter(installed, 'antigravity')), ['antigravity', 'gemini-4-hydrogen-low', true]);
   },
   'a picked agent sorts every chat; a picked model is used as is'() {
-    assert.deepEqual(pick(chooseSorter(installed, 'claude', { agent: 'antigravity' })), ['antigravity', 'Gemini 4 Hydrogen', true]);
+    assert.deepEqual(pick(chooseSorter(installed, 'claude', { agent: 'antigravity' })), ['antigravity', 'gemini-4-hydrogen-low', true]);
     assert.deepEqual(pick(chooseSorter(installed, 'antigravity', { models: { antigravity: 'Gemini 3.8 Flash' } })), ['antigravity', 'Gemini 3.8 Flash', false]);
     assert.deepEqual(pick(chooseSorter(installed, 'claude', { models: { claude: AGENT_DEFAULT_MODEL } })), ['claude', undefined, false]);
     // A model picked for another agent doesn't apply.
@@ -74,9 +75,52 @@ const tests = {
     assert.deepEqual(sorterPreference({ agent: '', models: 'haiku' }), {});
     assert.deepEqual(sorterPreference(null), {});
   },
+  'Settings: an uninstalled sorting agent isn’t shown, and a save keeps what was picked for it'() {
+    const onlyClaude = [claudeAdapter];
+    assert.deepEqual(installedPreference(onlyClaude, { agent: 'antigravity', models: { claude: 'sonnet' } }), { models: { claude: 'sonnet' } });
+    assert.deepEqual(installedPreference(installed, { agent: 'antigravity' }), { agent: 'antigravity' });
+    const before = { agent: 'antigravity', models: { antigravity: 'gemini-4-hydrogen-high', claude: 'sonnet' } };
+    assert.deepEqual(keepUninstalledPicks(onlyClaude, { models: { claude: 'opus' } }, before), { agent: 'antigravity', models: { antigravity: 'gemini-4-hydrogen-high', claude: 'opus' } });
+    // While it's installed, the save says it all: choosing "each chat's own agent" clears the pick.
+    assert.deepEqual(keepUninstalledPicks(installed, {}, before), {});
+  },
+  'what the UI is told: who sorts each chat agent, its vendor and model'() {
+    const sorters = sortersByChatAgent(installed, {});
+    assert.deepEqual(sorters.claude, { agent: 'claude', label: 'Claude Code', vendor: 'Anthropic', model: 'haiku', modelLabel: 'Haiku', isDefaultModel: true });
+    assert.deepEqual([sorters.antigravity.agent, sorters.antigravity.vendor, sorters.antigravity.modelLabel], ['antigravity', 'Google', 'Gemini 4 Hydrogen']);
+    const picked = sortersByChatAgent(installed, { agent: 'antigravity', models: { antigravity: AGENT_DEFAULT_MODEL } });
+    assert.deepEqual([picked.claude.agent, picked.claude.model, picked.claude.isDefaultModel], ['antigravity', undefined, false]);
+    assert.deepEqual(sortersByChatAgent([], {}), {});
+  },
+  'a model id that could pass as a flag, or holds control characters, is dropped'() {
+    assert.deepEqual(sorterPreference({ models: { claude: '--dangerously-skip-permissions', antigravity: 'x\ny', other: 'gemini-4-hydrogen-low' } }), { models: { other: 'gemini-4-hydrogen-low' } });
+  },
+  async 'a sorter whose process dies fails at once, not at the timeout'() {
+    const dying = { ...fakeAgent('claude').adapter, start: (opts, sink) => {
+      setTimeout(() => sink.emit({ type: 'error', message: 'Claude Code stopped unexpectedly.', where: 'claude', isFatal: true }), 5);
+      return { send() {}, interrupt: async () => {}, setPermissionMode: async () => {}, setModel: async () => {}, setEffort: async () => {}, close() {} };
+    } };
+    const options = { cwd: dir, env: {}, job: { systemPrompt: 'x' }, prompt: 'Sort this', timeoutMs: 60_000 };
+    const started = Date.now();
+    await assert.rejects(runOnce(dying, options), /stopped unexpectedly/);
+    // Started ahead of time (warm): it dies before the question exists, and the sort still fails straight away.
+    const prepared = prepareSession(dying, options);
+    await new Promise((r) => setTimeout(r, 30));
+    await assert.rejects(runOnce(dying, options, prepared), /stopped unexpectedly/);
+    assert(Date.now() - started < 5_000, 'waited for the timeout');
+  },
+  async 'agy turning the cheap model down is retried on its default; an error merely naming a model is not'() {
+    const agyRefusal = 'invalid model selection (--model "x" --effort "low"): model x is not recognized as a known model or custom model in settings';
+    const agyLike = fakeAgent('antigravity', { lightModels: [{ id: 'gemini-4-hydrogen-low', label: 'Hydrogen' }], fail: (o) => (o.model ? agyRefusal : undefined) });
+    assert.equal((await sortOnce(createSortReplies({ adapters: [agyLike.adapter], env: {} }), 'antigravity')).isSorted, true);
+    assert.deepEqual(agyLike.starts.map((o) => o.model), ['gemini-4-hydrogen-low', undefined]);
+    const gateway = fakeAgent('claude', { lightModels: [{ id: 'haiku', label: 'Haiku' }], fail: () => 'Gateway policy blocked this request (model: haiku).' });
+    await assert.rejects(sortOnce(createSortReplies({ adapters: [gateway.adapter], env: {} }), 'claude'), /Gateway policy/);
+    assert.equal(gateway.starts.length, 1);
+  },
   async 'the sorter runs as a read-only job on the chosen agent and model, even in a Full access chat'() {
     const claude = fakeAgent('claude', { lightModels: [{ id: 'haiku', label: 'Haiku' }] });
-    const other = fakeAgent('antigravity', { lightModels: [{ id: 'Gemini 4 Hydrogen', label: 'Hydrogen' }] });
+    const other = fakeAgent('antigravity', { lightModels: [{ id: 'gemini-4-hydrogen-low', label: 'Hydrogen' }] });
     const processor = createSortReplies({ adapters: [claude.adapter, other.adapter], env: {} });
     const result = await sortOnce(processor, 'claude');
     assert.equal(result.isSorted, true);
@@ -86,7 +130,7 @@ const tests = {
     assert.equal(opts.job.systemPrompt, SORTER_SYSTEM_PROMPT);
     assert.deepEqual(opts.job.readDirs, [path.join(dir, 'out')]);
     await sortOnce(processor, 'antigravity');
-    assert.equal(other.starts[0].model, 'Gemini 4 Hydrogen');
+    assert.equal(other.starts[0].model, 'gemini-4-hydrogen-low');
   },
   async 'the setting is read for every sort: no restart needed'() {
     const claude = fakeAgent('claude', { lightModels: [{ id: 'haiku', label: 'Haiku' }] });

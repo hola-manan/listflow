@@ -117,8 +117,10 @@ class ClaudeSession implements AgentSession {
   private async consume() {
     try {
       for await (const m of this.q) this.translate(m);
+      // The stream only ends on its own when Claude Code's process does.
+      if (!this.closed) this.sink.emit({ type: 'error', message: 'Claude Code stopped unexpectedly.', where: 'claude', isFatal: true });
     } catch (e) {
-      if (!this.closed) this.sink.emit({ type: 'error', message: (e as Error).message, where: 'claude' });
+      if (!this.closed) this.sink.emit({ type: 'error', message: (e as Error).message, where: 'claude', isFatal: true });
     }
   }
 
@@ -198,5 +200,6 @@ export const claudeAdapter: AgentAdapter = {
     { id: 'haiku', label: 'Haiku', note: 'Fastest' },
   ],
   lightModels: [{ id: 'haiku', label: 'Haiku', note: 'Fastest and cheapest' }],
+  vendor: 'Anthropic',
   start: (opts, sink) => new ClaudeSession(opts, sink),
 };
