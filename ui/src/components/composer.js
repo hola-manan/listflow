@@ -134,6 +134,10 @@ function AttachPicker({ chatId }) {
   </div>`;
 }
 
+/** How much of the waiting message the banner quotes. */
+const PREVIEW_CHARS = 80;
+const clipPreview = (text) => (text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text);
+
 export function Composer({ chat }) {
   const id = chat.info.chatId;
   const d = draftOf(id);
@@ -158,7 +162,7 @@ export function Composer({ chat }) {
     ${isWaiting && html`
       <div role="status" class="max-w-3xl w-full mx-auto mb-2 flex items-start gap-2 font-body text-body-sm text-dark-on-surface-variant">
         <${Icon} name="progress_activity" size=${15} class="animate-spin text-dark-primary mt-0.5 shrink-0" />
-        <span>Antigravity is still sorting the earlier replies. Your message${chat.pending ? html` <span class="text-dark-on-surface">“${chat.pending.length > 80 ? `${chat.pending.slice(0, 80)}…` : chat.pending}”</span>` : ''} goes to Claude as soon as they are sorted. Stop cancels it.</span>
+        <span>Antigravity is still sorting the earlier replies. Your message${chat.pending ? html` <span class="text-dark-on-surface">“${clipPreview(chat.pending)}”</span>` : ''} goes to Claude as soon as they are sorted. Stop cancels it.</span>
       </div>`}
     <div class="max-w-3xl w-full mx-auto rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant p-3.5 flex flex-col gap-3">
       ${d.attachments.length > 0 && html`

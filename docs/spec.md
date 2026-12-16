@@ -89,7 +89,7 @@ When an organization's server is set, Weft sends that server session details onl
 
 ## What Claude gets of earlier turns (decided 2026-12-15)
 
-With processed history on, each earlier turn reaches Claude as your message plus the sorted items scored 4 or 5 (the cutoff is set per category in Settings). Bugs & fixes and everything that isn't an item (narration, tool calls and output) are left out. A message waits until the last reply is sorted; a reply that can't be sorted goes as its final reply. Details: README, Processed history.
+With processed history on, each earlier turn reaches Claude as your message plus the sorted items scored 4 or 5 (the cutoff is set per category in Settings). Bugs & fixes and everything that isn't an item (narration, tool calls and output) are left out. A message waits until the last replies are sorted (with a longer backlog it goes at once, with the full history, while they're sorted); a reply that can't be sorted goes as its final reply. Details: README, Processed history.
 
 ## Out of scope for now
 

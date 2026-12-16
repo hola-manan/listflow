@@ -69,8 +69,8 @@ npm run test:app     # drives the real app window (Linux: prefix with xvfb-run -
 | **Whole chat** | Switch at the top of a chat: everything built and found so far, plus the questions and next steps no later turn has settled. |
 | **Agents** | Pick Claude Code or Antigravity per chat in the composer's agent menu. The new agent gets the chat so far as a transcript; going back to one the chat ran on before resumes its own session, model and permissions, and it gets only what happened while it was away. |
 | **Switch at Claude's limit** | When Claude Code stops at its usage limit, a rate limit (after Claude Code's own retries) or out of credits, the chat moves to Antigravity with the chat so far and your cut-off request runs again there. A note in the chat says why and when Claude's limit resets. While Claude is known to be at its limit, other chats start on Antigravity without trying Claude first. Your first message after the reset time moves the chat back to Claude. Both are on by default and can be turned off in ⚙ Settings (`autoSwitchToAgy`, `switchBackToClaude` in `settings.json`). Moving sends the chat to Google. |
-| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, then the items Antigravity sorted from the reply that score 4 or 5; Bugs & fixes and narration left out) instead of every message, tool call and tool result. Your next message waits until the last reply is sorted. The cutoff is set per category in ⚙ Settings. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
-| **Composer** | Attach files from the connected folder, pick agent, model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. While a reply runs, Enter (or Queue) queues your message; queued messages show under the reply and go out together when it ends (after its reply is sorted, see Processed history) (see `docs/spec.md`, section 4). New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
+| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, then the items Antigravity sorted from the reply that score 4 or 5; Bugs & fixes and narration left out) instead of every message, tool call and tool result. Your next message waits until the last replies are sorted. The cutoff is set per category in ⚙ Settings. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
+| **Composer** | Attach files from the connected folder, pick agent, model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. While a reply runs, Enter (or Queue) queues your message; queued messages show under the reply and go out together when it ends, once its reply is sorted (see Processed history, and `docs/spec.md` section 4). New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
 | **Permission card** | In Read + Edit, Ask before shell or Read-only mode, when Claude wants to run a command or edit a file, you get Allow / Always allow / Deny, right in the chat. |
 | **Question and plan cards** | When Claude asks mid-task (`AskUserQuestion`), pick an option, type your own, or Skip; your answer goes back to Claude. When it asks to approve a plan (`ExitPlanMode`), read the plan, then Approve or Keep planning with feedback. Only you answer these, in every permission mode. |
 | **Side Ask** | Off-record questions in the right drawer, answered by Antigravity (`agy`). Its first question carries the chat's whole transcript (prompts, replies, tool calls and results); follow-ups carry only what the chat added since. It runs read-only, and nothing goes back into the chat. |
@@ -258,10 +258,13 @@ prompt, reply, tool call and tool result. Weft sends what matters instead.
   applies to replies sorted after it. A processor's `processTurn` hook can
   replace this.
 - **Waiting for the sort:** a message sent while an earlier reply is still
-  being sorted waits for it (the chat shows "waiting"; Stop cancels the
-  message and puts it back in the composer). Unsorted earlier replies are
-  queued then too, and a failed sort gets its second try. After 5 minutes
-  the message goes anyway, with the raw history.
+  being sorted waits for it (the chat shows "waiting"). Unsorted earlier
+  replies are queued then too, and a failed sort gets its second try. After
+  5 minutes the message goes anyway, with the raw history. With more than 3
+  replies to sort (an old or imported chat), it doesn't wait: it goes with
+  the raw history while they're sorted. Stop cancels the waiting message and
+  puts it back in the composer, with any messages queued after it, in the
+  order you wrote them.
 - **A turn that can't be sorted** (Antigravity isn't installed, sorting is
   off for the organization, the reply was empty, or both tries failed) goes as
   your message and Claude's final reply, without a work log.
