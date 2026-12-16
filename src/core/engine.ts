@@ -19,7 +19,7 @@ import {
 } from './processed-history.js';
 import type { Processor, ProcessorContext, TurnSummary } from './processor.js';
 import {
-  addUsage, emptyUsage,
+  addUsage, emptyUsage, NEW_CHAT_TITLE,
   type AgentEvent, type AgentSwitchReason, type ApiExchange, type CacheTtl, type ChatInfo, type ChatStatus, type FailoverState, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
   type NewChatOptions, type NewEvent, type PermissionDecision, type PermissionMode, type PermissionResponse, type QueuedMessage, type StructuredReply, type TokenUsage,
 } from './types.js';
@@ -184,7 +184,7 @@ export class Engine {
   createChat(opts: NewChatOptions): ChatInfo {
     const now = new Date().toISOString();
     const info: ChatInfo = {
-      chatId: randomUUID(), kind: 'chat', title: opts.title ?? 'New chat', agent: opts.agent ?? this.adapters[0].id,
+      chatId: randomUUID(), kind: 'chat', title: opts.title ?? NEW_CHAT_TITLE, agent: opts.agent ?? this.adapters[0].id,
       cwd: opts.cwd, model: opts.model, effort: opts.effort, permissionMode: opts.permissionMode ?? 'default', createdAt: now, updatedAt: now,
     };
     this.store.saveChat(info);
@@ -285,7 +285,7 @@ export class Engine {
       turnId, original: text, sent, attachments, events: [], exchanges: [], proxyUsage: emptyUsage(),
       ...(handoff ? { handoffUpTo: handoff.upTo } : {}), ...(history ? { history } : {}),
     };
-    if (rt.info.title === 'New chat' && rt.info.kind === 'chat') rt.info.title = titleFromPrompt(text);
+    if (rt.info.title === NEW_CHAT_TITLE && rt.info.kind === 'chat') rt.info.title = titleFromPrompt(text);
     this.touch(rt);
     this.emit(rt, {
       type: 'turn.start', turnId, text: sent, originalText: text, attachments,
@@ -488,6 +488,15 @@ export class Engine {
     const rt = this.mustGet(chatId);
     return { usage: { ...rt.sessionUsage }, costUsd: rt.sessionCost };
   }
+
+  /** A chat nobody used: still titled NEW_CHAT_TITLE and no message ever sent. */
+  isUnusedChat(chatId: string): boolean {
+    const info = this.chats.get(chatId)?.info ?? this.store.getChat(chatId);
+    return info?.title === NEW_CHAT_TITLE && !this.store.readEvents(chatId).some((e) => e.type === 'turn.start');
+  }
+
+  /** The agent asked the user something (a permission, a question card) and waits for the answer. */
+  isWaitingForUser(chatId: string): boolean { return (this.chats.get(chatId)?.pending.size ?? 0) > 0; }
 
   /** Stop a chat's agent (it can be reopened and resumed later). */
   closeChat(chatId: string) {

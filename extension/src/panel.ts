@@ -5,10 +5,10 @@
 import * as vscode from 'vscode';
 import fs from 'node:fs';
 import type { WeftService } from '../../src/host/service.js';
+import { NEW_CHAT_TITLE } from '../../src/core/types.js';
 
 const VIEW_TYPE = 'weft.panel';
 const STORE_KEY = 'weft.ui';
-const NEW_CHAT_TITLE = 'New chat';
 
 export interface PanelDeps {
   context: vscode.ExtensionContext;
@@ -23,6 +23,9 @@ const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;
 export class WeftPanel {
   private static readonly open = new Set<WeftPanel>();
   private static lastActive: WeftPanel | undefined;
+  /** Chats whose tab closed while they still worked: closed once they're done, unless a tab shows them again. */
+  private static readonly background = new Set<string>();
+  private static deps: PanelDeps | undefined;
   /** Names of the methods the screens have called, newest last (for the extension's own test). */
   static readonly calls: string[] = [];
   private static readonly MAX_CALLS = 200;
@@ -33,6 +36,8 @@ export class WeftPanel {
   private title = NEW_CHAT_TITLE;
   private disposed = false;
   private isReady = false;
+  /** The screen has this tab's chat: its events can go straight to it, even before the screen says it's ready. */
+  private hasChat = false;
   /** Sent to the screen once it's ready: what the user asked for (text to add, a dialog), in order. */
   private readonly queued: unknown[] = [];
   /** App-wide updates (git, import or organization progress) that came while the screen was starting. */
@@ -47,7 +52,7 @@ export class WeftPanel {
 
   /** Opens a chat in its own tab, or brings its tab forward. No chatId: a new chat. */
   static show(deps: PanelDeps, chatId?: string) {
-    const existing = chatId && [...WeftPanel.open].find((p) => p.chatId === chatId);
+    const existing = chatId && WeftPanel.tabOf(chatId);
     if (existing) { existing.reveal(); return existing; }
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, NEW_CHAT_TITLE, WeftPanel.column(), WeftPanel.options(deps.context));
     return new WeftPanel(panel, deps, chatId);
@@ -63,10 +68,21 @@ export class WeftPanel {
     return vscode.window.activeTextEditor ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
   }
 
-  /** Brings back a tab the editor saved across a reload. */
+  /**
+   * Brings back a tab the editor saved across a reload. The editor revives a background tab only when it's first
+   * shown, so the chat may already have a tab (opened from the side bar meanwhile): that one stays, this one goes.
+   */
   static restore(panel: vscode.WebviewPanel, deps: PanelDeps, state: SavedState | undefined) {
+    const existing = state?.chatId && WeftPanel.tabOf(state.chatId);
+    if (existing) {
+      panel.dispose();
+      existing.reveal();
+      return existing;
+    }
     return new WeftPanel(panel, deps, state?.chatId);
   }
+
+  private static tabOf(chatId: string) { return [...WeftPanel.open].find((p) => p.chatId === chatId); }
 
   /** The tab used last, if any is still open. */
   static active(): WeftPanel | undefined {
@@ -78,18 +94,31 @@ export class WeftPanel {
   static emit(channel: string, payload: unknown) {
     const ev = (channel === 'claude:gitProgress' ? { type: 'git.progress', line: payload } : payload) as { type: string; chatId?: string };
     const chat = ev.type === 'chat.updated' ? (ev as unknown as { chat: { chatId: string; title: string } }).chat : undefined;
+    WeftPanel.closeIfDone(ev);
     for (const p of WeftPanel.open) {
       if (chat && chat.chatId === p.chatId) p.setTitle(chat.title);
-      if (p.isReady) p.send({ type: 'event', ev });
+      if (p.isReady || (p.hasChat && ev.chatId === p.chatId)) p.send({ type: 'event', ev });
       // While the screen starts, only the newest app-wide update of each kind is kept. Chat events aren't held:
       // opening the chat replays them, so holding them would show them twice.
       else if (!ev.chatId) p.latestAppEvents.set(ev.type, ev);
     }
   }
 
-  /** Closes the tab showing this chat (it was deleted). */
+  /** A chat left working in the background has finished (or was closed): its agent stops, unless a tab shows it. */
+  private static closeIfDone(ev: { type: string; chatId?: string; state?: string }) {
+    if (ev.type !== 'status' || !ev.chatId || !WeftPanel.background.has(ev.chatId)) return;
+    if (ev.state === 'closed') WeftPanel.background.delete(ev.chatId);
+    if (ev.state !== 'idle' || WeftPanel.tabOf(ev.chatId)) return;
+    WeftPanel.background.delete(ev.chatId);
+    WeftPanel.deps?.service().handlers().closeChat(ev.chatId);
+  }
+
+  /** Closes the tab showing this chat, and tells the other tabs (it was deleted from the side bar). */
   static closeChat(chatId: string) {
-    for (const p of WeftPanel.open) if (p.chatId === chatId) { p.chatId = undefined; p.panel.dispose(); }
+    WeftPanel.background.delete(chatId);
+    for (const p of WeftPanel.open) {
+      if (p.chatId === chatId) { p.chatId = undefined; p.panel.dispose(); } else p.post({ type: 'host.chatDeleted', chatId });
+    }
   }
 
   /** Puts text and files in this chat's composer. Waits if the screen is still starting. */
@@ -117,6 +146,8 @@ export class WeftPanel {
 
   private constructor(private readonly panel: vscode.WebviewPanel, private readonly deps: PanelDeps, chatId: string | undefined) {
     this.chatId = chatId;
+    if (chatId) WeftPanel.background.delete(chatId);
+    WeftPanel.deps = deps;
     WeftPanel.open.add(this);
     WeftPanel.lastActive = this;
     this.handlers = deps.service().handlers();
@@ -144,28 +175,43 @@ export class WeftPanel {
     if (!this.disposed) this.panel.title = title;
   }
 
-  /** The chat stays in the list; an unused one is dropped, and a working one goes on in the background. */
   private onClosed() {
     this.disposed = true;
     WeftPanel.open.delete(this);
-    const id = this.chatId;
-    if (!id) return;
-    const service = this.deps.service();
-    if (service.isRunning(id)) {
-      void vscode.window.showInformationMessage(`"${this.title}" is still working in the background.`, 'Reopen')
-        .then((pick) => { if (pick) WeftPanel.show(this.deps, id); });
-      return;
+    if (this.chatId) this.closeView(this.chatId);
+  }
+
+  /**
+   * The tab no longer shows the chat: the service decides what becomes of it (service.closeChatView). Nothing happens
+   * while another tab still shows it.
+   */
+  private closeView(chatId: string) {
+    if (WeftPanel.tabOf(chatId)) return;
+    try {
+      const outcome = this.deps.service().closeChatView(chatId);
+      if (outcome !== 'waitingForYou' && outcome !== 'running') return;
+      WeftPanel.background.add(chatId);
+      const message = outcome === 'waitingForYou' ? `"${this.title}" is waiting for your answer.` : `"${this.title}" is still working in the background.`;
+      void vscode.window.showInformationMessage(message, 'Reopen').then((pick) => { if (pick) WeftPanel.show(this.deps, chatId); });
+    } catch (e) {
+      console.error(`Weft: closing the tab of chat ${chatId} failed:`, e);
     }
-    const unused = this.title === NEW_CHAT_TITLE;
-    void Promise.resolve(unused ? this.handlers.deleteChat(id) : this.handlers.closeChat(id)).catch(() => undefined);
   }
 
   /** Learns which chat the screen opened, so the tab can be titled, found again and restored after a reload. */
   private noteChat(info: { chatId: string; title: string } | undefined) {
     if (!info) return;
     this.chatId = info.chatId;
+    this.hasChat = true;
     this.setTitle(info.title);
     this.send({ type: 'hostState', state: { chatId: info.chatId } satisfies SavedState });
+  }
+
+  /** The chat a createChat/openChat call returned, if any. */
+  private static chatOf(method: string, value: any): { chatId: string; title: string } | undefined {
+    if (method === 'createChat') return value;
+    if (method === 'openChat') return value?.chat;
+    return undefined;
   }
 
   private async onMessage(m: { type: string; id?: number; method?: string; args?: unknown[]; key?: string; value?: unknown }) {
@@ -184,8 +230,10 @@ export class WeftPanel {
       try {
         if (!fn) throw new Error(`Unknown method ${m.method}`);
         const value: any = await fn(...(Array.isArray(m.args) ? m.args : []));
-        if (m.method === 'createChat') this.noteChat(value);
-        if (m.method === 'openChat') this.noteChat(value?.chat);
+        const chat = WeftPanel.chatOf(m.method, value);
+        // The tab closed while the chat was being made or opened: deal with it as a closed tab would have.
+        if (chat && this.disposed) this.closeView(chat.chatId);
+        else this.noteChat(chat);
         this.send({ type: 'result', id: m.id, ok: true, value: value ?? null });
       } catch (e) {
         this.send({ type: 'result', id: m.id, ok: false, error: (e as Error).message });

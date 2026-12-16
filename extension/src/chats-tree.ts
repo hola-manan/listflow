@@ -2,10 +2,15 @@
 import * as vscode from 'vscode';
 import path from 'node:path';
 import type { WeftService } from '../../src/host/service.js';
+import { NEW_CHAT_TITLE } from '../../src/core/types.js';
 
 /** How many chats the list shows, newest first (imported Claude Code chats included), as the app does. */
 const LIMIT = 100;
-const NEW_CHAT_TITLE = 'New chat';
+/** Events in a row within this long redraw the list once. */
+const REFRESH_DELAY_MS = 250;
+
+/** The same folder, whatever the case of a Windows drive letter or a trailing separator. */
+const isSameFolder = (a: string, b: string) => path.relative(a, b) === '';
 
 interface Chat { chatId: string; title: string; cwd: string; updatedAt: string }
 
@@ -20,7 +25,7 @@ const ago = (iso: string) => {
   return `${Math.floor(s / 86400)}d`;
 };
 
-export class ChatsTree implements vscode.TreeDataProvider<Chat> {
+export class ChatsTree implements vscode.TreeDataProvider<Chat>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this.changed.event;
   private view: vscode.TreeView<Chat> | undefined;
@@ -33,7 +38,12 @@ export class ChatsTree implements vscode.TreeDataProvider<Chat> {
   /** Redraws soon; many events in a row redraw once. */
   refresh() {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.changed.fire(), 250);
+    this.timer = setTimeout(() => this.changed.fire(), REFRESH_DELAY_MS);
+  }
+
+  dispose() {
+    clearTimeout(this.timer);
+    this.changed.dispose();
   }
 
   /** Engine events that change the list: titles, order, working or not, and import progress. */
@@ -53,7 +63,7 @@ export class ChatsTree implements vscode.TreeDataProvider<Chat> {
     const item = new vscode.TreeItem(chat.title, vscode.TreeItemCollapsibleState.None);
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     item.id = chat.chatId;
-    item.description = [chat.cwd !== folder ? path.basename(chat.cwd) : '', ago(chat.updatedAt)].filter(Boolean).join(' · ');
+    item.description = [folder && isSameFolder(chat.cwd, folder) ? '' : path.basename(chat.cwd), ago(chat.updatedAt)].filter(Boolean).join(' · ');
     item.tooltip = `${chat.title}\n${chat.cwd}`;
     item.iconPath = new vscode.ThemeIcon(running ? 'loading~spin' : 'checklist');
     item.contextValue = 'chat';

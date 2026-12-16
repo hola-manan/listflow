@@ -47,6 +47,27 @@ exports.run = async () => {
     return ids.includes(chat.chatId) && !ids.includes(unusedId);
   }), 'closing tabs should keep used chats and drop unused ones');
 
+  // A saved chat whose tab closes before its screen has loaded it is kept (its tab was still titled "New chat").
+  const saved = await handlers.createChat({});
+  await handlers.renameChat(saved.chatId, 'Keep me');
+  const callsBefore = api.calls().length;
+  await vscode.commands.executeCommand('weft.openChat', saved.chatId);
+  assert.ok(await until(() => weftTabs().length === 1, 5000), 'the chat did not open');
+  await vscode.window.tabGroups.close(weftTabs());
+  assert.ok(!api.calls().slice(callsBefore).includes('openChat'), 'the screen loaded before the tab closed: the test needs a faster close');
+  await sleep(3000);
+  assert.ok((await handlers.listChats()).some((c) => c.chatId === saved.chatId), 'closing a chat before it loaded deleted it');
+
+  // A new chat whose tab closes while the chat is still being made leaves nothing behind.
+  const countUnused = async () => (await handlers.listChats()).filter((c) => c.title === 'New chat').length;
+  const unusedBefore = await countUnused();
+  await vscode.commands.executeCommand('weft.newChat');
+  assert.ok(await until(() => weftTabs().length === 1, 5000), 'the new chat did not open');
+  await vscode.window.tabGroups.close(weftTabs());
+  await sleep(3000);
+  assert.strictEqual(weftTabs().length, 0, 'the tab did not close');
+  assert.strictEqual(await countUnused(), unusedBefore, 'a new chat closed while it was being made was left behind');
+
   // A new chat opens beside the code being edited, not over it; the next one joins it there.
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);

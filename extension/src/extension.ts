@@ -42,6 +42,7 @@ export async function activate(context: vscode.ExtensionContext) {
   if (view.visible) void startFromSideBar();
 
   context.subscriptions.push(
+    tree,
     view,
     view.onDidChangeVisibility(() => { if (view.visible) void startFromSideBar(); }),
     vscode.commands.registerCommand('weft.open', async () => {

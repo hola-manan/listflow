@@ -153,6 +153,21 @@ export class WeftService {
   /** Whether this chat is working right now. */
   isRunning(chatId: string): boolean { return this.running.has(chatId); }
 
+  /**
+   * A chat's own view closed (an IDE tab): one waiting for the user's answer or still working goes on in the
+   * background, an unused one is deleted, and any other is closed (it stays in the list and resumes when reopened).
+   */
+  closeChatView(chatId: string): 'waitingForYou' | 'running' | 'deleted' | 'closed' {
+    if (this.engine.isWaitingForUser(chatId)) return 'waitingForYou';
+    if (this.isRunning(chatId)) return 'running';
+    if (this.engine.isUnusedChat(chatId)) {
+      this.engine.deleteChat(chatId);
+      return 'deleted';
+    }
+    this.engine.closeChat(chatId);
+    return 'closed';
+  }
+
   async stop() {
     this.claudeCodeImport?.dispose();
     await this.engine?.stop();

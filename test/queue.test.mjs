@@ -253,6 +253,16 @@ await check('the agent’s process dying mid-turn ends the turn as failed, sends
   await waitFor(() => isIdle(dying), 'idle');
 });
 
+await check('a chat is unused while it has no message and its first title; a renamed or used chat is not', async () => {
+  const fresh = engine.createChat({ cwd: tmp }).chatId;
+  assert.equal(engine.isUnusedChat(fresh), true);
+  const renamed = engine.createChat({ cwd: tmp }).chatId;
+  engine.renameChat(renamed, 'Plans');
+  assert.equal(engine.isUnusedChat(renamed), false);
+  assert.equal(engine.isUnusedChat(chat), false, 'a chat with messages');
+  assert.equal(engine.isWaitingForUser(fresh), false);
+});
+
 // Last: Side Ask starts a session of its own on the same stand-in, which takes over its `sink`.
 await check('Side Ask doesn’t queue: a second question while one runs is refused', async () => {
   await engine.sideAsk(chat, 'Is this safe?');
