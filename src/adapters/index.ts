@@ -9,7 +9,7 @@ const customAgy = (() => {
 const antigravityAdapter = createAntigravityAdapter(customAgy);
 
 /**
- * Registered agents. Antigravity runs chats, answers Side Ask, sorts replies and takes over when Claude
+ * Registered agents. Antigravity runs chats, answers Side Ask, sorts its own chats' replies and takes over when Claude
  * hits its usage limit, when `agy` is installed; without it, Side Ask forks the chat's own session.
  * Add Codex/Cursor here later.
  */

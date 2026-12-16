@@ -26,7 +26,8 @@ const app = await electron.launch({
     WEFT_UPSTREAM: mock.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
     // Claude Code's own folder in the temp dir too: the test's chats stay out of ~/.claude, and the app finds no chats to offer importing.
     CLAUDE_CONFIG_DIR: path.join(tmp, 'claude-config'),
-    // The fake agy, so Side Ask and sorting never reach the real Antigravity.
+    // The fake agy, so Side Ask never reaches the real Antigravity. Replies are sorted by the chat's own agent
+    // (Claude Code, against the fake API through WEFT_UPSTREAM).
     WEFT_AGY_COMMAND: JSON.stringify([process.execPath, path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agy.mjs')]),
   },
 });
