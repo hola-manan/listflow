@@ -1,12 +1,15 @@
 /**
- * The message the sorter (agy) gets for one turn: instructions, the open
+ * The message the sorter (the chat's agent, on a cheap model) gets for one turn: instructions, the open
  * items from earlier turns, and the turn itself. Categories are defined in
  * docs/spec.md; keep the two in step.
  */
 import { fitNewest, type ReplyCategory } from '../core/index.js';
 import type { TurnTranscript } from './transcript.js';
 
-/** agy cuts a message at about 190 KB; stay well under it and leave room for the instructions. */
+/**
+ * agy cuts a message at about 190 KB; stay well under it and leave room for the instructions. For Claude Code
+ * (Haiku, 200k-token context) 100 KB is about 25-30k tokens.
+ */
 export const INLINE_TURN_BYTES = 100_000;
 /** When even the prompt and final reply are too big, they're cut to these. */
 const PROMPT_MAX_BYTES = 20_000;
@@ -20,7 +23,10 @@ export interface OpenItem {
   title: string;
 }
 
-const INSTRUCTIONS = `You sort one turn of a coding session between a user and a coding agent (Claude Code), so the user reads only what matters. Do not use tools unless the turn below says part of it is in a file.
+/** The system prompt of a sorter that takes one (Claude Code); others get only the message, which says it all. */
+export const SORTER_SYSTEM_PROMPT = 'You sort turns of coding sessions for Weft. Follow the instructions in the message, and reply with JSON only.';
+
+const INSTRUCTIONS = `You sort one turn of a coding session between a user and a coding agent (such as Claude Code), so the user reads only what matters. Do not use tools unless the turn below says part of it is in a file.
 
 Categories:
 - needs_you: questions the agent asked the user, decisions it left to the user, assumptions it made on the user's behalf, and anything it says it did not verify or could not do.

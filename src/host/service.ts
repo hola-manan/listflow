@@ -10,6 +10,7 @@ import { Engine, historyCutoffs, type ChatInfo, type Effort, type HistoryCutoffs
 import type { AgentAdapter } from '../core/adapter.js';
 import { permissionInput } from '../electron/permission-input.js';
 import { createProcessors } from '../processors/index.js';
+import { installedPreference, keepUninstalledPicks, sorterPreference, sortersByChatAgent, type SorterPreference } from '../categorize/index.js';
 import { adapters, antigravityAdapter } from '../adapters/index.js';
 import * as ws from '../workspace/index.js';
 import { createClaudeCodeImport, type ClaudeCodeImport } from '../import/index.js';
@@ -78,6 +79,8 @@ interface Settings {
   /** Processed history: the lowest importance of a sorted item that Claude gets, per category. Default: 4 each. */
   historyMinImportance?: HistoryCutoffs;
   cacheOneHour?: boolean;
+  /** Which agent sorts replies, and with which model per agent. Default: each chat's own agent on its cheap model. */
+  sortWith?: SorterPreference;
 }
 
 type Handler = (...args: any[]) => unknown;
@@ -123,9 +126,12 @@ export class WeftService {
     return this.engine.getStore().readState<{ url: string; provider: ws.GitProvider; branch: string; name: string }[]>('recent-repos', []);
   }
 
-  /** Whether replies get sorted at all: Antigravity installed, and (with the enterprise layer) the license allows it. */
+  /**
+   * Whether replies get sorted at all: always (each chat's own agent sorts it, so nothing extra is needed), unless the
+   * enterprise layer is on and the license leaves the structurer out.
+   */
   private canSort() {
-    return adapters.some((a) => a.id === antigravityAdapter.id) && (this.p.enterprise?.hasStructurer() ?? true);
+    return this.p.enterprise?.hasStructurer() ?? true;
   }
 
   /** With the enterprise layer on, a change the policy refuses is refused before the engine stores it. */
@@ -179,9 +185,21 @@ export class WeftService {
         permissionModeFor: (agent, mode) => ent?.clampMode(agent, mode) ?? mode,
       },
       createProcessors({
-        sortReplies: adapters.some((a) => a.id === antigravityAdapter.id)
-          ? { adapter: guarded(antigravityAdapter), env: process.env, isEnabled: () => ent?.hasStructurer() ?? true }
-          : undefined,
+        // Every main-chat reply is sorted (no opt-in: decided 2026-12-13), by default with the chat's own agent on a
+        // cheap model (decided 2026-12-15), so it needs nothing the user doesn't have. Settings can name another agent.
+        sortReplies: {
+          adapters: adapters.map(guarded),
+          // Read for every sort: no restart needed.
+          preference: () => sorterPreference(this.readSettings().sortWith),
+          // WEFT_UPSTREAM (tests, a company gateway) is where the chats' Claude traffic goes: the sorter's goes there too.
+          env: {
+            ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `weft/${this.p.version}`,
+            ...(process.env.WEFT_UPSTREAM ? { ANTHROPIC_BASE_URL: process.env.WEFT_UPSTREAM } : {}),
+          },
+          apiKey: this.apiKey,
+          executable: this.p.claudeExecutable(),
+          isEnabled: () => this.canSort(),
+        },
       }),
       adapters.map(guarded),
     );
@@ -217,7 +235,9 @@ export class WeftService {
             autoSwitchToAgy: s.autoSwitchToAgy ?? true, switchBackToClaude: s.switchBackToClaude ?? true,
             processedHistory: s.processedHistory ?? true, cacheOneHour: s.cacheOneHour ?? true,
             historyMinImportance: historyCutoffs(s.historyMinImportance),
+            sortWith: installedPreference(adapters, sorterPreference(s.sortWith)),
           },
+          sorters: sortersByChatAgent(adapters, sorterPreference(s.sortWith)),
           project: this.project(),
           recentRepos: this.recentRepos(),
           agents: e().listAgents(),
@@ -239,6 +259,8 @@ export class WeftService {
         }
         // Read at each turn's start: no restart needed.
         if (rest.historyMinImportance !== undefined) next.historyMinImportance = historyCutoffs(rest.historyMinImportance);
+        // Read for every sort: no restart needed.
+        if (rest.sortWith !== undefined) next.sortWith = keepUninstalledPicks(adapters, sorterPreference(rest.sortWith), sorterPreference(before.sortWith));
         this.writeSettings(next);
         const restart = apiKey !== undefined || rest.captureTraffic !== undefined || this.needsProxy(before) !== this.needsProxy(next);
         if (restart) await this.startEngine();

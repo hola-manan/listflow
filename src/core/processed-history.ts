@@ -8,7 +8,7 @@
  * proxy then swaps the earlier turns in each request for those entries.
  *
  * What an entry holds (decided 2026-12-15): the user's message, then the
- * items the sorter (agy) found in the reply whose importance passes the
+ * items the sorter found in the reply whose importance passes the
  * cutoff for their category (default: 4 or 5). Bugs & fixes are left out
  * whatever their score, and so is everything the sorter doesn't make an item
  * of (narration, tool calls and output) and the sorter's one-line summary.

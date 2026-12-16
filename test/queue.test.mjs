@@ -59,6 +59,7 @@ const waitFor = async (isDone, what, ms = 5_000) => {
   }
 };
 const settle = () => new Promise((r) => setTimeout(r, 40));
+const lastStatus = (chatId) => eventsOf(chatId, 'status').at(-1)?.state;
 const isIdle = (chatId) => eventsOf(chatId, 'status').at(-1)?.state === 'idle';
 const lastQueue = (chatId) => eventsOf(chatId, 'queue.updated').at(-1)?.queued ?? [];
 const finish = async (chatId) => { endTurn(); await waitFor(() => isIdle(chatId), 'idle'); };
@@ -235,6 +236,21 @@ await check('a session closed by a switch can’t start a turn, even after switc
   oldSession.emit({ type: 'assistant.message', messageId: 'late', model: 'scripted', content: [{ type: 'text', text: 'late line' }], usage: null, subagent: false, raw: null });
   await settle();
   assert.equal(eventsOf(switched, 'turn.start').length, turns);
+});
+
+await check('the agent’s process dying mid-turn ends the turn as failed, sends the queue, and the next message starts it again', async () => {
+  const dying = engine.createChat({ cwd: tmp, permissionMode: 'bypassPermissions' }).chatId;
+  await engine.send(dying, 'Long job');
+  await engine.send(dying, 'then this');
+  const deadSession = claude.sink;
+  deadSession.emit({ type: 'error', message: 'Claude Code stopped unexpectedly.', where: 'claude', isFatal: true });
+  await waitFor(() => eventsOf(dying, 'turn.end').length === 1, 'the turn to end');
+  assert.equal(eventsOf(dying, 'turn.end')[0].ok, false);
+  // The queued message goes out on a new process (the dead one's sink is replaced).
+  await waitFor(() => claude.sink !== deadSession && sends.at(-1) === 'then this', 'the queued message on a new session');
+  assert.equal(lastStatus(dying), 'running');
+  endTurn();
+  await waitFor(() => isIdle(dying), 'idle');
 });
 
 // Last: Side Ask starts a session of its own on the same stand-in, which takes over its `sink`.

@@ -6,7 +6,7 @@ export { fitNewest } from './side-context.js';
 export { redactSecrets } from './redact.js';
 export { LEGACY_APP_NAME, adoptLegacyFolder } from './legacy-folder.js';
 export type { Processor, ProcessorContext, TurnSummary, ToolRequest, StructureResult } from './processor.js';
-export type { AgentAdapter, AgentSession, AgentSink, AgentStartOptions, AgentCapabilities, AgentModel } from './adapter.js';
+export type { AgentAdapter, AgentSession, AgentSink, AgentStartOptions, AgentCapabilities, AgentModel, AgentJob } from './adapter.js';
 export * from './types.js';
 export {
   DEFAULT_HISTORY_MIN_IMPORTANCE, HISTORY_CATEGORIES, HISTORY_NOTE, TurnRewriter, applyCacheTtl, historyCutoffs, historyMessages, keptItems, processTurn,
