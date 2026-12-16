@@ -12,7 +12,7 @@ The build lists every value that is still a placeholder.
 
 ## Changing the name or domain
 
-Edit `site.config.json` and build again. `name` appears everywhere on the page (title, header, copy, footer), and `domain` sets the page's canonical address. The colours and type follow `listflow_design_system.md`.
+Edit `site.config.json` and build again. `name` appears everywhere on the page (title, header, copy, footer), and `domain` sets the page's canonical address. The colours and type follow `weft_design_system.md`.
 
 ## Placeholders to fill
 
@@ -22,7 +22,7 @@ Edit `site.config.json` and build again. `name` appears everywhere on the page (
 | `domain` | empty | The domain once it's bought, such as `getweftapp.com`. Empty means no canonical address. |
 | `contactEmail` | `hello@example.com` | A real address. It's shown on the page and used by "Book a demo" and the "Checkout isn't open yet" section. |
 | `downloadUrl` | the repo's Releases page | Fine as it is, but the repo has no release yet, so publish one before launch. |
-| `extensionUrl` | empty | The VS Code Marketplace or Open VSX listing. Empty opens the repo's `extension/` folder. |
+| `extensionUrl` | empty | The VS Code Marketplace or Open VSX listing once the extension is published. Empty opens the repo's `extension/` folder. The extension's id isn't settled yet (`weftcode.weftcode` on main, `weftcode.weft` in PR 9); the Marketplace link is `https://marketplace.visualstudio.com/items?itemName=` followed by that id. |
 | `demoUrl` | empty | A booking page (Cal.com, Calendly). Empty opens an email to `contactEmail`. |
 | `checkout.soloTrial`, `soloBuy`, `teamTrial`, `teamBuy` | empty | Checkout links from Paddle, Lemon Squeezy or Razorpay once payments exist. Empty sends the button to a "Checkout isn't open yet" section, which disappears once all four are set. |
 | `prices.solo`, `team`, `enterprise` | empty | Text such as `$12 per month`. Empty shows "Price coming soon". |
