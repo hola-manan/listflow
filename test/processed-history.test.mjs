@@ -314,6 +314,47 @@ const tests = {
     const order = ttlsInOrder(body);
     assert.equal(order.lastIndexOf('1h') < order.indexOf('5m'), true, order.join());
   },
+  'split cache, crowded with a top-level marker: the automatic marker is never dropped, order stays 1h before 5m'() {
+    const body = {
+      cache_control: { type: 'ephemeral' },
+      tools: [{ name: 't', cache_control: { type: 'ephemeral' } }],
+      system: [{ type: 'text', text: 'a', cache_control: { type: 'ephemeral' } }, { type: 'text', text: 'b', cache_control: { type: 'ephemeral' } }],
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'earlier' }] }, { role: 'assistant', content: [{ type: 'text', text: 'entry' }] },
+        { role: 'user', content: [{ type: 'text', text: 'now', cache_control: { type: 'ephemeral' } }] },
+      ],
+    };
+    const out = applyCacheTtl(body, '1h', 1, true);
+    assert.deepEqual(out.cache_control, { type: 'ephemeral' }, 'the automatic marker stays, at 5 minutes');
+    assert.deepEqual(out.messages[1].content[0].cache_control, { type: 'ephemeral', ttl: '1h' }, 'the history marker stays, at 1 hour');
+    assert.equal(ttlsInOrder(out).length, 4);
+    const order = ttlsInOrder(out);
+    assert(order.lastIndexOf('1h') < order.indexOf('5m'), order.join());
+  },
+  'split cache, raw turn with earlier raw turns: every message marker is the turn’s own (5 minutes), the system prompt 1 hour'() {
+    const body = {
+      system: [{ type: 'text', text: 'a', cache_control: { type: 'ephemeral' } }],
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'one', cache_control: { type: 'ephemeral' } }] }, { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+        { role: 'user', content: [{ type: 'text', text: 'two', cache_control: { type: 'ephemeral', ttl: '1h' } }] },
+      ],
+    };
+    assert.equal(ttlsInOrder(applyCacheTtl(body, '1h', -1, true)).join(), '1h,5m,5m');
+  },
+  'split cache: a plain-string opening message gets the turn’s marker; an empty text block never does'() {
+    const asString = applyCacheTtl({ messages: [{ role: 'user', content: [{ type: 'text', text: 'entry' }] }, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, { role: 'user', content: 'Now add a test' }] }, '1h', 1, true);
+    assert.deepEqual(asString.messages[2].content, [{ type: 'text', text: 'Now add a test', cache_control: { type: 'ephemeral' } }]);
+    assert.equal(ttlsInOrder(asString).join(), '1h,5m');
+    const emptyLast = applyCacheTtl({ messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }, { type: 'text', text: '' }] }] }, '1h', -1, true);
+    assert.deepEqual(emptyLast.messages[0].content.map((b) => b.cache_control), [{ type: 'ephemeral' }, undefined]);
+  },
+  '5-minute mode: the history marker matches a 1-hour top-level marker after it'() {
+    const body = {
+      cache_control: { type: 'ephemeral', ttl: '1h' },
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'earlier' }] }, { role: 'assistant', content: [{ type: 'text', text: 'entry' }] }, { role: 'user', content: [{ type: 'text', text: 'now' }] }],
+    };
+    assert.equal(ttlsInOrder(applyCacheTtl(body, '5m', 1, true)).join(), '1h,1h');
+  },
   '5-minute mode and processed history off are unchanged by the split'() {
     assert(markers(new TurnRewriter(plan({ ttl: '5m', isTurnReplaced: true })).rewrite(structuredClone(call1)).body).every((c) => c.ttl === undefined));
     assert(markers(new TurnRewriter(plan({ entries: undefined, rawReason: 'processed history is off' })).rewrite(structuredClone(call1)).body).every((c) => c.ttl === '1h'));

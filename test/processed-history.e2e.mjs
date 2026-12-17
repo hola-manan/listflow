@@ -123,7 +123,7 @@ check('cache markers: system prompt and processed history for an hour, the runni
       assert(all.length <= 4, `${all.length} markers`);
       assert.deepEqual(b.messages[opening - 1].content.at(-1).cache_control, { type: 'ephemeral', ttl: '1h' });
       const systemTtls = (Array.isArray(b.system) ? b.system : []).filter((x) => x.cache_control).map((x) => x.cache_control.ttl);
-      assert(systemTtls.every((t) => t === '1h'), JSON.stringify(systemTtls));
+      assert(systemTtls.length >= 1 && systemTtls.every((t) => t === '1h'), JSON.stringify(systemTtls));
       const turnMarkers = b.messages.slice(opening).flatMap((m) => blocks(m)).filter((x) => x.cache_control).map((x) => x.cache_control);
       assert(turnMarkers.length >= 1, 'the turn has a marker of its own');
       assert(turnMarkers.every((c) => c.ttl === undefined), JSON.stringify(turnMarkers));
@@ -132,7 +132,7 @@ check('cache markers: system prompt and processed history for an hour, the runni
   }
   for (const b of main1) {
     const systemTtls = (Array.isArray(b.system) ? b.system : []).filter((x) => x.cache_control).map((x) => x.cache_control.ttl);
-    assert(systemTtls.every((t) => t === '1h'), 'the first turn’s system prompt is cached for an hour');
+    assert(systemTtls.length >= 1 && systemTtls.every((t) => t === '1h'), 'the first turn’s system prompt is cached for an hour');
     assert(b.messages.flatMap((m) => blocks(m)).filter((x) => x.cache_control).every((x) => x.cache_control.ttl === undefined), 'the first turn’s own messages: 5 minutes');
   }
 });

@@ -270,7 +270,7 @@ function SettingsModal() {
     </div>
     <${SortingSection} agentId=${sortAgent} setAgentId=${setSortAgent} models=${sortModels} setModels=${setSortModels} />
     <${Check} checked=${oneHour} onChange=${setOneHour} title="Keep Claude’s cache for an hour"
-      sub="Claude reuses the start of the conversation and earlier turns for an hour instead of 5 minutes. Saving it costs a little more (2x instead of 1.25x the input price), and reusing it stays at a tenth. With processed history on, the turn that’s running stays at 5 minutes, since the next turn gets it processed." />
+      sub="Claude reuses the start of the conversation and earlier turns for an hour instead of 5 minutes. Saving it costs a little more (2x instead of 1.25x the input price), and reusing it stays at a tenth. With processed history on, the turn that’s running stays at 5 minutes, since the next turn gets it processed (a pause of over 5 minutes inside a turn saves it again)." />
     <${Check} checked=${autoSwitch} onChange=${setAutoSwitch} title="Switch to Antigravity when Claude hits its limit"
       sub=${hasAgy ? 'The chat moves to Antigravity with what was said so far, and your request runs again there. Antigravity is Google’s, so the chat goes to Google.' : 'Needs Antigravity’s agy command, which isn’t installed.'} />
     <${Check} checked=${switchBack} disabled=${!autoSwitch} onChange=${setSwitchBack} title="Go back to Claude when its limit resets"

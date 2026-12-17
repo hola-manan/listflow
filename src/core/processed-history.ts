@@ -454,37 +454,42 @@ export function historyMessages(entries: ProcessedTurn[], pre: { reminders: Json
  * - `isTurnReplaced` true: the next turn sends this turn as its processed entry, so the turn's own messages are never
  *   read again after it ends. The tools, the system prompt and the processed history (`historyEnd`) ask for an
  *   hour; the markers in the turn's own messages (and a top-level automatic marker, which lands on the last block)
- *   stay at the default 5 minutes: 1.25x the input price to write instead of 2x. Every call of the turn reads the
- *   one before it within seconds, so 5 minutes is plenty. If the turn's own messages carry no marker, one goes on
- *   the newest block, so the 5-minute entry follows the tail through the tool loop.
+ *   stay at the default 5 minutes: 1.25x the input price to write instead of 2x. Most calls of a turn follow the one
+ *   before within seconds; a pause over 5 minutes inside a turn (a long subagent or command, an unanswered
+ *   permission prompt) writes the turn's messages again on the next call. If the turn's own messages carry no
+ *   marker, one goes on the newest block, so the 5-minute entry follows the tail through the tool loop. On a raw
+ *   turn (`historyEnd` -1) every message counts as the turn's own: the next turn is expected to go processed.
  *
  * 1-hour entries come before 5-minute ones in the request, as Claude requires, and there are at most 4 markers.
  */
 export function applyCacheTtl(body: Json, ttl: CacheTtl, historyEnd = -1, isTurnReplaced = false): Json {
-  const split = ttl === '1h' && isTurnReplaced;
+  const isTurnShortLived = ttl === ONE_HOUR && isTurnReplaced;
   const turnStart = historyEnd + 1;
   const history = historyEnd >= 0 ? markLast(body.messages[historyEnd] as Message) : undefined;
-  if (split && !body.cache_control && !cacheMarkers(body).some((m) => m.where === 'messages' && m.index! >= turnStart)) {
-    markTail(body.messages as Message[], turnStart);
-  }
-  // Over Claude's limit: drop the turn's older markers first (never its newest), then the tools' and system prompt's.
-  const markers = cacheMarkers(body).filter((m) => m.holder !== history);
-  const extra = markers.length + (history ? 1 : 0) - MAX_CACHE_MARKERS;
-  if (extra > 0) {
-    const inMessages = markers.filter((m) => m.where === 'messages').slice(0, -1);
-    const elsewhere = markers.filter((m) => m.where === 'tools' || m.where === 'system');
-    for (const m of [...inMessages, ...elsewhere].slice(0, extra)) delete m.holder.cache_control;
-  }
+  const isInTurn = (m: Marker) => m.where === 'top' || (m.where === 'messages' && m.index >= turnStart);
+  if (isTurnShortLived && !cacheMarkers(body).some(isInTurn)) markTail(body.messages as Message[], turnStart);
+  dropExtraMarkers(body, history);
   const all = cacheMarkers(body);
-  const isTurn = (m: Marker) => m.where === 'top' || (m.where === 'messages' && m.index! >= turnStart);
-  if (split) for (const m of all) m.holder.cache_control = isTurn(m) ? fiveMinutes(m.holder.cache_control) : { ...m.holder.cache_control, ttl: '1h' };
-  else if (ttl === '1h') for (const m of all) m.holder.cache_control = { ...m.holder.cache_control, ttl: '1h' };
-  else if (history) {
+  if (isTurnShortLived) {
+    for (const m of all) m.holder.cache_control = isInTurn(m) ? fiveMinutes(m.holder.cache_control) : oneHour(m.holder.cache_control);
+  } else if (ttl === ONE_HOUR) {
+    for (const m of all) m.holder.cache_control = oneHour(m.holder.cache_control);
+  } else if (history) {
     // 5 minutes: Claude Code's own markers stay as they are; ours matches any 1-hour marker after it.
     const mine = all.findIndex((m) => m.holder === history);
-    if (all.slice(mine + 1).some((m) => m.holder.cache_control?.ttl === '1h')) history.cache_control = { ...history.cache_control, ttl: '1h' };
+    if (all.slice(mine + 1).some((m) => m.holder.cache_control?.ttl === ONE_HOUR)) history.cache_control = oneHour(history.cache_control);
   }
   return body;
+}
+
+/** Over Claude's limit: drops the turn's older markers first (never its newest), then the tools' and system prompt's. */
+function dropExtraMarkers(body: Json, history: Json | undefined) {
+  const markers = cacheMarkers(body).filter((m) => m.holder !== history);
+  const extra = markers.length + (history ? 1 : 0) - MAX_CACHE_MARKERS;
+  if (extra <= 0) return;
+  const inMessages = markers.filter((m) => m.where === 'messages').slice(0, -1);
+  const elsewhere = markers.filter((m) => m.where === 'tools' || m.where === 'system');
+  for (const m of [...inMessages, ...elsewhere].slice(0, extra)) delete m.holder.cache_control;
 }
 
 /** Puts a 5-minute marker on the last block of a message; returns the block, or undefined when none can take one. */
@@ -496,10 +501,13 @@ function markLast(m: Message): Json | undefined {
   return m.content[i];
 }
 
-/** A marker on the newest block of the turn's own messages that can take one (thinking blocks can't). */
+/** A marker on the newest block of the turn's own messages that can take one. */
 function markTail(messages: Message[], from: number) {
   for (let i = messages.length - 1; i >= Math.max(0, from); i--) {
-    const blocks = messages[i].content;
+    const message = messages[i];
+    // A plain-string message becomes one text block, which can carry the marker.
+    if (typeof message.content === 'string' && message.content) message.content = [{ type: 'text', text: message.content }];
+    const blocks = message.content;
     if (!Array.isArray(blocks)) continue;
     for (let j = blocks.length - 1; j >= 0; j--) {
       if (!canHoldMarker(blocks[j])) continue;
@@ -509,7 +517,18 @@ function markTail(messages: Message[], from: number) {
   }
 }
 
-const canHoldMarker = (b: Json) => !!b && typeof b === 'object' && b.type !== 'thinking' && b.type !== 'redacted_thinking';
+/** Claude refuses a marker on thinking blocks and on empty text. */
+function canHoldMarker(b: Json): boolean {
+  if (!b || typeof b !== 'object') return false;
+  if (b.type === 'thinking' || b.type === 'redacted_thinking') return false;
+  return !(b.type === 'text' && !b.text);
+}
+
+const ONE_HOUR: CacheTtl = '1h';
+
+function oneHour(c: Json): Json {
+  return { ...c, ttl: ONE_HOUR };
+}
 
 /** The default TTL (5 minutes): the marker without a `ttl`. */
 function fiveMinutes(c: Json): Json {
@@ -517,16 +536,19 @@ function fiveMinutes(c: Json): Json {
   return rest;
 }
 
-type Marker = { holder: Json; where: 'top' | 'tools' | 'system' | 'messages'; index?: number };
+type Marker =
+  | { holder: Json; where: 'top' | 'tools' | 'system' }
+  | { holder: Json; where: 'messages'; index: number };
 
+/** Every marker in the order Claude reads them: tools, system, messages, then a top-level one (it lands last). */
 function cacheMarkers(body: Json): Marker[] {
   const found: Marker[] = [];
-  if (body.cache_control) found.push({ holder: body, where: 'top' });
   for (const t of Array.isArray(body.tools) ? body.tools : []) if (t?.cache_control) found.push({ holder: t, where: 'tools' });
   for (const b of Array.isArray(body.system) ? body.system : []) if (b?.cache_control) found.push({ holder: b, where: 'system' });
   (body.messages ?? []).forEach((m: Message, index: number) => {
     for (const b of Array.isArray(m.content) ? m.content : []) if (b?.cache_control) found.push({ holder: b, where: 'messages', index });
   });
+  if (body.cache_control) found.push({ holder: body, where: 'top' });
   return found;
 }
 

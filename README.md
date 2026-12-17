@@ -287,10 +287,13 @@ prompt, reply, tool call and tool result. Weft sends what matters instead.
   cache. The system prompt, the tools and the processed history ask for 1 hour
   (`ttl: "1h"`). The turn's own messages keep the default 5 minutes: the next
   turn sends this turn as its short entry, so its raw messages are never read
-  again once it ends, and within the turn each call reads the one before it
-  within seconds. If Claude Code's request has no marker in the turn's own
-  messages, one goes on the newest block, so the 5-minute entry follows the
-  turn through its tool calls. At most 4 markers in all, 1-hour ones first.
+  again once it ends, and within the turn most calls read the one before it
+  within seconds. A pause of more than 5 minutes inside a turn (a long
+  subagent or command, a permission prompt left open) lets the turn's entry
+  expire, so the next call writes the turn's messages again (1.25x) instead of
+  reading them (0.1x). If Claude Code's request has no marker in the turn's
+  own messages, one goes on the newest block that can take one, so the
+  5-minute entry follows the turn through its tool calls. At most 4 markers in all, 1-hour ones first.
   Writing a 1-hour entry costs 2x the input price (5 minutes: 1.25x); reading
   costs 0.1x of the input price on most models either way. So each turn pays
   2x once, for its new entry, and 1.25x for its own work:
