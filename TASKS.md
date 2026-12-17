@@ -36,8 +36,10 @@ Last updated 2026-12-13. Done so far: the plumbing (engine, IPC, stored events, 
 - [ ] **See what Claude Code sends.** A panel that shows a chat's first request in parts: the system prompt, each tool definition with its size, and the reminders added before your first message (your CLAUDE.md files, attribution, account context). It's all in the chat's captured `api.jsonl` already. Overlaps the "raw API exchanges" panel in section 3.
 - [ ] **Edit what Claude Code sends (only if decided: this breaks the "Claude unchanged" rule).** The SDK allows: adding text to the end of Claude Code's prompt (`systemPrompt.append`), replacing the prompt entirely (custom prompt), and choosing which tools are sent (`tools` / `disallowedTools`). Applies to new chats only, because a chat's system prompt is recorded on its first request. The billing header isn't ours to change. Size, from a real first request (2026-12-12): system prompt 7.4K characters; tool definitions 43.8K characters (PowerShell alone 10.3K); reminders in the first message 8.3K.
 
-- notification system
-- 
+- [x] **Notifications** (done 2026-12-17, spec section 5). A chat that needs you, finishes or fails while you're looking elsewhere notifies once: the system's notification in the desktop app, the editor's in VS Code. Follow-ups:
+  - Not seen yet on macOS or Linux, or with a packaged Windows build (its AppUserModelId `com.weftcode.weft` must match the installer's).
+  - A failover that couldn't continue, followed by a queued message that went out fine, notifies only the failure.
+
 ## 6. Claude Code chats in Weft ✅ done 2026-12-13
 
 Spec in `docs/spec.md` (section 3); code in `src/import/`, `ui/src/claude-code-import.js`, `ui/src/components/import-chats.js`. Offered once per user; imports every Claude Code chat Weft doesn't have (not test runs in temp folders), resumable; sorting everything sorts up to four replies at a time across chats (was two for everything; one place stays free for live replies), queues six chats at a time, and picks up again after a restart. Chat files are read one at a time, so the app stays responsive. A dry run on this computer found 22 chats with 302 replies in 9 folders (0.8 s to find, 1 s to import, 48 MB).
