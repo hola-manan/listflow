@@ -1,8 +1,25 @@
 // Right drawer: Side Ask, off-record questions that never enter the main chat.
-import { html, Icon, Markdown, useState, useRef, useLayoutEffect } from '../lib.js';
+import { html, Icon, Markdown, useState, useRef, useLayoutEffect, IDE } from '../lib.js';
 import { S, activeChatId, sideAsk, resetSideAsk, setLayout, stop } from '../state.js';
 import { withKeys } from '../keys.js';
 import { isMac } from '../shortcuts.js';
+
+/** The panel's top inside an IDE: a view title row with small actions, like the editor's own views. */
+function IdeHeader({ side, answeredBy }) {
+  const action = (icon, label, onClick) => html`
+    <button type="button" aria-label=${label} title=${label} onClick=${onClick} class="ide-action"><${Icon} name=${icon} size=${16} /></button>`;
+  return html`
+  <div class="flex flex-col gap-1 -mx-4 px-4 pb-3 border-b border-dark-outline-variant">
+    <div class="ide-view-header flex items-center justify-between -mr-2">
+      <span class="ide-view-title">Side Ask</span>
+      <div class="flex items-center gap-0.5">
+        ${side?.turns.length > 0 && action('delete_sweep', 'Clear Side Ask', resetSideAsk)}
+        ${action('chevron_right', 'Collapse Side Ask', () => setLayout({ right: false }))}
+      </div>
+    </div>
+    <p class="font-body text-body-sm text-dark-on-surface-variant">Off-record quick questions${answeredBy ? `, answered by ${answeredBy}` : ''}. They never enter your main chat.</p>
+  </div>`;
+}
 
 export function SidePanel() {
   const chatId = activeChatId();
@@ -23,6 +40,7 @@ export function SidePanel() {
   return html`
   <aside aria-label="Side Ask off-record panel" class="bg-dark-surface-container-low border-l border-dark-outline-variant px-4 pb-4 flex flex-col justify-between gap-4 min-h-0 overflow-hidden">
     <div class="flex flex-col gap-4 min-h-0">
+      ${IDE ? html`<${IdeHeader} side=${side} answeredBy=${answeredBy} />` : html`
       <div class="window-controls-band drag-region -mx-4 shrink-0"></div>
       <div class="flex items-start justify-between gap-2 pb-3 border-b border-dark-outline-variant">
         <div class="flex flex-col gap-1">
@@ -43,7 +61,7 @@ export function SidePanel() {
             <${Icon} name="chevron_right" />
           </button>
         </div>
-      </div>
+      </div>`}
       <div ref=${ref} class="flex flex-col gap-3 overflow-y-auto min-h-0">
         ${!side?.turns.length ? html`
           <div class="rounded-md border border-dashed border-dark-outline-variant px-4 py-6 flex flex-col items-center text-center gap-1.5">

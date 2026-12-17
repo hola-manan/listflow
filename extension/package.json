@@ -36,20 +36,60 @@
     "commands": [
       {
         "command": "weft.open",
-        "title": "Weft: Open",
+        "title": "Open",
+        "category": "Weft",
         "icon": "$(checklist)"
       },
       {
         "command": "weft.newChat",
-        "title": "Weft: New Chat"
+        "title": "New Chat",
+        "category": "Weft",
+        "icon": "$(add)"
+      },
+      {
+        "command": "weft.openChat",
+        "title": "Open Chat",
+        "category": "Weft"
+      },
+      {
+        "command": "weft.deleteChat",
+        "title": "Delete Chat",
+        "category": "Weft",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "weft.refreshChats",
+        "title": "Refresh",
+        "category": "Weft",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "weft.settings",
+        "title": "Settings",
+        "category": "Weft",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "weft.connectFolder",
+        "title": "Connect Folder…",
+        "category": "Weft",
+        "icon": "$(folder)"
+      },
+      {
+        "command": "weft.toggleSideAsk",
+        "title": "Toggle Side Ask",
+        "category": "Weft",
+        "icon": "$(layout-sidebar-right)"
       },
       {
         "command": "weft.addSelection",
-        "title": "Weft: Add Selection to Chat"
+        "title": "Add Selection to Chat",
+        "category": "Weft"
       },
       {
         "command": "weft.addFile",
-        "title": "Weft: Add File to Chat"
+        "title": "Add File to Chat",
+        "category": "Weft"
       }
     ],
     "viewsContainers": {
@@ -64,9 +104,9 @@
     "views": {
       "weft": [
         {
-          "id": "weft.launcher",
-          "name": "Weft",
-          "type": "webview"
+          "id": "weft.chats",
+          "name": "Lists",
+          "icon": "media/activity.svg"
         }
       ]
     },
@@ -100,6 +140,52 @@
       }
     },
     "menus": {
+      "view/title": [
+        {
+          "command": "weft.newChat",
+          "when": "view == weft.chats",
+          "group": "navigation@1"
+        },
+        {
+          "command": "weft.settings",
+          "when": "view == weft.chats",
+          "group": "navigation@2"
+        },
+        {
+          "command": "weft.refreshChats",
+          "when": "view == weft.chats",
+          "group": "navigation@3"
+        },
+        {
+          "command": "weft.connectFolder",
+          "when": "view == weft.chats",
+          "group": "1_folder"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "weft.deleteChat",
+          "when": "view == weft.chats && viewItem == chat",
+          "group": "inline"
+        },
+        {
+          "command": "weft.deleteChat",
+          "when": "view == weft.chats && viewItem == chat",
+          "group": "9_delete"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "weft.toggleSideAsk",
+          "when": "activeWebviewPanelId == 'weft.panel'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "weft.newChat",
+          "when": "activeWebviewPanelId == 'weft.panel'",
+          "group": "navigation@2"
+        }
+      ],
       "editor/context": [
         {
           "command": "weft.addSelection",
@@ -118,6 +204,18 @@
         {
           "command": "weft.addSelection",
           "when": "editorHasSelection"
+        },
+        {
+          "command": "weft.openChat",
+          "when": "false"
+        },
+        {
+          "command": "weft.deleteChat",
+          "when": "false"
+        },
+        {
+          "command": "weft.toggleSideAsk",
+          "when": "activeWebviewPanelId == 'weft.panel'"
         }
       ]
     },
@@ -126,7 +224,31 @@
         "command": "weft.addSelection",
         "key": "ctrl+alt+l",
         "mac": "cmd+alt+l",
-        "when": "editorHasSelection"
+        "when": "editorTextFocus && editorHasSelection"
+      },
+      {
+        "command": "weft.open",
+        "key": "ctrl+alt+l",
+        "mac": "cmd+alt+l",
+        "when": "!(editorTextFocus && editorHasSelection)"
+      },
+      {
+        "command": "weft.newChat",
+        "key": "ctrl+alt+n",
+        "mac": "cmd+alt+n",
+        "when": "activeWebviewPanelId == 'weft.panel' || focusedView == 'weft.chats'"
+      },
+      {
+        "command": "weft.toggleSideAsk",
+        "key": "ctrl+alt+s",
+        "mac": "cmd+alt+s",
+        "when": "activeWebviewPanelId == 'weft.panel'"
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "weft.chats",
+        "contents": "Every reply is sorted into what needs you, what was built, findings, next steps and fixes.\n[New Chat](command:weft.newChat)"
       }
     ]
   },
@@ -139,6 +261,7 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/vscode": "^1.90.0",
+    "@vscode/codicons": "^0.0.46-24",
     "@vscode/vsce": "^3.0.0",
     "esbuild": "^0.25.0",
     "typescript": "5.9.3"

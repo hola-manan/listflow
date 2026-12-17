@@ -2,3 +2,4 @@ node_modules/
 dist/
 media/ui/
 *.vsix
+media/codicons/

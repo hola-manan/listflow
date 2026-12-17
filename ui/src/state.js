@@ -1,5 +1,5 @@
 // App state + actions. All talk to the engine goes through window.claude.
-import { persist, confirmAction } from './lib.js';
+import { persist, confirmAction, IDE } from './lib.js';
 import { defaultImportance, defaultsAt, recordDefaults, replyImportance } from './categories.js';
 
 const api = () => window.claude;
@@ -20,7 +20,8 @@ export const S = {
   open: {},            // `${chatId}:${turnId}:${itemId}` -> bool (expanded items and folded groups)
   importance: loadImportance(),
   chatView: {},        // chatId -> 'replies' | 'chat'
-  layout: { left: true, right: true, sidebarView: 'chats', ...persist.get('layout', {}) }, // sidebarView: 'chats' | 'files'
+  // Inside an IDE a chat tab shares the editor with code, so Side Ask starts hidden (the tab's title bar shows it).
+  layout: { left: true, right: !IDE, sidebarView: 'chats', ...persist.get('layout', {}) }, // sidebarView: 'chats' | 'files'
   modal: null,         // 'folder' | 'git' | 'settings' | 'import' | 'shortcuts' | null
   importOffer: null,   // the one-time question about Claude Code chats: { chatCount, folderCount, replyCount, canSort }
   importProgress: null, // sorting every imported reply: { sorted, failed, skipped, total }
@@ -35,28 +36,8 @@ export const onChange = (fn) => { renderFn = fn; };
 export const update = () => {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; saveTabs(); renderFn(); });
+  requestAnimationFrame(() => { queued = false; renderFn(); });
 };
-
-/** A host that keeps the screen's tabs for the next time it opens (the IDE extension) sets `window.claude.restoreTabs`. */
-let savedTabs = '';
-function saveTabs() {
-  if (!window.claude?.restoreTabs || !S.ready) return;
-  const state = JSON.stringify({ ids: S.tabs.filter((t) => t.kind === 'chat').map((t) => t.chatId), active: activeChatId() });
-  if (state === savedTabs) return;
-  savedTabs = state;
-  persist.set('openChats', JSON.parse(state));
-}
-
-async function restoreTabs() {
-  const { ids = [], active = null } = persist.get('openChats', {});
-  for (const id of ids) {
-    if (!S.app.chats.some((c) => c.chatId === id)) continue;
-    try { await openChat(id); } catch (e) { console.warn('Could not reopen chat', id, e); }
-  }
-  const tab = S.tabs.find((t) => t.kind === 'chat' && t.chatId === active);
-  if (tab) S.activeTab = tab.id;
-}
 
 const newChatState = (info) => ({ info, turns: [], switches: [], status: 'idle', permissions: [], error: null, queued: [] });
 
@@ -140,11 +121,21 @@ function compose({ text, attachments }) {
   for (const a of attachments ?? []) if (!d.attachments.includes(a)) d.attachments.push(a);
   S.activeTab = `chat:${chatId}`;
   update();
-  setTimeout(() => document.getElementById('composer-input')?.focus(), 50);
+  focusComposer();
 }
+
+/**
+ * Puts the cursor in the composer once the screen has drawn. A dialog that opened in the meantime keeps the cursor:
+ * in a chat's own tab, the composer gets it back when the dialog closes (app.js).
+ */
+export const focusComposer = () => setTimeout(() => { if (!S.modal) document.getElementById('composer-input')?.focus(); }, 50);
 
 function handleEvent(ev) {
   if (ev.type === 'host.compose') return compose(ev);
+  if (ev.type === 'host.focusComposer') return focusComposer();
+  if (ev.type === 'host.modal') { S.modal = ev.modal; return update(); }
+  if (ev.type === 'host.toggleSideAsk') return setLayout({ right: !S.layout.right });
+  if (ev.type === 'host.chatDeleted') return forgetChat(ev.chatId);
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
   if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
@@ -174,11 +165,19 @@ export async function init() {
   api().on('*', handleEvent);
   S.app = await api().getAppState();
   S.ready = true;
-  if (api().restoreTabs) await restoreTabs();
+  const panel = api().chatPanel;
+  if (panel?.chatId && S.app.chats.some((c) => c.chatId === panel.chatId)) {
+    try { await openChat(panel.chatId); } catch (e) { console.warn('Could not reopen chat', panel.chatId, e); }
+  }
   if (!S.tabs.length) await newChat();
   update();
+  // A chat's own tab (the IDE) opens ready to type; the desktop app keeps its focus as it was.
+  if (isChatPanel()) focusComposer();
   window.claude.ready?.(); // a host that sends things to the screen waits for this
 }
+
+/** A host that gives each chat its own tab (the IDE extension) sets `window.claude.chatPanel`: the screen shows that one chat. */
+export const isChatPanel = () => !!window.claude?.chatPanel;
 
 export const activeChatId = () => S.tabs.find((t) => t.id === S.activeTab && t.kind === 'chat')?.chatId ?? null;
 export const activeChat = () => S.chats[activeChatId()] ?? null;
@@ -220,6 +219,7 @@ export async function newChat(opts = {}) {
   S.tabs.push(tab);
   S.activeTab = tab.id;
   update();
+  if (isChatPanel()) focusComposer();
   return info;
 }
 
@@ -310,9 +310,13 @@ export async function closeTab(tabId, { ask = true } = {}) {
 export async function deleteChat(chatId) {
   const tab = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
   if (tab) await closeTab(tab.id, { ask: false });
-  // Closing put any queued messages back in its draft; the chat is going, so they go with it.
-  delete S.drafts[chatId];
   await api().deleteChat(chatId);
+  forgetChat(chatId);
+}
+
+/** What the screen keeps of a deleted chat goes too: its draft (closing put any queued messages there) and its importance picks. */
+function forgetChat(chatId) {
+  delete S.drafts[chatId];
   S.app.chats = S.app.chats.filter((c) => c.chatId !== chatId);
   forgetReplyImportance(chatId);
   update();

@@ -26,6 +26,14 @@ const tests = {
     assert.equal(on('Ctrl+w', pc), 'closeTab');
     assert.equal(on('Meta+w', mac), 'closeTab');
   },
+  'in a chat with its own editor tab, the editor keeps its tab and side bar keys'() {
+    const ide = { isMac: false, inEditorTab: true };
+    for (const k of ['Ctrl+w', 'Ctrl+t', 'Ctrl+n', 'Ctrl+Tab', 'Ctrl+Shift+Tab', 'Ctrl+1', 'Ctrl+9', 'Ctrl+b', 'Ctrl+Shift+E']) assert.equal(on(k, ide), null, k);
+    assert.equal(on('Ctrl+j', ide), 'sideAsk');
+    assert.equal(on('Ctrl+.', ide), 'stop');
+    assert.equal(on('Ctrl+,', ide), 'settings');
+    assert.equal(on('Ctrl+w', pc), 'closeTab', 'the desktop app still closes its own tab');
+  },
   'extra modifiers never match: Cmd+Shift+N is not Cmd+N'() {
     assert.equal(on('Meta+Shift+N', mac), null);
     assert.equal(on('Ctrl+Alt+n', pc), null);

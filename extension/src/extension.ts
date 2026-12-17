@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { widenPath, findOnPath } from './paths.js';
 import { WeftPanel, type PanelDeps } from './panel.js';
+import { ChatsTree } from './chats-tree.js';
 import type { WeftService } from '../../src/host/service.js';
 import { createPlatform } from './platform.js';
 
@@ -10,27 +11,59 @@ let starting: Promise<void> | undefined;
 export async function activate(context: vscode.ExtensionContext) {
   widenPath();
   const deps: PanelDeps = { context, service: () => service! };
+  const tree = new ChatsTree(() => service);
 
   /** Starts the engine the first time it's needed (after PATH is widened: the agent registry reads it on load). */
   const startService = async () => {
     const { WeftService } = await import('../../src/host/service.js');
-    const created = new WeftService(createPlatform(context, (channel, payload) => WeftPanel.emit(channel, payload)));
+    const created = new WeftService(createPlatform(context, (channel, payload) => {
+      WeftPanel.emit(channel, payload);
+      if (channel === 'claude:event') tree.onEvent(payload as { type?: string });
+    }));
     await created.start();
     service = created;
+    tree.refresh();
     if (!vscode.workspace.getConfiguration('weft').get<string>('claudePath') && !findOnPath('claude')) {
       void vscode.window.showWarningMessage('Weft runs Claude Code, but `claude` was not found. Install it, or set "weft.claudePath".', 'Open settings')
         .then((pick) => { if (pick) void vscode.commands.executeCommand('workbench.action.openSettings', 'weft.claudePath'); });
     }
   };
-  /** Concurrent callers (restored panel, launcher, a command) share one start. */
+  /** Concurrent callers (restored tabs, the side bar, a command) share one start. */
   const ensureService = () => (starting ??= startService().catch((e) => { starting = undefined; throw e; }));
-  const open = async () => { await ensureService(); return WeftPanel.show(deps); };
-  /** The launcher opens Weft on its own, so nothing else would show a failed start. */
-  const openFromLauncher = () => open().catch((e: Error) => { void vscode.window.showErrorMessage(`Weft couldn't start: ${e.message}`); });
+
+  const openChat = async (chatId?: string) => { await ensureService(); return WeftPanel.show(deps, chatId); };
+  /** The tab in use, or a new chat when none is open. */
+  const currentPanel = async () => WeftPanel.active() ?? openChat();
+
+  const view = vscode.window.createTreeView('weft.chats', { treeDataProvider: tree, showCollapseAll: false });
+  tree.attach(view);
+  /** The side bar starts Weft on its own, so nothing else would show a failed start. */
+  const startFromSideBar = () => ensureService().catch((e: Error) => { void vscode.window.showErrorMessage(`Weft couldn't start: ${e.message}`); });
+  if (view.visible) void startFromSideBar();
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('weft.open', open),
-    vscode.commands.registerCommand('weft.newChat', open),
+    tree,
+    view,
+    view.onDidChangeVisibility(() => { if (view.visible) void startFromSideBar(); }),
+    vscode.commands.registerCommand('weft.open', async () => {
+      const panel = WeftPanel.active();
+      if (panel) panel.reveal(); else await openChat();
+    }),
+    vscode.commands.registerCommand('weft.newChat', () => openChat()),
+    vscode.commands.registerCommand('weft.openChat', (chatId: string) => openChat(chatId)),
+    vscode.commands.registerCommand('weft.deleteChat', async (chat?: { chatId: string; title: string }) => {
+      if (!chat) return;
+      await ensureService();
+      const pick = await vscode.window.showWarningMessage(`Delete "${chat.title}"? Its logs are deleted too.`, { modal: true }, 'Delete');
+      if (pick !== 'Delete') return;
+      WeftPanel.closeChat(chat.chatId);
+      await service!.handlers().deleteChat(chat.chatId);
+      tree.refresh();
+    }),
+    vscode.commands.registerCommand('weft.refreshChats', () => tree.refresh()),
+    vscode.commands.registerCommand('weft.settings', async () => (await currentPanel()).showModal('settings')),
+    vscode.commands.registerCommand('weft.connectFolder', async () => (await currentPanel()).showModal('folder')),
+    vscode.commands.registerCommand('weft.toggleSideAsk', () => WeftPanel.active()?.toggleSideAsk()),
     vscode.commands.registerCommand('weft.addSelection', async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.selection.isEmpty) return void vscode.window.showInformationMessage('Select some code first.');
@@ -39,30 +72,23 @@ export async function activate(context: vscode.ExtensionContext) {
       const code = document.getText(selection);
       const fence = code.includes('```') ? '````' : '```';
       const text = `${vscode.workspace.asRelativePath(document.uri, false)}:${lines}\n${fence}${document.languageId}\n${code}\n${fence}`;
-      (await open()).compose({ text });
+      const panel = await currentPanel();
+      panel.reveal();
+      panel.compose({ text });
     }),
     vscode.commands.registerCommand('weft.addFile', async (uri?: vscode.Uri) => {
       const target = uri ?? vscode.window.activeTextEditor?.document.uri;
       const folder = target && vscode.workspace.getWorkspaceFolder(target);
       if (!target || !folder) return void vscode.window.showInformationMessage('Open a file inside your workspace first.');
-      (await open()).compose({ attachments: [vscode.workspace.asRelativePath(target, false).replace(/\\/g, '/')] });
+      const panel = await currentPanel();
+      panel.reveal();
+      panel.compose({ attachments: [vscode.workspace.asRelativePath(target, false).replace(/\\/g, '/')] });
     }),
     vscode.window.registerWebviewPanelSerializer(WeftPanel.viewType, {
-      deserializeWebviewPanel: async (panel) => { await ensureService(); WeftPanel.restore(panel, deps); },
-    }),
-    vscode.window.registerWebviewViewProvider('weft.launcher', {
-      resolveWebviewView(view) {
-        view.webview.options = { enableScripts: true };
-        view.webview.html = '<body style="padding:12px;font-family:var(--vscode-font-family)"><p>Weft opens in an editor tab.</p>'
-          + '<button id="b" style="width:100%;padding:6px">Open Weft</button>'
-          + '<script>const v=acquireVsCodeApi();document.getElementById("b").onclick=()=>v.postMessage("open")</script></body>';
-        view.webview.onDidReceiveMessage(() => { void openFromLauncher(); });
-        view.onDidChangeVisibility(() => { if (view.visible) void openFromLauncher(); });
-        if (view.visible) void openFromLauncher();
-      },
+      deserializeWebviewPanel: async (panel, state) => { await ensureService(); WeftPanel.restore(panel, deps, state as { chatId?: string } | undefined); },
     }),
   );
-  return { calls: () => [...WeftPanel.calls] };
+  return { calls: () => [...WeftPanel.calls], service: () => service };
 }
 
 export async function deactivate() {

@@ -1,6 +1,6 @@
 // Runs the keyboard shortcuts in ui/src/keys.js. One keydown listener for the
 // whole window; dialogs, menus and the prompt box keep their own keys (Esc, Enter).
-import { S, update, newChat, closeTab, setLayout, stop, activeChat } from './state.js';
+import { S, update, newChat, closeTab, setLayout, stop, activeChat, isChatPanel } from './state.js';
 import { shortcutFor, isTextField, tabAfter, itemAfter } from './keys.js';
 
 export const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || globalThis.navigator?.userAgent || '');
@@ -63,7 +63,7 @@ const isDialogOpen = () => !!S.modal;
 
 export function onKeyDown(e) {
   if (e.defaultPrevented || e.isComposing || !S.ready) return;
-  const hit = shortcutFor(e, { isMac, isTyping: isTextField(e.target) });
+  const hit = shortcutFor(e, { isMac, isTyping: isTextField(e.target), inEditorTab: isChatPanel() });
   if (!hit) return;
   if (isDialogOpen() && !(hit.id === 'help' && S.modal === 'shortcuts')) return;
   e.preventDefault();
