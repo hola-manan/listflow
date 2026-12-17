@@ -152,8 +152,11 @@ function handleEvent(ev) {
   if (ev.type === 'host.toggleSideAsk') return setLayout({ right: !S.layout.right });
   if (ev.type === 'host.chatDeleted') return forgetChat(ev.chatId);
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
+  if (ev.type === 'import.done') return; // importChats reads everything again itself
   if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
+  // Turns the chat had in Claude Code since (terminal or editor): an open chat is redrawn with them.
+  if (ev.type === 'chat.synced') { if (S.chats[ev.chatId]) void reloadChat(ev.chatId); return; }
   if (ev.type === 'chat.updated') {
     const info = ev.chat;
     if (info.kind === 'side') {
@@ -169,6 +172,7 @@ function handleEvent(ev) {
   const parent = S.sideOf[ev.chatId];
   const c = parent ? S.side[parent] : S.chats[ev.chatId];
   if (c) reduce(c, ev);
+  if (!parent) reloadIfDue(ev.chatId);
   update();
 }
 
@@ -239,6 +243,36 @@ export async function newChat(opts = {}) {
 export async function openChat(chatId) {
   const existing = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
   if (existing) { S.activeTab = existing.id; return update(); }
+  S.chats[chatId] = await loadChat(chatId);
+  const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
+  S.tabs.push(tab);
+  S.activeTab = tab.id;
+  update();
+}
+
+/** Redraws an open chat from its stored events (turns it had elsewhere were added). Its tab, draft and views stay. */
+async function reloadChat(chatId) {
+  try {
+    const c = await loadChat(chatId);
+    const current = S.chats[chatId];
+    if (!current) return; // closed meanwhile
+    // Working here now (a message on its way counts): redrawn once it's done, so the live events aren't lost.
+    if (current.status !== 'idle' || current.pending) { current.needsReload = true; return; }
+    S.chats[chatId] = c;
+    update();
+  } catch (e) { console.warn('Could not redraw chat', chatId, e); }
+}
+
+/** Turns from Claude Code came while the chat was working here: it's redrawn with them once it's free. */
+function reloadIfDue(chatId) {
+  const c = S.chats[chatId];
+  if (!c?.needsReload || c.status !== 'idle' || c.pending) return;
+  c.needsReload = false;
+  void reloadChat(chatId);
+}
+
+/** A chat's state from its stored events; opening it queues its unsorted replies for sorting. */
+async function loadChat(chatId) {
   const { chat, events, sorting = [], status = 'idle', queued = [] } = await api().openChat(chatId);
   const c = newChatState(chat);
   for (const ev of events) reduce(c, ev);
@@ -255,11 +289,7 @@ export async function openChat(chatId) {
   c.status = status;
   if (status === 'idle') c.permissions = [];
   c.queued = queued;
-  S.chats[chatId] = c;
-  const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
-  S.tabs.push(tab);
-  S.activeTab = tab.id;
-  update();
+  return c;
 }
 
 /**
@@ -342,6 +372,7 @@ export async function send() {
   } finally {
     if (c) c.isStoppingWait = false;
     if (c?.pending === text) c.pending = null;
+    reloadIfDue(chatId);
     update();
   }
 }
