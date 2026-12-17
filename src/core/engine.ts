@@ -762,7 +762,8 @@ export class Engine {
           askPermission: (req) => this.askPermission(rt, req),
         },
       );
-      this.emit(rt, { type: 'status', state: 'idle' });
+      // Still 'running' while queued messages go out: the chat's work hasn't ended.
+      this.emitStatus(rt);
     })();
     return rt.starting;
   }

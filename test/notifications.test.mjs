@@ -121,6 +121,20 @@ await check('messages queued behind a turn: one notice, when the last one is don
   assert.deepEqual(take().map((n) => [n.kind, n.body]), [['done', 'Two done.']]);
 });
 
+await check('the agent dying with a message queued: one notice, when the queued turn ends', async () => {
+  const chat = await newChat('Step one');
+  await engine.send(chat, 'Step two');
+  const dying = sinks.main;
+  // The process is gone: its turn ends as failed, the queue goes out and starts a new session.
+  dying.emit({ type: 'error', message: 'The agent process exited', isFatal: true });
+  await settle();
+  assert.notEqual(sinks.main, dying, 'the queued message started a new session');
+  assert.deepEqual(take(), [], 'nothing while the queued message runs');
+  turnEnd(sinks.main, 'Two done.');
+  await settle();
+  assert.deepEqual(take().map((n) => [n.kind, n.body]), [['done', 'Two done.']]);
+});
+
 await check('work the agent starts by itself notifies when it ends', async () => {
   const chat = await newChat('Start the build in the background');
   turnEnd(sinks.main, 'Started it.');
@@ -176,6 +190,7 @@ await check('a turn retried on another agent after a limit isn’t a failure', (
 
 await check('oneLine: first non-empty line, Markdown marks dropped, cut to length', () => {
   assert.equal(oneLine('\n\n- **Fixed** the `parser`\nmore'), 'Fixed the parser');
+  assert.equal(oneLine('Fixed `test_utils.py` and __init__'), 'Fixed test_utils.py and __init__');
   assert.equal(oneLine('x'.repeat(200)).length, 140);
   assert.ok(oneLine('x'.repeat(200)).endsWith('…'));
 });

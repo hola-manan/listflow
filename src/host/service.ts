@@ -105,6 +105,8 @@ export class WeftService {
   private apiKey: string | undefined;
   private readonly settingsFile: string;
   private readonly notifier: ChatNotifier;
+  /** The engine is stopping (quit, or a restart from Settings): the turns it cuts off aren't news. */
+  private isEngineStopping = false;
   /** The chat the screen shows (the desktop app, which shows one window of tabs); null when none. */
   private viewed: string | null = null;
 
@@ -217,10 +219,9 @@ export class WeftService {
     await this.stopEngine();
   }
 
-  private isStopping = false;
   private async stopEngine() {
-    this.isStopping = true;
-    try { await this.engine?.stop(); } finally { this.isStopping = false; }
+    this.isEngineStopping = true;
+    try { await this.engine?.stop(); } finally { this.isEngineStopping = false; }
   }
 
   private async startEngine() {
@@ -274,8 +275,10 @@ export class WeftService {
       if (ev.type === 'status') { if (ev.state === 'running' || ev.state === 'waiting') this.running.add(ev.chatId); else this.running.delete(ev.chatId); }
       this.p.emit('claude:event', ev);
       this.closeBackgroundChatIfDone(ev);
-      // Turns cut off by a restart (Settings) or by quitting end as failed: that's not news, so a stopped engine is quiet.
-      if (engine === this.engine && !this.isStopping) this.notifier.onEvent(ev);
+      // Turns cut off by a restart (Settings) or by quitting end as failed: that's not news, so a stopping engine is
+      // quiet. Its chats closing still reach the notifier, so nothing it knew about them outlives the engine.
+      const isClosing = ev.type === 'status' && ev.state === 'closed';
+      if (isClosing || (engine === this.engine && !this.isEngineStopping)) this.notifier.onEvent(ev);
     });
     await this.engine.start();
     const mode = ACCESS_TO_MODE[this.p.defaultAccess()];

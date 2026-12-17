@@ -87,6 +87,13 @@ Weft can show the chats you had with Claude Code before (or beside) Weft, not on
 - **Not kept:** the queue lives only while the chat is open. Closing the chat's tab puts queued messages back in its message box; quitting the app drops them.
 - **Side Ask** answers one question at a time and doesn't queue.
 
+## 5. Notifications (decided 2026-12-17)
+
+- **When:** a main chat notifies once when it needs you (a permission, a question, a plan to approve), when its work is done (the turn ended, queued messages sent, any switch to another agent retried), or when it failed (the turn ended with an error, or a queued message or an agent switch couldn't go out). Each request notifies once. A turn you stopped, a Side Ask, and turns cut off by quitting or restarting Weft say nothing.
+- **Only when you aren't looking:** no notification while the chat is on screen in the window you're in. Clicking one brings that chat up.
+- **Where:** the system's own notification in the desktop app; the editor's notification in VS Code (its extensions can't raise the system's), with an "Open chat" button.
+- **Setting:** "Notify me about chats", on by default.
+
 ## Enterprise layer (optional)
 
 When an organization's server is set, Weft sends that server session details only: who signed in, each agent session's agent, model, permission level, repository id and outcome, permission and model changes, and tokens, cost and duration. It never sends prompts, replies, commands, file paths or file contents. The organization's policy can refuse a session, a permission level or a shell command, and its license decides whether replies are sorted. Without a server set, none of this happens.

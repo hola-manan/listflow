@@ -49,7 +49,7 @@ const FAILURE_WHERE = new Set(['queue', 'failover']);
 
 /** The first line of a reply, without Markdown's marks, short enough for a notification. */
 export function oneLine(text: string, max = MAX_BODY): string {
-  const line = text.split('\n').map((l) => l.replace(/^\s*(#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)/, '').replace(/[*_`]+/g, '').trim()).find(Boolean) ?? '';
+  const line = text.split('\n').map((l) => l.replace(/^\s*(#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)/, '').replace(/[*`]+/g, '').trim()).find(Boolean) ?? '';
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
@@ -66,7 +66,7 @@ function askedFor(ev: Extract<CoreEvent, { type: 'permission.request' }>): strin
 export class ChatNotifier {
   private readonly chats = new Map<string, ChatState>();
 
-  constructor(private readonly o: NotifierOptions) {}
+  constructor(private readonly options: NotifierOptions) {}
 
   private state(chatId: string): ChatState {
     let s = this.chats.get(chatId);
@@ -130,9 +130,9 @@ export class ChatNotifier {
   }
 
   private send(chatId: string, kind: ChatNoticeKind, body: string) {
-    if (!this.o.isEnabled()) return;
-    const chat = this.o.chatOf(chatId);
+    if (!this.options.isEnabled()) return;
+    const chat = this.options.chatOf(chatId);
     if (!chat || chat.kind !== 'chat') return;
-    this.o.notify({ chatId, kind, title: chat.title, body });
+    this.options.notify({ chatId, kind, title: chat.title, body });
   }
 }
