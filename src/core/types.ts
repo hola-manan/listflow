@@ -255,6 +255,9 @@ export type CoreEvent = Base &
 /** `waiting`: a message is held until the chat's earlier replies are sorted (processed history). */
 export type ChatStatus = 'idle' | 'waiting' | 'running';
 
+/** A chat's title until its first message names it; a chat still titled this and never sent is unused. */
+export const NEW_CHAT_TITLE = 'New chat';
+
 /** A message sent while the chat was busy; it goes out when the running turn ends. */
 export interface QueuedMessage { queuedId: string; text: string; attachments: string[]; at: string }
 

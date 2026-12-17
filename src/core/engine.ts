@@ -19,7 +19,7 @@ import {
 } from './processed-history.js';
 import type { Processor, ProcessorContext, TurnSummary } from './processor.js';
 import {
-  addUsage, emptyUsage,
+  addUsage, emptyUsage, NEW_CHAT_TITLE,
   type AgentEvent, type AgentSwitchReason, type ApiExchange, type CacheTtl, type ChatInfo, type ChatStatus, type FailoverState, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
   type NewChatOptions, type NewEvent, type PermissionDecision, type PermissionMode, type PermissionResponse, type QueuedMessage, type StructuredReply, type TokenUsage,
 } from './types.js';
@@ -74,6 +74,8 @@ interface ChatRuntime {
   isSendingQueue: boolean;
   /** Changes with each agent session, so events from a session already closed (after a switch) can be told apart. */
   sessionToken: object | null;
+  /** send() calls under way (the agent starting, a retry, a queue flush): the chat is busy though no turn shows yet. */
+  sendsInFlight: number;
   /** A message waiting for the sorter to finish the chat's earlier replies before it's sent (stop aborts it). */
   sendWait: AbortController | null;
 }
@@ -184,7 +186,7 @@ export class Engine {
   createChat(opts: NewChatOptions): ChatInfo {
     const now = new Date().toISOString();
     const info: ChatInfo = {
-      chatId: randomUUID(), kind: 'chat', title: opts.title ?? 'New chat', agent: opts.agent ?? this.adapters[0].id,
+      chatId: randomUUID(), kind: 'chat', title: opts.title ?? NEW_CHAT_TITLE, agent: opts.agent ?? this.adapters[0].id,
       cwd: opts.cwd, model: opts.model, effort: opts.effort, permissionMode: opts.permissionMode ?? 'default', createdAt: now, updatedAt: now,
     };
     this.store.saveChat(info);
@@ -236,6 +238,25 @@ export class Engine {
    */
   async send(chatId: string, text: string, attachments: string[] = [], options: SendOptions = {}): Promise<{ turnId: string } | { queuedId: string }> {
     const rt = this.mustGet(chatId);
+    rt.sendsInFlight++;
+    try {
+      return await this.sendNow(rt, text, attachments, options);
+    } finally {
+      rt.sendsInFlight--;
+    }
+  }
+
+  /**
+   * Whether the chat has work under way: a turn, a message being sent or waiting for sorts, or the queue going out.
+   * Between those, the chat may still show 'idle' for a moment (its agent starting), so ask this, not the status.
+   */
+  hasWorkUnderWay(chatId: string): boolean {
+    const rt = this.chats.get(chatId);
+    return !!rt && (!!rt.turn || !!rt.sendWait || rt.isSendingQueue || rt.sendsInFlight > 0);
+  }
+
+  private async sendNow(rt: ChatRuntime, text: string, attachments: string[], options: SendOptions): Promise<{ turnId: string } | { queuedId: string }> {
+    const { chatId } = rt.info;
     if (this.isBusy(rt, options)) return this.enqueue(rt, text, attachments, options);
     // Messages still queued (their turn couldn't start) go first: this one joins them.
     if (rt.queue.length && rt.info.kind === 'chat' && !options.retryOf && !options.isFromQueue) {
@@ -285,7 +306,7 @@ export class Engine {
       turnId, original: text, sent, attachments, events: [], exchanges: [], proxyUsage: emptyUsage(),
       ...(handoff ? { handoffUpTo: handoff.upTo } : {}), ...(history ? { history } : {}),
     };
-    if (rt.info.title === 'New chat' && rt.info.kind === 'chat') rt.info.title = titleFromPrompt(text);
+    if (rt.info.title === NEW_CHAT_TITLE && rt.info.kind === 'chat') rt.info.title = titleFromPrompt(text);
     this.touch(rt);
     this.emit(rt, {
       type: 'turn.start', turnId, text: sent, originalText: text, attachments,
@@ -489,6 +510,15 @@ export class Engine {
     return { usage: { ...rt.sessionUsage }, costUsd: rt.sessionCost };
   }
 
+  /** A chat nobody used: still titled NEW_CHAT_TITLE and no message ever sent. */
+  isUnusedChat(chatId: string): boolean {
+    const info = this.chats.get(chatId)?.info ?? this.store.getChat(chatId);
+    return info?.title === NEW_CHAT_TITLE && !this.store.readEvents(chatId).some((e) => e.type === 'turn.start');
+  }
+
+  /** The agent asked the user something (a permission, a question card) and waits for the answer. */
+  isWaitingForUser(chatId: string): boolean { return (this.chats.get(chatId)?.pending.size ?? 0) > 0; }
+
   /** Stop a chat's agent (it can be reopened and resumed later). */
   closeChat(chatId: string) {
     const rt = this.chats.get(chatId);
@@ -524,7 +554,7 @@ export class Engine {
   private runtime(info: ChatInfo): ChatRuntime {
     const rt: ChatRuntime = {
       info, session: null, proxy: null, turn: null, sessionUsage: emptyUsage(), sessionCost: 0, costOffset: 0, pending: new Map(), starting: null,
-      sideContextSent: null, sideContextPending: null, sideIsFork: false, queue: [], isSendingQueue: false, sessionToken: null, sendWait: null,
+      sideContextSent: null, sideContextPending: null, sideIsFork: false, queue: [], isSendingQueue: false, sessionToken: null, sendWait: null, sendsInFlight: 0,
     };
     this.chats.set(info.chatId, rt);
     return rt;

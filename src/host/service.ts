@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Engine, historyCutoffs, type ChatInfo, type Effort, type HistoryCutoffs, type PermissionMode } from '../core/index.js';
+import { Engine, historyCutoffs, type ChatInfo, type CoreEvent, type Effort, type HistoryCutoffs, type PermissionMode } from '../core/index.js';
 import type { AgentAdapter } from '../core/adapter.js';
 import { permissionInput } from '../electron/permission-input.js';
 import { createProcessors } from '../processors/index.js';
@@ -92,6 +92,8 @@ export class WeftService {
   private claudeCodeImport?: ClaudeCodeImport;
   private gitClone: AbortController | null = null;
   private readonly running = new Set<string>();
+  /** Chats whose view closed while they still had work: closed once they're done (closeBackgroundChatIfDone). */
+  private readonly backgroundChats = new Set<string>();
   private apiKey: string | undefined;
   private readonly settingsFile: string;
 
@@ -150,6 +152,47 @@ export class WeftService {
   /** How many chats are working right now (side questions included). */
   runningChats(): number { return this.running.size; }
 
+  /** Whether this chat is working right now. */
+  isRunning(chatId: string): boolean { return this.running.has(chatId); }
+
+  /**
+   * A chat's own view closed (an IDE tab) and no other shows it: one waiting for the user's answer or with work under
+   * way goes on in the background (and is closed once it's done, see closeBackgroundChatIfDone), an unused one is
+   * deleted, and any other is closed (it stays in the list and resumes when reopened).
+   */
+  closeChatView(chatId: string): 'waitingForYou' | 'running' | 'deleted' | 'closed' {
+    const outcome = this.engine.isWaitingForUser(chatId) ? 'waitingForYou'
+      : this.isRunning(chatId) || this.engine.hasWorkUnderWay(chatId) ? 'running' : undefined;
+    if (outcome) {
+      this.backgroundChats.add(chatId);
+      return outcome;
+    }
+    if (!this.engine.isUnusedChat(chatId)) {
+      this.engine.closeChat(chatId);
+      return 'closed';
+    }
+    this.engine.deleteChat(chatId);
+    return 'deleted';
+  }
+
+  /** A view shows the chat again: it's no longer left in the background. */
+  openChatView(chatId: string) { this.backgroundChats.delete(chatId); }
+
+  /**
+   * A chat left in the background stops once it's done: after the event that said so has reached everyone (the
+   * engine still finishes the turn after its 'idle'), and only if it's still idle, unanswered by nobody, and unviewed.
+   */
+  private closeBackgroundChatIfDone(ev: CoreEvent) {
+    if (ev.type !== 'status' || !this.backgroundChats.has(ev.chatId)) return;
+    if (ev.state === 'closed') { this.backgroundChats.delete(ev.chatId); return; }
+    if (ev.state !== 'idle') return;
+    setTimeout(() => {
+      const isDone = !this.engine.hasWorkUnderWay(ev.chatId) && !this.engine.isWaitingForUser(ev.chatId);
+      if (!isDone || !this.backgroundChats.delete(ev.chatId)) return;
+      this.engine.closeChat(ev.chatId);
+    }, 0);
+  }
+
   async stop() {
     this.claudeCodeImport?.dispose();
     await this.engine?.stop();
@@ -204,6 +247,7 @@ export class WeftService {
     this.engine.on('*', (ev) => {
       if (ev.type === 'status') { if (ev.state === 'running' || ev.state === 'waiting') this.running.add(ev.chatId); else this.running.delete(ev.chatId); }
       this.p.emit('claude:event', ev);
+      this.closeBackgroundChatIfDone(ev);
     });
     await this.engine.start();
     const mode = ACCESS_TO_MODE[this.p.defaultAccess()];

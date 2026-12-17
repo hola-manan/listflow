@@ -8,14 +8,16 @@
 /**
  * `keys`: every key that runs it. Keys with Cmd, Ctrl or Alt work anywhere, in a text box too; plain keys
  * (J, K, /, ?) only outside text boxes, so typing them still types. `shownKeys`: what the shortcuts list shows instead.
+ * `editorOwns`: in a chat that has an editor tab of its own (the IDE extension), the editor's tabs and side bars do this,
+ * so the screen leaves the key to the editor.
  */
 export const SHORTCUTS = [
-  { id: 'newChat', group: 'Chats and tabs', label: 'New chat', keys: ['Mod+N', 'Mod+T'] },
-  { id: 'closeTab', group: 'Chats and tabs', label: 'Close tab (asks first if its chat is working)', keys: ['Mod+W'] },
-  { id: 'nextTab', group: 'Chats and tabs', label: 'Next tab', keys: ['Ctrl+Tab', 'Mod+Shift+]'] },
-  { id: 'prevTab', group: 'Chats and tabs', label: 'Previous tab', keys: ['Ctrl+Shift+Tab', 'Mod+Shift+['] },
-  { id: 'tab1', group: 'Chats and tabs', label: 'Go to tab 1 to 8', keys: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5', 'Mod+6', 'Mod+7', 'Mod+8'], shownKeys: ['Mod+1…8'] },
-  { id: 'lastTab', group: 'Chats and tabs', label: 'Go to the last tab', keys: ['Mod+9'] },
+  { id: 'newChat', editorOwns: true, group: 'Chats and tabs', label: 'New chat', keys: ['Mod+N', 'Mod+T'] },
+  { id: 'closeTab', editorOwns: true, group: 'Chats and tabs', label: 'Close tab (asks first if its chat is working)', keys: ['Mod+W'] },
+  { id: 'nextTab', editorOwns: true, group: 'Chats and tabs', label: 'Next tab', keys: ['Ctrl+Tab', 'Mod+Shift+]'] },
+  { id: 'prevTab', editorOwns: true, group: 'Chats and tabs', label: 'Previous tab', keys: ['Ctrl+Shift+Tab', 'Mod+Shift+['] },
+  { id: 'tab1', editorOwns: true, group: 'Chats and tabs', label: 'Go to tab 1 to 8', keys: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5', 'Mod+6', 'Mod+7', 'Mod+8'], shownKeys: ['Mod+1…8'] },
+  { id: 'lastTab', editorOwns: true, group: 'Chats and tabs', label: 'Go to the last tab', keys: ['Mod+9'] },
 
   { id: 'focusPrompt', group: 'Prompt', label: 'Go to the prompt box', keys: ['Mod+L', '/'] },
   { id: 'send', group: 'Prompt', label: 'Send', keys: [], shownKeys: ['Enter'] }, // the prompt box handles it (composer.js)
@@ -26,8 +28,8 @@ export const SHORTCUTS = [
   { id: 'prevItem', group: 'Replies', label: 'Previous item', keys: ['K'] },
   { id: 'toggleItem', group: 'Replies', label: 'Open or close the item', keys: [], shownKeys: ['Enter', 'Space'] }, // the item itself handles it
 
-  { id: 'toggleSidebar', group: 'Panels and dialogs', label: 'Show or hide the left sidebar', keys: ['Mod+B'] },
-  { id: 'toggleFiles', group: 'Panels and dialogs', label: 'Switch the sidebar between Lists and Files', keys: ['Mod+Shift+E'] },
+  { id: 'toggleSidebar', editorOwns: true, group: 'Panels and dialogs', label: 'Show or hide the left sidebar', keys: ['Mod+B'] },
+  { id: 'toggleFiles', editorOwns: true, group: 'Panels and dialogs', label: 'Switch the sidebar between Lists and Files', keys: ['Mod+Shift+E'] },
   { id: 'sideAsk', group: 'Panels and dialogs', label: 'Side Ask: open and type, or close', keys: ['Mod+J'] },
   { id: 'connectFolder', group: 'Panels and dialogs', label: 'Connect folder', keys: ['Mod+O'] },
   { id: 'connectGit', group: 'Panels and dialogs', label: 'Connect Git', keys: ['Mod+Shift+G'] },
@@ -83,8 +85,9 @@ function isTypedSymbol(event, symbol) {
 }
 
 /** The shortcut this key press runs, or null. `isTyping`: the press is in a text box. */
-export function shortcutFor(event, { isMac, isTyping = false } = {}) {
+export function shortcutFor(event, { isMac, isTyping = false, inEditorTab = false } = {}) {
   for (const s of SHORTCUTS) {
+    if (inEditorTab && s.editorOwns) continue;
     const i = s.keys.findIndex((keys) => (!isTyping || isChord(keys)) && isPress(event, keys, isMac));
     if (i >= 0) return { id: s.id, index: i };
   }

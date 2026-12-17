@@ -2,16 +2,20 @@
 import { html } from '../lib.js';
 import { SHORTCUTS, SHORTCUT_GROUPS, keyParts } from '../keys.js';
 import { isMac } from '../shortcuts.js';
+import { isChatPanel } from '../state.js';
 import { Modal, Primary, close } from './modals.js';
+
+/** In a chat's own editor tab, the editor's keys handle tabs and side bars, so those aren't listed. */
+const shown = () => SHORTCUTS.filter((s) => !(isChatPanel() && s.editorOwns));
 
 export function ShortcutsModal() {
   return html`
   <${Modal} icon="keyboard" title="Keyboard shortcuts" sub=${isMac ? 'Cmd (⌘) shortcuts also work while you type' : 'Ctrl shortcuts also work while you type'} width="max-w-xl"
     footer=${html`<${Primary} icon="check" label="Done" onClick=${close} />`}>
-    ${SHORTCUT_GROUPS.map((g) => html`
+    ${SHORTCUT_GROUPS.filter((g) => shown().some((s) => s.group === g)).map((g) => html`
       <section class="flex flex-col gap-1.5">
         <h3 class="font-headline text-label-lg text-dark-on-surface-variant">${g}</h3>
-        ${SHORTCUTS.filter((s) => s.group === g).map((s) => html`
+        ${shown().filter((s) => s.group === g).map((s) => html`
           <div class="flex items-center justify-between gap-4 py-1">
             <span class="font-body text-body-md text-dark-on-surface">${s.label}${s.note && html`<span class="text-dark-on-surface-variant"> · ${s.note}</span>`}</span>
             <span class="flex items-center gap-2 shrink-0">
