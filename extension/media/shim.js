@@ -42,7 +42,7 @@
     'setPermissionMode', 'setModel', 'setEffort', 'setAgent', 'renameChat', 'closeChat', 'deleteChat', 'getTokens', 'getExchanges',
     'getImportOffer', 'importClaudeCodeChats', 'declineImport',
     'enterpriseSignIn', 'enterpriseCancelSignIn', 'enterpriseSignOut',
-    'confirm', 'openExternal', 'openInEditor', 'openDiff',
+    'confirm', 'openExternal', 'openInEditor', 'openDiff', 'openSourceControl',
   ];
   const api = {
     on(type, fn) {
@@ -55,6 +55,8 @@
   // Each editor tab shows one chat: the screen leaves the chat list and tabs to the editor.
   api.chatPanel = { chatId: boot.chat?.chatId ?? null };
   api.ready = () => vscode.postMessage({ type: 'uiReady' });
+  // The buttons at the top of a chat: a new chat or the past chats, each opened by the editor in a tab of its own.
+  api.hostAction = (action) => vscode.postMessage({ type: 'hostAction', action });
   window.claude = api;
 
   // A webview can't show confirm() or open windows; the extension does both.
