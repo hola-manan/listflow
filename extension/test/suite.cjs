@@ -2,6 +2,7 @@
 const vscode = require('vscode');
 const assert = require('node:assert');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (check, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end && !(await check())) await sleep(300); return check(); };
@@ -80,8 +81,87 @@ exports.run = async () => {
   assert.ok(await until(() => weftTabs().length === 2), 'the second chat did not open');
   assert.strictEqual(groupOf(weftTabs()[0]), groupOf(weftTabs()[1]), 'chats should share one group');
 
+  await checkPastChats(handlers);
+  await checkSourceControl(api, handlers);
   await checkNotifications(api, handlers);
 };
+
+/** Past chats lists the saved chats newest first, and the one picked opens in its own tab. */
+async function checkPastChats(handlers) {
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  const newest = await handlers.createChat({});
+  await handlers.renameChat(newest.chatId, 'Newest saved chat');
+  // The pick waits for a choice, so it isn't awaited; the first item, the newest chat, is accepted, again until the
+  // pick has appeared (accepting before it shows does nothing).
+  const picking = vscode.commands.executeCommand('weft.showHistory');
+  const isOpen = () => weftTabs().some((t) => t.label === 'Newest saved chat');
+  const opened = await until(async () => {
+    await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+    await sleep(300);
+    return isOpen();
+  }, 10000);
+  assert.ok(opened, 'Past chats did not open the newest chat');
+  await picking;
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+}
+
+/**
+ * The repo and branch Weft shows are VS Code's Source Control's, they follow a branch switch there, and Connect Git
+ * opens Source Control. The workspace is this extension's folder, inside the repo under test.
+ */
+async function checkSourceControl(api, handlers) {
+  const git = vscode.extensions.getExtension('vscode.git');
+  assert.ok(git, "VS Code's git extension is not available");
+  await git.activate();
+  const repos = git.exports.getAPI(1);
+  assert.ok(await until(() => repos.repositories.length > 0, 30000), 'Source Control found no repo');
+  const repoDir = repos.repositories[0].rootUri.fsPath;
+  const run = (...args) => execFileSync('git', args, { cwd: repoDir, encoding: 'utf8' }).trim();
+  const branch = run('rev-parse', '--abbrev-ref', 'HEAD');
+
+  const before = await handlers.getAppState();
+  assert.strictEqual(before.gitByEditor, true, 'Connect Git should be the editor\'s Source Control');
+  // A detached HEAD (as CI checks out a pull request) has no branch to show or switch back to.
+  if (branch === 'HEAD') console.log('  (detached HEAD: the branch checks are skipped)');
+  else await checkBranchFollowed(api, handlers, repos, run, branch, before);
+
+  await checkConnectGitOpensSourceControl();
+}
+
+/** Weft shows the branch Source Control is on; after a switch it shows the new one, and an open chat tab reloads. */
+async function checkBranchFollowed(api, handlers, repos, run, branch, before) {
+  assert.strictEqual(before.project?.git?.branch, branch, 'Weft should show the branch Source Control is on');
+  await vscode.commands.executeCommand('weft.newChat');
+  assert.ok(await until(() => weftTabs().length === 1), 'no chat tab opened');
+  await sleep(2000);
+  const mark = api.calls().length;
+  const other = `weft-test-${Date.now()}`;
+  run('switch', '-c', other);
+  // VS Code notices the switch from its file watcher; this checkout may be a worktree, whose HEAD lives outside the
+  // folder it watches, so Source Control is asked to look again (what its Refresh button does).
+  try {
+    await repos.repositories[0].status();
+    assert.ok(await until(async () => (await handlers.getAppState()).project?.git?.branch === other, 30000), 'Weft did not follow the branch switch');
+    assert.ok(await until(() => api.calls().slice(mark).includes('getAppState'), 10000), 'the chat tab was not told the branch changed');
+  } finally {
+    run('switch', branch);
+    run('branch', '-D', other);
+  }
+}
+
+/** Connect Git opens the editor's Source Control, not Weft's clone dialog. */
+async function checkConnectGitOpensSourceControl() {
+  const ran = [];
+  const original = vscode.commands.executeCommand;
+  vscode.commands.executeCommand = (id, ...args) => { ran.push(id); return original.call(vscode.commands, id, ...args); };
+  try {
+    await vscode.commands.executeCommand('weft.connectGit');
+  } finally {
+    vscode.commands.executeCommand = original;
+  }
+  assert.ok(ran.includes('workbench.view.scm'), `Connect Git did not open Source Control: ${ran.join(', ')}`);
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+}
 
 /**
  * A chat whose tab isn't open notifies in the editor, and "Open chat" brings it up. The engine's events are fed to the

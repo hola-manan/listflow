@@ -224,7 +224,9 @@ export class WeftPanel {
       await this.deps.context.workspaceState.update(STORE_KEY, { ...saved, [m.key]: m.value });
     } else if (m.type === 'hostAction' && typeof m.action === 'string' && Object.hasOwn(HOST_ACTIONS, m.action)) {
       // The chat's own header buttons: the editor opens chats, as its side bar and title bar do.
-      void vscode.commands.executeCommand(HOST_ACTIONS[m.action]);
+      vscode.commands.executeCommand(HOST_ACTIONS[m.action]).then(undefined, (e) => {
+        void vscode.window.showErrorMessage(`Weft: ${e instanceof Error ? e.message : String(e)}`);
+      });
     } else if (m.type === 'call' && m.method) {
       // Own keys only: `constructor` or `toString` must not be callable from the page.
       const fn = Object.hasOwn(this.handlers, m.method) ? this.handlers[m.method] : undefined;

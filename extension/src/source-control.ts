@@ -15,65 +15,86 @@ interface GitApi {
   readonly repositories: Repository[];
   getRepository(uri: vscode.Uri): Repository | null;
   readonly onDidOpenRepository: vscode.Event<Repository>;
+  readonly onDidCloseRepository: vscode.Event<Repository>;
 }
 interface GitExtension { getAPI(version: 1): GitApi }
 
+const GIT_EXTENSION_ID = 'vscode.git';
+
 /** VS Code's git, once its extension has started; undefined while it starts, or when it's turned off. */
 export function gitApi(): GitApi | undefined {
-  const ext = vscode.extensions.getExtension<GitExtension>('vscode.git');
+  const ext = vscode.extensions.getExtension<GitExtension>(GIT_EXTENSION_ID);
   if (!ext?.isActive) return undefined;
   try { return ext.exports.getAPI(1); } catch { return undefined; }
 }
+
+/** A repo's remote URL (origin first): the one `repoAt` reports and `watchSourceControl` follows. */
+function remoteUrl(repo: Repository): string | null {
+  const remote = repo.state.remotes.find((r) => r.name === 'origin') ?? repo.state.remotes[0];
+  return remote?.fetchUrl ?? remote?.pushUrl ?? null;
+}
+
+/** The branch, or a detached HEAD's short commit, as the status bar shows it. */
+const branchOf = (repo: Repository) => repo.state.HEAD?.name ?? repo.state.HEAD?.commit?.slice(0, 8) ?? null;
 
 export function createSourceControl(): NonNullable<HostPlatform['sourceControl']> {
   return {
     repoAt: (folder) => {
       const repo = gitApi()?.getRepository(vscode.Uri.file(folder));
-      if (!repo) return null;
-      const { remotes, HEAD } = repo.state;
-      const remote = remotes.find((r) => r.name === 'origin') ?? remotes[0];
-      // A detached HEAD shows as its short commit, as the status bar does.
-      return { url: remote?.fetchUrl ?? remote?.pushUrl ?? null, branch: HEAD?.name ?? HEAD?.commit?.slice(0, 8) ?? null };
+      return repo ? { url: remoteUrl(repo), branch: branchOf(repo) } : null;
     },
     open: async () => {
-      const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
-      const ext = vscode.extensions.getExtension<GitExtension>('vscode.git');
-      if (!ext) {
+      if (!vscode.extensions.getExtension(GIT_EXTENSION_ID)) {
         void vscode.window.showWarningMessage('VS Code\'s Git extension is turned off. Turn on "Git" in the Extensions view to use Source Control.');
         return;
       }
-      if (!ext.isActive) await ext.activate();
-      // A folder that's a repo: its Source Control view. None, or not a repo: VS Code's own Clone Repository.
-      if (folder && gitApi()?.getRepository(folder)) await vscode.commands.executeCommand('workbench.view.scm');
-      else await vscode.commands.executeCommand('git.clone');
+      // Source Control shows the folder's repo; without one, it offers VS Code's own Clone Repository and Initialize
+      // Repository (and opening a parent folder's repo). Deciding here instead would guess wrong while git is still
+      // looking for repos after the window opens.
+      await vscode.commands.executeCommand('workbench.view.scm');
     },
   };
 }
 
 /**
- * Calls `changed` whenever a repo opens or its branch or remotes change in VS Code, so the screen shows the branch
- * VS Code is on. Waits for the git extension if it hasn't started yet.
+ * Calls `changed` whenever a repo opens or closes, or its branch or remotes change, in VS Code, so the screen shows the
+ * branch VS Code is on. Waits for the git extension if it hasn't started yet.
  */
 export function watchSourceControl(changed: () => void): vscode.Disposable {
   const subs: vscode.Disposable[] = [];
-  const seen = new WeakSet<Repository>();
+  const perRepo = new Map<Repository, vscode.Disposable>();
+  let isDisposed = false;
+  const keyOf = (repo: Repository) => `${branchOf(repo) ?? ''} ${remoteUrl(repo) ?? ''}`;
   const watch = (repo: Repository) => {
-    if (seen.has(repo)) return;
-    seen.add(repo);
-    let last = '';
-    subs.push(repo.state.onDidChange(() => {
-      const now = `${repo.state.HEAD?.name ?? repo.state.HEAD?.commit ?? ''} ${repo.state.remotes.map((r) => r.fetchUrl).join(' ')}`;
+    if (perRepo.has(repo)) return;
+    let last = keyOf(repo);
+    perRepo.set(repo, repo.state.onDidChange(() => {
+      const now = keyOf(repo);
       if (now !== last) { last = now; changed(); }
     }));
   };
   const attach = (api: GitApi) => {
     api.repositories.forEach(watch);
-    subs.push(api.onDidOpenRepository((repo) => { watch(repo); changed(); }));
+    subs.push(
+      api.onDidOpenRepository((repo) => { watch(repo); changed(); }),
+      api.onDidCloseRepository((repo) => { perRepo.get(repo)?.dispose(); perRepo.delete(repo); changed(); }),
+    );
+    // A screen may have asked before git found the repos: it asks again.
+    changed();
   };
-  const ext = vscode.extensions.getExtension<GitExtension>('vscode.git');
+  const ext = vscode.extensions.getExtension<GitExtension>(GIT_EXTENSION_ID);
   if (ext) {
-    const ready = ext.isActive ? Promise.resolve() : Promise.resolve(ext.activate()).then(() => undefined);
-    ready.then(() => { const api = gitApi(); if (api) attach(api); }, () => undefined);
+    Promise.resolve(ext.isActive ? undefined : ext.activate()).then(() => {
+      if (isDisposed) return;
+      const api = gitApi();
+      if (api) attach(api);
+    }, (e) => console.warn(`Weft: VS Code's git extension didn't start, so the branch isn't followed: ${e instanceof Error ? e.message : String(e)}`));
   }
-  return { dispose: () => { for (const s of subs.splice(0)) s.dispose(); } };
+  return {
+    dispose: () => {
+      isDisposed = true;
+      for (const s of [...subs.splice(0), ...perRepo.values()]) s.dispose();
+      perRepo.clear();
+    },
+  };
 }

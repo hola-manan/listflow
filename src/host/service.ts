@@ -15,6 +15,7 @@ import { adapters, antigravityAdapter } from '../adapters/index.js';
 import * as ws from '../workspace/index.js';
 import { createClaudeCodeImport, type ClaudeCodeImport } from '../import/index.js';
 import { ChatNotifier, type ChatNotice } from './notifications.js';
+import { withEditorGit, type EditorSourceControl, type ProjectGit } from './editor-git.js';
 
 export type Access = 'read' | 'ask' | 'edit' | 'full';
 const ACCESS_TO_MODE: Record<Access, PermissionMode> = { read: 'plan', ask: 'default', edit: 'acceptEdits', full: 'bypassPermissions' };
@@ -60,10 +61,8 @@ export interface HostPlatform {
    * Connect Git opens the IDE's Source Control instead of Weft's own clone dialog. Left out (Electron), Weft clones
    * repos itself.
    */
-  sourceControl?: {
-    /** The repo at `folder` as the IDE's git sees it: its remote (origin first) and branch; null when it isn't one. */
-    repoAt(folder: string): { url: string | null; branch: string | null } | null;
-    /** Shows the IDE's Source Control, or its clone flow when the open folder isn't a repo. */
+  sourceControl?: EditorSourceControl & {
+    /** Shows the IDE's Source Control view (which offers Clone and Initialize Repository when the folder isn't a repo). */
     open(): Promise<void>;
   };
   /** The organization's policy layer; null or left out when it's off. */
@@ -77,17 +76,13 @@ export interface HostPlatform {
   notify?(notice: ChatNotice): void;
 }
 
-/** Which provider a remote is on, as Connect Git names them; any other host counts as an SSH address. */
-const providerOf = (url: string): ws.GitProvider =>
-  /github\.com[:/]/i.test(url) ? 'github' : /gitlab\.com[:/]/i.test(url) ? 'gitlab' : /bitbucket\.org[:/]/i.test(url) ? 'bitbucket' : 'ssh';
-
 interface Project {
   path: string;
   name: string;
   source: 'folder' | 'git';
   ignore: string[];
   access: Access;
-  git?: { url: string; provider: ws.GitProvider; branch: string };
+  git?: ProjectGit;
 }
 
 interface Settings {
@@ -150,18 +145,12 @@ export class WeftService {
   /** What the user connected by hand (Connect folder / Git), else the IDE's open folder. */
   private project(): Project | null {
     const chosen = this.engine.getStore().readState<Project | null>(this.projectKey(), null);
-    if (chosen) return this.withEditorGit(chosen);
+    // Its repo and branch as the IDE's git shows them now (the user may have switched branch there).
+    if (chosen) return withEditorGit(chosen, this.p.sourceControl);
     const folder = this.p.workspaceFolder();
     if (!folder) return null;
-    return this.withEditorGit({ path: folder, name: path.basename(folder), source: 'folder', ignore: ws.DEFAULT_IGNORE, access: this.p.defaultAccess() });
-  }
-  /** A folder's repo and branch as the IDE's git shows them, now (the user may have switched branch there). */
-  private withEditorGit(proj: Project): Project {
-    if (proj.source !== 'folder' || !this.p.sourceControl) return proj;
-    const repo = this.p.sourceControl.repoAt(proj.path);
-    if (!repo?.branch) return proj;
-    const url = repo.url ?? '';
-    return { ...proj, git: { url, provider: providerOf(url), branch: repo.branch } };
+    const workspace: Project = { path: folder, name: path.basename(folder), source: 'folder', ignore: ws.DEFAULT_IGNORE, access: this.p.defaultAccess() };
+    return withEditorGit(workspace, this.p.sourceControl);
   }
   private setProject(project: Project | null) { this.engine.getStore().writeState(this.projectKey(), project); }
   private projectKey() {
