@@ -6,7 +6,7 @@
 import { app, BrowserWindow, Menu, Notification, ipcMain, dialog, safeStorage, shell, type MenuItemConstructorOptions } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Enterprise, EnterpriseStatus } from '../enterprise/index.js';
 import { WeftService, type HostPlatform } from '../host/service.js';
 import type { ChatNotice } from '../host/notifications.js';
@@ -43,7 +43,17 @@ interface Settings {
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 const readSettings = (): Settings => { try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch { return {}; } };
-const writeSettings = (s: Settings) => fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
+/** Written to a temp file and renamed, so a crash mid-save can't leave a truncated file (which reads as no settings). */
+const writeSettings = (s: Settings) => {
+  const file = settingsFile();
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+  fs.renameSync(tmp, file);
+};
+
+/** Linux without a keyring: safeStorage reports it available but encrypts with a fixed key. */
+const usesPlainTextBackend = () =>
+  process.platform === 'linux' && typeof safeStorage.getSelectedStorageBackend === 'function' && safeStorage.getSelectedStorageBackend() === 'basic_text';
 
 let win: BrowserWindow | null = null;
 let service: WeftService;
@@ -123,7 +133,8 @@ function createPlatform(): HostPlatform {
       set: async (value) => {
         const s = readSettings();
         if (!value) delete s.apiKeyEnc;
-        else if (safeStorage.isEncryptionAvailable()) s.apiKeyEnc = safeStorage.encryptString(value).toString('base64');
+        // On Linux without a keyring, Electron "encrypts" with a fixed built-in key: that is plain text on disk.
+        else if (safeStorage.isEncryptionAvailable() && !usesPlainTextBackend()) s.apiKeyEnc = safeStorage.encryptString(value).toString('base64');
         else throw new Error('Your OS keychain is unavailable. Set ANTHROPIC_API_KEY in your environment instead.');
         writeSettings(s);
       },
@@ -160,6 +171,9 @@ function setAppMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+const appPageUrl = () => (process.env.UI_URL ? new URL(process.env.UI_URL).origin : pathToFileURL(path.join(root, 'ui')).href);
+const isAppPage = (url: string | undefined) => !!url && url.startsWith(appPageUrl());
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1440,
@@ -173,6 +187,8 @@ function createWindow() {
   });
   // Links in replies can come from tool output (e.g. a cloned repo): only web links leave the app.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  // Dropping a link or file on the window would otherwise navigate it away, and the new page would get `window.claude`.
+  win.webContents.on('will-navigate', (e, url) => { if (url !== win?.webContents.getURL()) e.preventDefault(); });
   win.on('focus', clearNoticeInView);
   if (process.env.UI_URL) void win.loadURL(process.env.UI_URL);
   else void win.loadFile(path.join(root, 'ui/index.html'));
@@ -200,18 +216,31 @@ app.whenReady().then(async () => {
   if (!app.isPackaged) handlers.devRestart = () => rebuildAndRestart(root);
   const viewingChat = handlers.viewingChat;
   handlers.viewingChat = (chatId: unknown) => { viewingChat(chatId); clearNoticeInView(); };
-  for (const [name, fn] of Object.entries(handlers)) ipcMain.handle(`claude:${name}`, (_e, ...args) => fn(...args));
+  for (const [name, fn] of Object.entries(handlers)) {
+    ipcMain.handle(`claude:${name}`, (e, ...args) => {
+      // Only the app's own page may call the service.
+      if (!isAppPage(e.senderFrame?.url)) throw new Error('Not allowed from this page.');
+      return fn(...args);
+    });
+  }
   await service.start();
   setAppMenu();
   createWindow();
 });
-app.on('window-all-closed', async () => {
-  // Quit even if stopping fails: otherwise the app lives on with no window (and a dev restart never reopens it).
+/** Stops the engine and the enterprise layer once; used by every way of quitting. */
+let shuttingDown = false;
+async function shutDown() {
   try {
     await service?.stop();
     // After the engine: closing its sessions records their end, and this sends what's queued.
     await enterprise?.close();
-  } finally {
-    app.quit();
-  }
+  } catch { /* quit even if stopping fails: otherwise the app lives on with no window */ }
+}
+// Quit from the menu or Cmd/Ctrl+Q doesn't emit window-all-closed, so it comes here too.
+app.on('before-quit', (e) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  e.preventDefault();
+  void shutDown().finally(() => app.quit());
 });
+app.on('window-all-closed', () => { app.quit(); });

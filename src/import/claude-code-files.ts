@@ -118,7 +118,7 @@ export function addChat(engine: Engine, chat: ImportedChat, permissionMode: Perm
 export function isInside(dir: string, target: string) {
   return [path.resolve(dir), realPath(dir)].some((d) => {
     const rel = path.relative(d, path.resolve(target));
-    return !rel.startsWith('..') && !path.isAbsolute(rel);
+    return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
   });
 }
 

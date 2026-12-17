@@ -51,13 +51,28 @@ export function listFiles(root: string, ignore: string[] = DEFAULT_IGNORE, limit
   return { root, files, ignoredCount, truncated };
 }
 
+/** True when `rel` (from path.relative) stays inside its base: not ".." or "../x", but "..notes" is a fine name. */
+export const staysInside = (rel: string) => rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+
+/**
+ * The real path of `rel` under `root`, or an error when it leads outside: by `..`, or through a link
+ * (a repo can hold `notes.txt -> ~/.ssh/id_rsa`). Only a regular file comes back.
+ */
+export function insideFile(root: string, rel: string): string {
+  const abs = path.resolve(root, rel);
+  if (!staysInside(path.relative(path.resolve(root), abs))) throw new Error('File is outside the connected folder');
+  const real = fs.realpathSync(abs);
+  if (!staysInside(path.relative(fs.realpathSync(root), real))) throw new Error('File is outside the connected folder');
+  const st = fs.statSync(real);
+  if (st.isDirectory()) throw new Error(`${rel} is a folder, not a file`);
+  if (!st.isFile()) throw new Error(`${rel} is not a regular file`);
+  return real;
+}
+
 /** Read a text file inside `root`. Refuses paths outside it, binaries, and files over 2 MB. */
 export function readFile(root: string, rel: string) {
-  const abs = path.resolve(root, rel);
-  const relCheck = path.relative(path.resolve(root), abs);
-  if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) throw new Error('File is outside the connected folder');
+  const abs = insideFile(root, rel);
   const st = fs.statSync(abs);
-  if (st.isDirectory()) throw new Error(`${rel} is a folder, not a file`);
   if (st.size > 2 * 1024 * 1024) return { path: rel, size: st.size, text: null, reason: 'File is larger than 2 MB' };
   const buf = fs.readFileSync(abs);
   if (buf.subarray(0, 8000).includes(0)) return { path: rel, size: st.size, text: null, reason: 'Binary file' };
@@ -82,7 +97,7 @@ export type GitProvider = 'github' | 'gitlab' | 'bitbucket' | 'ssh';
 /** "owner/repo" or a full URL -> clone URL. */
 export function repoUrl(provider: GitProvider, input: string) {
   const s = input.trim();
-  if (/^(https?:\/\/|git@|ssh:\/\/|file:\/\/|\/)/.test(s)) return s;
+  if (/^(https?:\/\/|git@|ssh:\/\/|file:\/\/|\/|[A-Za-z]:[\\/]|\\\\)/.test(s)) return s;
   const host = { github: 'github.com', gitlab: 'gitlab.com', bitbucket: 'bitbucket.org', ssh: 'github.com' }[provider];
   return provider === 'ssh' ? `git@${host}:${s.replace(/\.git$/, '')}.git` : `https://${host}/${s.replace(/\.git$/, '')}.git`;
 }
@@ -94,7 +109,7 @@ const safeSegment = (s: string) => {
 };
 
 export function repoName(url: string) {
-  return safeSegment(url.replace(/\/+$/, '').split(/[/:]/).pop()!.replace(/\.git$/, ''));
+  return safeSegment(url.replace(/\/+$/, '').split(/[/:\\]/).pop()!.replace(/\.git$/, ''));
 }
 
 /** The owner part of a remote ("octocat" in github.com/octocat/repo), or null. */
@@ -112,7 +127,7 @@ export function remoteKey(url: string) {
   let s = url.trim().replace(/\/+$/, '').replace(/\.git$/, '');
   let m: RegExpMatchArray | null;
   if ((m = s.match(/^file:\/\/(.*)$/))) return path.resolve(m[1]);
-  if (s.startsWith('/')) return path.resolve(s);
+  if (s.startsWith('/') || /^[A-Za-z]:[\\/]/.test(s) || s.startsWith('\\\\')) return path.resolve(s);
   if ((m = s.match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/(.*)$/i))) s = `${m[1]}/${m[2]}`;
   else if ((m = s.match(/^(?:[^@/]+@)?([^/:]+):(.*)$/))) s = `${m[1]}/${m[2]}`;
   return s.replace(/\/+/g, '/').toLowerCase();

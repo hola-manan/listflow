@@ -79,7 +79,10 @@ export function readTranscript(text: string): ImportedChat | null {
  * (see HoldLastTurn), so the file is worth reading again once that turn is finished.
  */
 export function readTranscriptSoFar(text: string, hold: HoldLastTurn, options: { sessionId?: string } = {}): { chat: ImportedChat | null; isHolding: boolean } {
-  const entries = text.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line) as Entry]; } catch { return []; } });
+  // A line that isn't a JSON object (null, a number) is skipped like a broken one: it must not drop the whole chat.
+  const entries = text.split('\n').filter(Boolean).flatMap((line) => {
+    try { const v = JSON.parse(line); return v && typeof v === 'object' && !Array.isArray(v) ? [v as Entry] : []; } catch { return []; }
+  });
   // The file's name is its session: a forked chat's file starts with entries copied from the chat it came from.
   const sessionId = options.sessionId ?? entries.find((e) => e.sessionId)?.sessionId;
   const cwd = entries.find((e) => e.cwd)?.cwd;
@@ -133,7 +136,9 @@ export function promptOf(entry: Entry): string | null {
 }
 
 const textOf = (content: string | ContentBlock[] | undefined) =>
-  typeof content === 'string' ? content : (content ?? []).filter((b) => b.type === 'text').map((b) => String(b.text)).join('\n');
+  typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter((b) => b?.type === 'text').map((b) => String(b.text)).join('\n');
+
+const isBlock = (b: unknown): b is ContentBlock => !!b && typeof b === 'object';
 
 /** Every turn, answered or not, unfinished. */
 function allTurns(entries: Entry[]): Turn[] {
@@ -181,7 +186,7 @@ function emptyTurn(turnId: string, prompt: string, at: string): Turn {
 
 /** Claude Code writes one entry per content block; blocks of one API message become one assistant.message. */
 function addAssistant(turn: Turn, entry: Entry, at: string, previous: { id: string; event: DatedEvent & { type: 'assistant.message' } } | null) {
-  const blocks = Array.isArray(entry.message?.content) ? entry.message.content : [];
+  const blocks = (Array.isArray(entry.message?.content) ? entry.message.content : []).filter(isBlock);
   const id = entry.message?.id ?? randomUUID();
   let current = previous?.id === id ? previous : null;
   if (!current) {
@@ -205,7 +210,7 @@ function addAssistant(turn: Turn, entry: Entry, at: string, previous: { id: stri
 }
 
 function addToolResults(turn: Turn, entry: Entry, at: string) {
-  const blocks = Array.isArray(entry.message?.content) ? entry.message.content : [];
+  const blocks = (Array.isArray(entry.message?.content) ? entry.message.content : []).filter(isBlock);
   for (const block of blocks) {
     if (block.type !== 'tool_result') continue;
     turn.pendingTools.delete(String(block.tool_use_id));

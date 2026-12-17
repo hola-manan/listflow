@@ -4,9 +4,11 @@
  * what keeping up has seen lives in `claude-code-sync`. Chat files are read one at a time (they can be tens of MB
  * each), so the app stays responsive.
  */
+import path from 'node:path';
 import type { Engine, PermissionMode, QueuedSort, SortOutcome } from '../core/index.js';
 import type { ImportedChat } from './claude-code-transcript.js';
 import { addChat, findTranscripts, isInside, knownSessions, readChatFile, readSyncState, saveSyncState } from './claude-code-files.js';
+import { createSyncLock } from './sync-lock.js';
 import { createClaudeCodeSync, SYNC_TIMINGS, type SyncTimings } from './claude-code-sync.js';
 
 export { readTranscript, readTranscriptSoFar, promptOf } from './claude-code-transcript.js';
@@ -57,6 +59,7 @@ export function createClaudeCodeImport(o: ClaudeCodeImportOptions) {
   const state = () => store.readState<ImportState | null>(STATE, null);
   let progress: ImportProgress = { sorted: 0, failed: 0, skipped: 0, total: 0 };
   let isRunning = false;
+  const importLock = createSyncLock(path.join(store.dataDir, 'claude-code-import.lock'), 30 * 60_000);
   let isDisposed = false;
   /** Chats still to queue while sorting everything, and how many are queued now. */
   let chatsToSort: ChatToSort[] = [];
@@ -146,8 +149,11 @@ export function createClaudeCodeImport(o: ClaudeCodeImportOptions) {
     async run({ isSortingAll }: { isSortingAll: boolean }) {
       if (isRunning) throw new Error('Claude Code chats are being imported already.');
       if (state()) throw new Error('Claude Code chats were already imported (or declined) for this user.');
+      // Another VS Code window on the same data folder may be importing: two would add every chat twice.
+      if (!importLock.take()) throw new Error('Claude Code chats are being imported already (in another window).');
       isRunning = true;
       try {
+        if (state()) throw new Error('Claude Code chats were already imported (or declined) for this user.');
         const imported: ChatToSort[] = [];
         for await (const c of chatsToImport()) {
           // Weft restarted its engine mid-import: what's in stays, and the question comes back for the rest.
@@ -168,6 +174,7 @@ export function createClaudeCodeImport(o: ClaudeCodeImportOptions) {
         return { imported: chatIds.length };
       } finally {
         isRunning = false;
+        importLock.release();
       }
     },
 

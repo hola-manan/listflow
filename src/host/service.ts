@@ -109,6 +109,7 @@ export class WeftService {
   private engine!: Engine;
   private claudeCodeImport?: ClaudeCodeImport;
   private gitClone: AbortController | null = null;
+  private gitDone: Promise<unknown> | null = null;
   private readonly running = new Set<string>();
   /** Chats whose view closed while they still had work: closed once they're done (closeBackgroundChatIfDone). */
   private readonly backgroundChats = new Set<string>();
@@ -136,7 +137,10 @@ export class WeftService {
   private readSettings(): Settings { try { return JSON.parse(fs.readFileSync(this.settingsFile, 'utf8')); } catch { return {}; } }
   private writeSettings(s: Settings) {
     fs.mkdirSync(path.dirname(this.settingsFile), { recursive: true });
-    fs.writeFileSync(this.settingsFile, JSON.stringify(s, null, 2));
+    // Renamed into place, so a crash mid-save can't leave a truncated file (which reads as no settings).
+    const tmp = `${this.settingsFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+    fs.renameSync(tmp, this.settingsFile);
   }
   /** The capture proxy carries recording, processed history and the cache TTL; it runs while any of them is on. */
   private needsProxy = (s: Settings) => (s.captureTraffic ?? true) || (s.processedHistory ?? true) || (s.cacheOneHour ?? true);
@@ -236,7 +240,15 @@ export class WeftService {
     try { await this.engine?.stop(); } finally { this.isEngineStopping = false; }
   }
 
-  private async startEngine() {
+  /** One start at a time: two overlapping restarts would each make an engine, and the first would never be stopped. */
+  private startChain: Promise<void> = Promise.resolve();
+  private startEngine(): Promise<void> {
+    const run = this.startChain.catch(() => undefined).then(() => this.runStartEngine());
+    this.startChain = run;
+    return run;
+  }
+
+  private async runStartEngine() {
     this.claudeCodeImport?.dispose();
     await this.stopEngine();
     const s = this.readSettings();
@@ -459,7 +471,7 @@ export class WeftService {
 
   private isSavedImage(file: string) {
     const inside = path.relative(this.imagesDir, path.resolve(file));
-    return !!inside && !inside.startsWith('..') && !path.isAbsolute(inside) && !!imageMediaType(file);
+    return !!inside && ws.staysInside(inside) && !!imageMediaType(file);
   }
 
   /** Saves an image pasted into a message (base64 `data`), to attach by the path returned. */
@@ -492,30 +504,33 @@ export class WeftService {
   private projectFile(rel: string): string {
     const proj = this.project();
     if (!proj) throw new Error('No folder connected');
-    const abs = path.resolve(proj.path, rel);
-    const inside = path.relative(path.resolve(proj.path), abs);
-    if (inside.startsWith('..') || path.isAbsolute(inside)) throw new Error('File is outside the connected folder');
-    if (!fs.existsSync(abs)) throw new Error(`${rel} no longer exists`);
-    if (!fs.statSync(abs).isFile()) throw new Error(`${rel} is not a file`);
-    return abs;
+    if (!fs.existsSync(path.resolve(proj.path, rel))) throw new Error(`${rel} no longer exists`);
+    return ws.insideFile(proj.path, rel);
   }
 
   private async connectGit(opts: { provider: ws.GitProvider; input: string; branch?: string; access?: Access }) {
+    // A clone being cancelled removes its folder when it ends: wait, or it would remove the new clone's.
     this.gitClone?.abort();
+    await this.gitDone?.catch(() => undefined);
     const ctrl = (this.gitClone = new AbortController());
     const url = ws.repoUrl(opts.provider, opts.input);
-    try {
-      const r = await ws.cloneRepo({ url, branch: opts.branch || undefined, signal: ctrl.signal, onProgress: (line) => this.p.emit('claude:gitProgress', line) });
-      if (ctrl.signal.aborted) throw new Error('Cancelled');
-      const name = path.basename(r.path);
-      const proj: Project = { path: r.path, name, source: 'git', ignore: ws.DEFAULT_IGNORE, access: opts.access ?? this.p.defaultAccess(), git: { url, provider: opts.provider, branch: r.branch } };
-      this.setProject(proj);
-      const label = opts.input.includes('/') && !opts.input.includes(':') ? opts.input.replace(/^https?:\/\/[^/]+\//, '').replace(/\.git$/, '') : name;
-      const recent = [{ url, provider: opts.provider, branch: r.branch, name: label }, ...this.recentRepos().filter((x) => !ws.sameRepo(x.url, url))].slice(0, 8);
-      this.engine.getStore().writeState('recent-repos', recent);
-      return { ...proj, warning: r.warning ?? null };
-    } finally {
+    const done = (this.gitDone = this.cloneAndConnect(url, opts, ctrl));
+    try { return await done; }
+    finally {
       if (this.gitClone === ctrl) this.gitClone = null;
+      if (this.gitDone === done) this.gitDone = null;
     }
+  }
+
+  private async cloneAndConnect(url: string, opts: { provider: ws.GitProvider; input: string; branch?: string; access?: Access }, ctrl: AbortController) {
+    const r = await ws.cloneRepo({ url, branch: opts.branch || undefined, signal: ctrl.signal, onProgress: (line) => this.p.emit('claude:gitProgress', line) });
+    if (ctrl.signal.aborted) throw new Error('Cancelled');
+    const name = path.basename(r.path);
+    const proj: Project = { path: r.path, name, source: 'git', ignore: ws.DEFAULT_IGNORE, access: opts.access ?? this.p.defaultAccess(), git: { url, provider: opts.provider, branch: r.branch } };
+    this.setProject(proj);
+    const label = opts.input.includes('/') && !opts.input.includes(':') ? opts.input.replace(/^https?:\/\/[^/]+\//, '').replace(/\.git$/, '') : name;
+    const recent = [{ url, provider: opts.provider, branch: r.branch, name: label }, ...this.recentRepos().filter((x) => !ws.sameRepo(x.url, url))].slice(0, 8);
+    this.engine.getStore().writeState('recent-repos', recent);
+    return { ...proj, warning: r.warning ?? null };
   }
 }
