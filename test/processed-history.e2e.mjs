@@ -112,19 +112,29 @@ check('every processed call is recorded with what it saved', () => {
 });
 check('the next turn’s prefix extends this one’s, so the cached history is reused', () => {
   const p2 = main2[0].messages.length - 1;
-  assert.deepEqual(strip(main3[0].messages.slice(0, p2)), strip(main2[0].messages.slice(0, p2)));
+  assert.equal(JSON.stringify(strip(main3[0].messages.slice(0, p2))), JSON.stringify(strip(main2[0].messages.slice(0, p2))), 'byte for byte, markers aside');
 });
-check('cache markers: one after the processed history, at most 4, all for an hour', () => {
-  for (const b of [...main2, ...main3]) {
-    const all = markers(b);
-    assert(all.length <= 4, `${all.length} markers`);
-    assert(all.every((c) => c.ttl === '1h'), JSON.stringify(all));
-  }
+check('cache markers: system prompt and processed history for an hour, the running turn for 5 minutes, at most 4', () => {
+  // Which message index starts the turn's own messages in a call (the first call ends with the opening message).
   for (const calls of [main2, main3]) {
     const opening = calls[0].messages.length - 1;
-    for (const b of calls) assert.deepEqual(b.messages[opening - 1].content.at(-1).cache_control, { type: 'ephemeral', ttl: '1h' });
+    for (const b of calls) {
+      const all = markers(b);
+      assert(all.length <= 4, `${all.length} markers`);
+      assert.deepEqual(b.messages[opening - 1].content.at(-1).cache_control, { type: 'ephemeral', ttl: '1h' });
+      const systemTtls = (Array.isArray(b.system) ? b.system : []).filter((x) => x.cache_control).map((x) => x.cache_control.ttl);
+      assert(systemTtls.length >= 1 && systemTtls.every((t) => t === '1h'), JSON.stringify(systemTtls));
+      const turnMarkers = b.messages.slice(opening).flatMap((m) => blocks(m)).filter((x) => x.cache_control).map((x) => x.cache_control);
+      assert(turnMarkers.length >= 1, 'the turn has a marker of its own');
+      assert(turnMarkers.every((c) => c.ttl === undefined), JSON.stringify(turnMarkers));
+      assert(blocks(b.messages.at(-1)).some((x) => x.cache_control), 'the 5-minute marker is on the newest message');
+    }
   }
-  for (const b of main1) assert(markers(b).every((c) => c.ttl === '1h'), 'the first turn gets 1-hour markers too');
+  for (const b of main1) {
+    const systemTtls = (Array.isArray(b.system) ? b.system : []).filter((x) => x.cache_control).map((x) => x.cache_control.ttl);
+    assert(systemTtls.length >= 1 && systemTtls.every((t) => t === '1h'), 'the first turn’s system prompt is cached for an hour');
+    assert(b.messages.flatMap((m) => blocks(m)).filter((x) => x.cache_control).every((x) => x.cache_control.ttl === undefined), 'the first turn’s own messages: 5 minutes');
+  }
 });
 check('calls that aren’t the main agent’s are not rewritten', () => {
   for (const b of [...t1.requests, ...t2.requests, ...t3.requests].filter((x) => !isMain(x))) assert(!JSON.stringify(b).includes(HISTORY_NOTE));
@@ -136,6 +146,10 @@ engine = engineFor(dataDir);
 await engine.start();
 const t4 = await turn(engine, dataDir, chat.chatId, 'Write notes fourth');
 const main4 = t4.requests.filter(isMain);
+check('after a restart, the earlier turns go out byte for byte as before, so turn 3’s cached history is read', () => {
+  const p3 = main3[0].messages.length - 1;
+  assert.equal(JSON.stringify(strip(main4[0].messages.slice(0, p3))), JSON.stringify(strip(main3[0].messages.slice(0, p3))));
+});
 check('after a restart the resumed chat still sends processed history', () => {
   assert.equal(t4.end.history?.mode, 'processed');
   assert.equal(t4.end.history?.entries, 3);
@@ -147,7 +161,8 @@ check('after a restart the resumed chat still sends processed history', () => {
 // The switches: processed history off sends the raw history; 5 minutes leaves Claude Code's markers alone.
 settings.processedHistory = false;
 const t5 = await turn(engine, dataDir, chat.chatId, 'Write notes fifth');
-check('with processed history off, the turn sends Claude Code’s full history', () => {
+check('with processed history off, the turn sends Claude Code’s full history, every marker for an hour', () => {
+  for (const b of t5.requests.filter(isMain)) assert(markers(b).every((c) => c.ttl === '1h'), JSON.stringify(markers(b)));
   assert.equal(t5.end.history?.mode, 'raw');
   assert.match(t5.end.history?.reason ?? '', /off/);
   const m = t5.requests.filter(isMain)[0].messages;

@@ -284,10 +284,30 @@ prompt, reply, tool call and tool result. Weft sends what matters instead.
   valid, since they are tied to everything before them.
 - **Cache:** a cache marker goes after the processed history, so the next
   call (and the next turn, whose history only grows at the end) reads it from
-  cache. Every marker asks for 1 hour (`ttl: "1h"`); at most 4 markers in all.
+  cache. The system prompt, the tools and the processed history ask for 1 hour
+  (`ttl: "1h"`). The turn's own messages keep the default 5 minutes: the next
+  turn sends this turn as its short entry, so its raw messages are never read
+  again once it ends, and within the turn most calls read the one before it
+  within seconds. A pause of more than 5 minutes inside a turn (a long
+  subagent or command, a permission prompt left open) lets the turn's entry
+  expire, so the next call writes the turn's messages again (1.25x) instead of
+  reading them (0.1x). If Claude Code's request has no marker in the turn's
+  own messages, one goes on the newest block that can take one, so the
+  5-minute entry follows the turn through its tool calls. At most 4 markers in all, 1-hour ones first.
   Writing a 1-hour entry costs 2x the input price (5 minutes: 1.25x); reading
-  it costs 0.1x either way. Turn **Keep Claude's cache for an hour** off to go
-  back to 5 minutes, where Claude Code's own markers are left as they are.
+  costs 0.1x of the input price on most models either way. So each turn pays
+  2x once, for its new entry, and 1.25x for its own work:
+
+  | Next turn | Written at 1 hour | Written at 5 minutes |
+  | --- | --- | --- |
+  | System prompt, earlier entries | nothing (read) | |
+  | The entry for the turn just finished | yes | |
+  | The new turn's own messages | | yes |
+
+  With processed history off (or on Side Ask), the next turn sends this turn
+  as it is, so every marker asks for 1 hour, as before. Turn **Keep Claude's
+  cache for an hour** off to go back to 5 minutes, where Claude Code's own
+  markers are left as they are.
 - **Falls back to the raw history** when an earlier turn's entry isn't
   ready yet (its distillation didn't finish within 5 minutes, or was stopped), when processed history is off, on a chat's first turn, and on
   Side Ask. `turn.end` says which (`history.mode`, `history.reason`).
