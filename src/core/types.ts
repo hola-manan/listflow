@@ -260,6 +260,9 @@ export type ChatStatus = 'idle' | 'waiting' | 'running';
 /** A chat's title until its first message names it; a chat still titled this and never sent is unused. */
 export const NEW_CHAT_TITLE = 'New chat';
 
+/** What a turn the agent started itself says in place of a prompt (transcripts, history, the sorter). */
+export const AGENT_TURN_TEXT = '(No message from the user: the agent carried on by itself, for example after a background task it started finished.)';
+
 /** A message sent while the chat was busy; it goes out when the running turn ends. */
 export interface QueuedMessage { queuedId: string; text: string; attachments: string[]; at: string }
 

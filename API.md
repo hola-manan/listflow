@@ -75,6 +75,7 @@ Every event has `type, seq, at, chatId, sessionId`.
 | `error` | `message, where` (`claude-stderr` lines are noisy; the UI logs them to the console; `queue`: the queued messages couldn't go out, and stay queued) |
 | `git.progress` | `line` (no chatId) |
 | `chat.synced` | `turnIds` (not saved): turns the chat had in Claude Code since were added at the end of its events, after the import. Redraw the chat if it's open (calling `openChat` again, which also queues the new replies for sorting). A chat found in Claude Code for the first time arrives as `chat.updated` |
+| `import.done` | `imported` (no chatId): `importClaudeCodeChats` brought that many chats in, without a `chat.updated` for each. Read the chat list again |
 | `import.progress` | `sorted, failed, skipped, total` (no chatId): imported replies sorted so far, while sorting every imported reply. `skipped`: not tried because sorting was turned off meanwhile (picked up at a later start) |
 | `enterprise.status` | `status`, the same shape as `getAppState().enterprise` (no chatId) |
 

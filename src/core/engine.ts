@@ -19,7 +19,7 @@ import {
 } from './processed-history.js';
 import type { Processor, ProcessorContext, TurnSummary } from './processor.js';
 import {
-  addUsage, emptyUsage, NEW_CHAT_TITLE,
+  addUsage, emptyUsage, NEW_CHAT_TITLE, AGENT_TURN_TEXT,
   type AgentEvent, type AgentSwitchReason, type ApiExchange, type CacheTtl, type ChatInfo, type ChatStatus, type FailoverState, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
   type NewChatOptions, type NewEvent, type PermissionDecision, type PermissionMode, type PermissionResponse, type QueuedMessage, type StructuredReply, type TokenUsage,
 } from './types.js';
@@ -118,8 +118,6 @@ const SORT_STOP_WAIT_MS = 5_000;
 const AGENT_LIMITS_STATE = 'agent-limits';
 const DEFAULT_CACHE_TTL: CacheTtl = '1h';
 const LIMIT_WHY = 'hit its limit';
-/** What a turn the agent started itself says in place of a prompt (transcripts, history, the sorter). */
-const AGENT_TURN_TEXT = '(No message from the user: the agent carried on by itself, for example after a background task it started finished.)';
 const BUSY = 'This chat is still replying. Stop it or wait.';
 
 /**
@@ -212,13 +210,14 @@ export class Engine {
   /**
    * Saves a chat that happened elsewhere (a Claude Code chat: src/import/), with its events at their
    * original times. Processors don't see them; the chat resumes its session on the next send.
+   * `isAnnounced: false` keeps it off the screen until the chat list is read again (the one-time import of many chats).
    */
-  addImportedChat(chat: Omit<ChatInfo, 'chatId' | 'kind' | 'agent'>, events: Array<NewEvent & { at: string }>): ChatInfo {
+  addImportedChat(chat: Omit<ChatInfo, 'chatId' | 'kind' | 'agent'>, events: Array<NewEvent & { at: string }>, { isAnnounced = true } = {}): ChatInfo {
     const info: ChatInfo = { ...chat, chatId: randomUUID(), kind: 'chat', agent: this.adapters[0].id };
     // Events before the index entry: a chat cut off by a crash isn't listed (and its session is offered again).
     this.store.appendEvents(info.chatId, events.map(({ at, ...e }) => ({ ...e, seq: ++this.seq, at, chatId: info.chatId, sessionId: info.sessionId ?? null }) as CoreEvent));
     this.store.saveChat(info);
-    this.broadcast(info, { type: 'chat.updated', chat: { ...info } });
+    if (isAnnounced) this.broadcast(info, { type: 'chat.updated', chat: { ...info } });
     return info;
   }
 
@@ -232,14 +231,11 @@ export class Engine {
     const rt = this.chats.get(chatId);
     const info = rt?.info ?? this.store.getChat(chatId);
     if (!info) return false;
-    if (rt && (this.statusOf(rt) !== 'idle' || rt.pending.size || (rt.starting && !rt.session))) return false;
+    if (rt && (this.statusOf(rt) !== 'idle' || this.hasWorkUnderWay(chatId) || rt.pending.size || (rt.starting && !rt.session))) return false;
     if (!events.length) return true;
     if (rt?.session) {
       rt.session.close();
-      rt.session = null;
-      rt.sessionToken = null;
-      rt.starting = null;
-      rt.costOffset = rt.sessionCost;
+      this.dropSession(rt);
     }
     const stored = events.map(({ at, ...e }) => ({ ...e, seq: ++this.seq, at, chatId, sessionId: info.sessionId ?? null }) as CoreEvent);
     this.store.appendEvents(chatId, stored);
@@ -704,13 +700,8 @@ export class Engine {
     delete history[to];
     for (const id of [...rt.pending.keys()]) this.respondPermission(rt.info.chatId, id, 'deny', 'auto');
     rt.session?.close();
-    void rt.proxy?.close();
-    rt.session = null;
     // Events the closed session still sends never start a turn (see isOwnWork).
-    rt.sessionToken = null;
-    rt.proxy = null;
-    rt.starting = null;
-    rt.costOffset = rt.sessionCost;
+    this.dropSession(rt);
     const permissionMode = this.settings.permissionModeFor?.(to, requested) ?? requested;
     const handoffFrom = back?.seenEvents ?? 0;
     rt.info = {
@@ -781,6 +772,12 @@ export class Engine {
    * the next message starts the agent again, resuming the same session.
    */
   private onSessionDied(rt: ChatRuntime, message: string) {
+    this.dropSession(rt);
+    if (rt.turn) this.onAgentEvent(rt, { type: 'turn.end', ok: false, resultText: message, usage: null, cumulativeCostUsd: null, durationMs: 0, numTurns: 0, raw: null });
+  }
+
+  /** Forgets the chat's agent process (gone, or closed by the caller): the next message starts one, resuming the session. */
+  private dropSession(rt: ChatRuntime) {
     void rt.proxy?.close();
     rt.session = null;
     rt.sessionToken = null;
@@ -788,7 +785,6 @@ export class Engine {
     rt.starting = null;
     // A new process counts its cost from zero.
     rt.costOffset = rt.sessionCost;
-    if (rt.turn) this.onAgentEvent(rt, { type: 'turn.end', ok: false, resultText: message, usage: null, cumulativeCostUsd: null, durationMs: 0, numTurns: 0, raw: null });
   }
 
   /**

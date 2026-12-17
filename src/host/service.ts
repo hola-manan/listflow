@@ -372,7 +372,12 @@ export class WeftService {
       getExchanges: (chatId: string) => e().getStore().readExchanges(chatId),
 
       getImportOffer: async () => ({ ...(await this.claudeCodeImport!.offer()), canSort: this.canSort(), progress: this.claudeCodeImport!.progress() }),
-      importClaudeCodeChats: (opts: { isSortingAll?: unknown }) => this.claudeCodeImport!.run({ isSortingAll: opts?.isSortingAll === true }),
+      importClaudeCodeChats: async (opts: { isSortingAll?: unknown }) => {
+        const result = await this.claudeCodeImport!.run({ isSortingAll: opts?.isSortingAll === true });
+        // The chats came in without a word each (there can be hundreds): lists of chats are read again once.
+        this.p.emit('claude:event', { type: 'import.done', imported: result.imported });
+        return result;
+      },
       declineImport: () => this.claudeCodeImport!.decline(),
 
       enterpriseSignIn: async () => {

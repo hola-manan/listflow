@@ -137,6 +137,7 @@ function handleEvent(ev) {
   if (ev.type === 'host.toggleSideAsk') return setLayout({ right: !S.layout.right });
   if (ev.type === 'host.chatDeleted') return forgetChat(ev.chatId);
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
+  if (ev.type === 'import.done') return; // importChats reads everything again itself
   if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
   // Turns the chat had in Claude Code since (terminal or editor): an open chat is redrawn with them.
@@ -156,6 +157,7 @@ function handleEvent(ev) {
   const parent = S.sideOf[ev.chatId];
   const c = parent ? S.side[parent] : S.chats[ev.chatId];
   if (c) reduce(c, ev);
+  if (!parent) reloadIfDue(ev.chatId);
   update();
 }
 
@@ -237,11 +239,21 @@ export async function openChat(chatId) {
 async function reloadChat(chatId) {
   try {
     const c = await loadChat(chatId);
-    // Closed meanwhile, or it started working here: the live events keep it right.
-    if (!S.chats[chatId] || S.chats[chatId].status !== 'idle') return;
+    const current = S.chats[chatId];
+    if (!current) return; // closed meanwhile
+    // Working here now (a message on its way counts): redrawn once it's done, so the live events aren't lost.
+    if (current.status !== 'idle' || current.pending) { current.needsReload = true; return; }
     S.chats[chatId] = c;
     update();
   } catch (e) { console.warn('Could not redraw chat', chatId, e); }
+}
+
+/** Turns from Claude Code came while the chat was working here: it's redrawn with them once it's free. */
+function reloadIfDue(chatId) {
+  const c = S.chats[chatId];
+  if (!c?.needsReload || c.status !== 'idle' || c.pending) return;
+  c.needsReload = false;
+  void reloadChat(chatId);
 }
 
 /** A chat's state from its stored events; opening it queues its unsorted replies for sorting. */
@@ -345,6 +357,7 @@ export async function send() {
   } finally {
     if (c) c.isStoppingWait = false;
     if (c?.pending === text) c.pending = null;
+    reloadIfDue(chatId);
     update();
   }
 }
