@@ -14,6 +14,7 @@ these methods (all return promises) and listens for events. In a plain browser
 | `enterpriseSignIn()` | Device-flow sign-in to the organization: opens the browser and resolves once approved there (the code arrives in `enterprise.status`). Rejects with `aborted` after `enterpriseCancelSignIn()` |
 | `enterpriseCancelSignIn()`, `enterpriseSignOut()` | |
 | `devRestart()` | Development only (`isDev`): runs `npm run build`, then closes the window (the usual shutdown) and reopens the app. Rejects with the end of the build output if the build fails, leaving the app running |
+| `viewingChat(chatId \| null)` | Desktop app only: the screen says which chat its active tab shows (`null`: a file or no tab). A notification about that chat isn't shown while the window is in front. Notifications follow `notifications` in `settings.json` (default on; `saveSettings({ notifications })` and `getAppState().settings.notifications`, read for every event): a main chat notifies when it asks for a permission, a question or a plan approval, when its work ends (queue sent, no retry pending), and when it fails (a failed turn, a queued message or an agent switch that couldn't go out). Not for Side Ask, a turn you stopped, or turns cut off by a restart. See `src/host/notifications.ts` |
 
 **Project**
 | Method | |
@@ -75,6 +76,7 @@ Every event has `type, seq, at, chatId, sessionId`.
 | `git.progress` | `line` (no chatId) |
 | `import.progress` | `sorted, failed, skipped, total` (no chatId): imported replies sorted so far, while sorting every imported reply. `skipped`: not tried because sorting was turned off meanwhile (picked up at a later start) |
 | `enterprise.status` | `status`, the same shape as `getAppState().enterprise` (no chatId) |
+| `host.openChat` | `chatId`. Desktop app: a notification about this chat was clicked; the screen opens it (or brings its tab forward) |
 
 `ChatInfo` also has `agentHistory?: { [agent]: { sessionId?, model?, permissionMode?, seenEvents } }` (where each other agent left off), `handoffFrom?` (events from here go to the agent with the next prompt) and `failover?: { from, at, message, resetsAt? }` (the chat moved because `from` hit its limit).
 

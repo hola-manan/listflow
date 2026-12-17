@@ -14,6 +14,7 @@ import { installedPreference, keepUninstalledPicks, sorterPreference, sortersByC
 import { adapters, antigravityAdapter } from '../adapters/index.js';
 import * as ws from '../workspace/index.js';
 import { createClaudeCodeImport, type ClaudeCodeImport } from '../import/index.js';
+import { ChatNotifier, type ChatNotice } from './notifications.js';
 
 export type Access = 'read' | 'ask' | 'edit' | 'full';
 const ACCESS_TO_MODE: Record<Access, PermissionMode> = { read: 'plan', ask: 'default', edit: 'acceptEdits', full: 'bypassPermissions' };
@@ -58,6 +59,11 @@ export interface HostPlatform {
   enterprise?: EnterprisePort | null;
   /** Sends an event to the screen. `channel` is 'claude:event' or 'claude:gitProgress'. */
   emit(channel: string, payload: unknown): void;
+  /**
+   * Tells the user a chat needs them, finished or failed (src/host/notifications.ts), unless they're already looking
+   * at that chat. Clicking it brings the chat up. Left out: the host shows no notifications.
+   */
+  notify?(notice: ChatNotice): void;
 }
 
 interface Project {
@@ -81,6 +87,8 @@ interface Settings {
   cacheOneHour?: boolean;
   /** Which agent sorts replies, and with which model per agent. Default: each chat's own agent on its cheap model. */
   sortWith?: SorterPreference;
+  /** Notify when a chat needs you, finishes or fails, while you're looking elsewhere. Default: on. */
+  notifications?: boolean;
 }
 
 type Handler = (...args: any[]) => unknown;
@@ -96,10 +104,21 @@ export class WeftService {
   private readonly backgroundChats = new Set<string>();
   private apiKey: string | undefined;
   private readonly settingsFile: string;
+  private readonly notifier: ChatNotifier;
+  /** The chat the screen shows (the desktop app, which shows one window of tabs); null when none. */
+  private viewed: string | null = null;
 
   constructor(private readonly p: HostPlatform) {
     this.settingsFile = path.join(p.dataRoot, 'settings.json');
+    this.notifier = new ChatNotifier({
+      isEnabled: () => !!p.notify && (this.readSettings().notifications ?? true),
+      chatOf: (chatId) => this.engine?.getStore().getChat(chatId),
+      notify: (notice) => p.notify?.(notice),
+    });
   }
+
+  /** The chat the desktop app's window shows, as its screen last said (`viewingChat`). */
+  viewedChat(): string | null { return this.viewed; }
 
   // ── settings ──
   private readSettings(): Settings { try { return JSON.parse(fs.readFileSync(this.settingsFile, 'utf8')); } catch { return {}; } }
@@ -195,12 +214,18 @@ export class WeftService {
 
   async stop() {
     this.claudeCodeImport?.dispose();
-    await this.engine?.stop();
+    await this.stopEngine();
+  }
+
+  private isStopping = false;
+  private async stopEngine() {
+    this.isStopping = true;
+    try { await this.engine?.stop(); } finally { this.isStopping = false; }
   }
 
   private async startEngine() {
     this.claudeCodeImport?.dispose();
-    await this.engine?.stop();
+    await this.stopEngine();
     const s = this.readSettings();
     const ent = this.p.enterprise ?? null;
     /** With the layer on, every agent session is policy-checked and recorded. */
@@ -244,10 +269,13 @@ export class WeftService {
       adapters.map(guarded),
     );
     this.running.clear();
+    const engine = this.engine;
     this.engine.on('*', (ev) => {
       if (ev.type === 'status') { if (ev.state === 'running' || ev.state === 'waiting') this.running.add(ev.chatId); else this.running.delete(ev.chatId); }
       this.p.emit('claude:event', ev);
       this.closeBackgroundChatIfDone(ev);
+      // Turns cut off by a restart (Settings) or by quitting end as failed: that's not news, so a stopped engine is quiet.
+      if (engine === this.engine && !this.isStopping) this.notifier.onEvent(ev);
     });
     await this.engine.start();
     const mode = ACCESS_TO_MODE[this.p.defaultAccess()];
@@ -276,6 +304,7 @@ export class WeftService {
             autoSwitchToAgy: s.autoSwitchToAgy ?? true, switchBackToClaude: s.switchBackToClaude ?? true,
             processedHistory: s.processedHistory ?? true, cacheOneHour: s.cacheOneHour ?? true,
             historyMinImportance: historyCutoffs(s.historyMinImportance),
+            notifications: s.notifications ?? true,
             sortWith: installedPreference(adapters, sorterPreference(s.sortWith)),
           },
           sorters: sortersByChatAgent(adapters, sorterPreference(s.sortWith)),
@@ -298,6 +327,8 @@ export class WeftService {
         for (const k of ['userName', 'captureTraffic', 'autoSwitchToAgy', 'switchBackToClaude', 'processedHistory', 'cacheOneHour'] as const) {
           if (rest[k] !== undefined) (next as Record<string, unknown>)[k] = rest[k];
         }
+        // Read for every event: no restart needed.
+        if (rest.notifications !== undefined) next.notifications = rest.notifications === true;
         // Read at each turn's start: no restart needed.
         if (rest.historyMinImportance !== undefined) next.historyMinImportance = historyCutoffs(rest.historyMinImportance);
         // Read for every sort: no restart needed.
@@ -321,6 +352,8 @@ export class WeftService {
         return proj;
       },
       disconnectProject: () => this.setProject(null),
+      /** The desktop app's screen says which chat it shows, so a notification about it isn't sent while it's in view. */
+      viewingChat: (chatId: unknown) => { this.viewed = typeof chatId === 'string' ? chatId : null; },
       listBranches: (provider: ws.GitProvider, input: string) => ws.listBranches(ws.repoUrl(provider, input)),
       connectGit: (opts: { provider: ws.GitProvider; input: string; branch?: string; access?: Access }) => this.connectGit(opts),
       cancelGit: () => { this.gitClone?.abort(); },
@@ -347,7 +380,7 @@ export class WeftService {
       cancelQueued: (chatId: string, queuedId: string) => e().cancelQueued(chatId, queuedId),
       sideAsk: (chatId: string, text: string) => e().sideAsk(chatId, text),
       resetSideAsk: (chatId: string) => e().resetSideAsk(chatId),
-      interrupt: (chatId: string) => e().interrupt(chatId),
+      interrupt: (chatId: string) => { this.notifier.userStopped(chatId); return e().interrupt(chatId); },
       respondPermission: (chatId: string, requestId: string, decision: unknown, extra?: unknown) =>
         e().respondPermission(chatId, requestId, permissionInput(decision, extra)),
       setPermissionMode: (chatId: string, m: PermissionMode) => { this.refuseChange(chatId, { permissionMode: m }); return e().setPermissionMode(chatId, m); },

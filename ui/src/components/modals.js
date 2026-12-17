@@ -1,5 +1,5 @@
 // Connect folder, Connect Git and Settings dialogs, and the Modal they (and the Keyboard shortcuts dialog) share.
-import { html, Icon, cx, useState, useEffect, useLayoutEffect, useRef, fmtSize, fileIcon } from '../lib.js';
+import { html, Icon, cx, useState, useEffect, useLayoutEffect, useRef, fmtSize, fileIcon, IDE } from '../lib.js';
 import { S, update, refreshApp, resortOpenChats, toast, activeChat, newChat } from '../state.js';
 import { ShortcutsModal } from './shortcuts-modal.js';
 import { CATEGORIES, MIN_IMPORTANCE, MAX_IMPORTANCE } from '../categories.js';
@@ -212,6 +212,7 @@ function SettingsModal() {
   const [switchBack, setSwitchBack] = useState(s.switchBackToClaude ?? true);
   const [processed, setProcessed] = useState(s.processedHistory ?? true);
   const [oneHour, setOneHour] = useState(s.cacheOneHour ?? true);
+  const [notify, setNotify] = useState(s.notifications ?? true);
   // The app fills in every category Claude can get, with its default (the rule lives in the core: processed-history.ts).
   const [historyMin, setHistoryMin] = useState(() => ({ ...s.historyMinImportance }));
   const hasAgy = S.app.agents.some((a) => a.id === 'antigravity');
@@ -226,6 +227,7 @@ function SettingsModal() {
         userName: name, ...(key ? { apiKey: key } : {}), ...(capture !== s.captureTraffic ? { captureTraffic: capture } : {}),
         autoSwitchToAgy: autoSwitch, switchBackToClaude: switchBack, processedHistory: processed, cacheOneHour: oneHour,
         historyMinImportance: historyMin,
+        notifications: notify,
         sortWith: { ...(sortAgent ? { agent: sortAgent } : {}), models: Object.fromEntries(Object.entries(sortModels).filter(([, m]) => m)) },
       });
       await refreshApp(); close();
@@ -237,7 +239,7 @@ function SettingsModal() {
   };
   const removeKey = async () => { await window.claude.saveSettings({ apiKey: '' }); await refreshApp(); await resortOpenChats(); };
   return html`
-  <${Modal} icon="tune" title="Settings" sub="Sign-in, history, sorting, traffic recording and agent switching"
+  <${Modal} icon="tune" title="Settings" sub="Sign-in, history, sorting, traffic recording, agent switching and notifications"
     footer=${html`<${Cancel} /><${Primary} icon="check" label="Save" onClick=${save} busy=${busy} />`}>
     <${Field} label="Your name"><input type="text" value=${name} onInput=${(e) => setName(e.currentTarget.value)} placeholder="Shown on the user card" class=${inputCls.replace('font-mono text-mono-md', 'font-body text-body-md')} /><//>
     <${Field} label="Anthropic API key">
@@ -275,6 +277,9 @@ function SettingsModal() {
       sub=${hasAgy ? 'The chat moves to Antigravity with what was said so far, and your request runs again there. Antigravity is Google’s, so the chat goes to Google.' : 'Needs Antigravity’s agy command, which isn’t installed.'} />
     <${Check} checked=${switchBack} disabled=${!autoSwitch} onChange=${setSwitchBack} title="Go back to Claude when its limit resets"
       sub="On your first message after the reset time. Without a reset time, pick Claude in the agent menu." />
+    <${Check} checked=${notify} onChange=${setNotify} title="Notify me about chats"
+      sub=${IDE ? 'When a chat needs your answer, finishes or fails while its tab isn’t in front, the editor shows a notification. Open chat brings the chat up.'
+        : 'When a chat needs your answer, finishes or fails while you’re in another tab or app, your system shows a notification. Click it to go to the chat.'} />
     ${S.app.enterprise && html`<${OrganizationSection} ent=${S.app.enterprise} />`}
   <//>`;
 }
