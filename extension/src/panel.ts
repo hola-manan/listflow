@@ -18,6 +18,9 @@ export interface PanelDeps {
 /** What the editor keeps for a tab across a reload (the webview's `setState`). */
 interface SavedState { chatId?: string }
 
+/** What the buttons at the top of a chat ask the editor to do (shim.js `hostAction`), and the command for each. */
+const HOST_ACTIONS: Record<string, string> = { newChat: 'weft.newChat', history: 'weft.showHistory' };
+
 const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 export class WeftPanel {
@@ -80,6 +83,9 @@ export class WeftPanel {
     }
     return new WeftPanel(panel, deps, state?.chatId);
   }
+
+  /** The chat this tab shows, once it has one. */
+  get shownChatId() { return this.chatId; }
 
   private static tabOf(chatId: string) { return [...WeftPanel.open].find((p) => p.chatId === chatId); }
 
@@ -204,7 +210,7 @@ export class WeftPanel {
     return undefined;
   }
 
-  private async onMessage(m: { type: string; id?: number; method?: string; args?: unknown[]; key?: string; value?: unknown }) {
+  private async onMessage(m: { type: string; id?: number; method?: string; args?: unknown[]; key?: string; value?: unknown; action?: unknown }) {
     if (m.type === 'uiReady') {
       this.isReady = true;
       const held = [...this.latestAppEvents.values(), ...this.queued.splice(0)];
@@ -213,6 +219,9 @@ export class WeftPanel {
     } else if (m.type === 'persist' && m.key) {
       const saved = this.deps.context.workspaceState.get<Record<string, unknown>>(STORE_KEY, {});
       await this.deps.context.workspaceState.update(STORE_KEY, { ...saved, [m.key]: m.value });
+    } else if (m.type === 'hostAction' && typeof m.action === 'string' && Object.hasOwn(HOST_ACTIONS, m.action)) {
+      // The chat's own header buttons: the editor opens chats, as its side bar and title bar do.
+      void vscode.commands.executeCommand(HOST_ACTIONS[m.action]);
     } else if (m.type === 'call' && m.method) {
       // Own keys only: `constructor` or `toString` must not be callable from the page.
       const fn = Object.hasOwn(this.handlers, m.method) ? this.handlers[m.method] : undefined;

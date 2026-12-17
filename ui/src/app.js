@@ -3,6 +3,7 @@ import { html, render, Icon, IDE } from './lib.js';
 import { S, onChange, init, activeChat, dismissToast, isChatPanel, focusComposer } from './state.js';
 import { Sidebar } from './components/sidebar.js';
 import { TabBar } from './components/tabs.js';
+import { ChatHeader } from './components/chat-header.js';
 import { ChatView } from './components/chat.js';
 import { Composer } from './components/composer.js';
 import { FileView } from './components/file.js';
@@ -38,7 +39,7 @@ function App() {
   <div class="h-full grid" style=${`grid-template-columns:${cols}`}>
     ${left && html`<${Sidebar} />`}
     <main class="flex flex-col bg-dark-surface min-w-0 min-h-0">
-      ${!single && html`<${TabBar} />`}
+      ${single ? chat && html`<${ChatHeader} chat=${chat} />` : html`<${TabBar} />`}
       ${tab?.kind === 'file' ? html`<${FileView} path=${tab.path} />` : chat ? html`<${ChatView} chat=${chat} />` : html`<div class="flex-1"></div>`}
       ${chat && tab?.kind === 'chat' && html`<${Composer} chat=${chat} />`}
     </main>

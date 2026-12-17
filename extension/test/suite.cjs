@@ -21,6 +21,7 @@ exports.run = async () => {
   assert.ok(api.calls().includes('createChat'), 'the screen never opened a chat');
   assert.strictEqual(weftTabs().length, 1, 'expected one Weft tab');
   assert.strictEqual(weftTabs()[0].label, 'New chat');
+  assert.ok((await vscode.commands.getCommands(true)).includes('weft.showHistory'), 'Past chats is missing');
 
   // "Add selection to chat" reaches that chat's composer.
   const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(__dirname, '..', 'README.md')));

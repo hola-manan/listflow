@@ -22,7 +22,7 @@ const CODICONS = {
   bug_report: 'bug', block: 'circle-slash', auto_awesome: 'sparkle', attach_file: 'attach', arrow_upward: 'arrow-up', arrow_forward: 'arrow-right',
   account_tree: 'type-hierarchy', database: 'database', science: 'beaker', terminal: 'terminal', search: 'search', public: 'globe',
   travel_explore: 'search', build: 'tools', notes: 'note', radio_button_checked: 'pass-filled', radio_button_unchecked: 'circle-large-outline',
-  check_box: 'pass-filled', check_box_outline_blank: 'circle-large-outline',
+  check_box: 'pass-filled', check_box_outline_blank: 'circle-large-outline', history: 'history',
 };
 
 /** Codicons are drawn for 16px: larger, they blur. */
