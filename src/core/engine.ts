@@ -18,6 +18,8 @@ import {
   isCurrentEntry, sortedTurnText, storedTurns, TurnRewriter, unsortedTurnText, type HistoryPlan, type ProcessedTurn, type ProcessedTurnText,
 } from './processed-history.js';
 import type { Processor, ProcessorContext, TurnSummary } from './processor.js';
+import type { AgentCommand } from './adapter.js';
+import { isPastedImage, isSlashCommand } from './images.js';
 import {
   addUsage, emptyUsage, NEW_CHAT_TITLE, AGENT_TURN_TEXT,
   type AgentEvent, type AgentSwitchReason, type ApiExchange, type CacheTtl, type ChatInfo, type ChatStatus, type FailoverState, type CoreEvent, type CoreEventType, type Effort, type EngineSettings, type EventOf,
@@ -317,13 +319,17 @@ export class Engine {
   /** `hasWaited`: the message waited for sorts, so if it has to queue now it goes before messages written after it. */
   private async startTurn(rt: ChatRuntime, text: string, attachments: string[], options: SendOptions, hasWaited: boolean): Promise<{ turnId: string } | { queuedId: string }> {
     // Side Ask and handoff context go in before the processors run, so redact-secrets also cleans the transcript.
-    const handoff = rt.info.kind === 'chat' ? this.handoffText(rt, text, !!options.retryOf) : null;
+    // A slash command must stay at the start of the message, so a handoff transcript waits for the next message.
+    const handoff = rt.info.kind === 'chat' && !isSlashCommand(text) ? this.handoffText(rt, text, !!options.retryOf) : null;
     let sent = rt.info.kind === 'side' ? this.sideAskText(rt, text) : handoff?.text ?? text;
     for (const p of this.processors) {
       const r = await this.safe(rt, p, 'onPrompt', () => p.onPrompt?.(sent, this.ctx(rt, p)));
       if (typeof r === 'string') sent = r;
     }
-    if (attachments.length) sent = `${sent}\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}`;
+    const images = attachments.filter(isPastedImage);
+    const files = attachments.filter((a) => !isPastedImage(a));
+    if (files.length) sent = `${sent}\n\nAttached files (read them as needed):\n${files.map((a) => `- ${a}`).join('\n')}`;
+    if (images.length) sent = `${sent}\n\nPasted images (saved at these paths):\n${images.map((a) => `- ${a}`).join('\n')}`;
     // The agent may have started a turn of its own while this one was getting ready.
     if (this.isBusy(rt, options)) return this.enqueue(rt, text, attachments, options, hasWaited);
     options.onStart?.();
@@ -341,7 +347,7 @@ export class Engine {
       ...(options.retryOf ? { retryOf: options.retryOf } : {}),
     });
     this.emit(rt, { type: 'status', state: 'running' });
-    rt.session!.send(sent);
+    rt.session!.send(sent, images);
     return { turnId };
   }
 
@@ -428,7 +434,7 @@ export class Engine {
    * (or, on the chat's own agent, a fork of its session), and with each later
    * question what the main chat added since. Nothing goes back into the chat.
    */
-  async sideAsk(parentChatId: string, text: string) {
+  async sideAsk(parentChatId: string, text: string, attachments: string[] = []) {
     const parent = this.mustGet(parentChatId);
     let sideId = this.sideChatOf.get(parentChatId);
     if (!sideId || !this.chats.has(sideId)) {
@@ -449,8 +455,18 @@ export class Engine {
       rt.sideContextSent = canFork ? this.store.readEvents(parentChatId).length : 0;
       await this.ensureSession(rt, canFork ? { resume: parent.info.sessionId, fork: true } : undefined);
     }
-    await this.send(sideId, text);
+    await this.send(sideId, text, attachments);
     return { chatId: sideId };
+  }
+
+  /**
+   * The slash commands the chat's agent offers, for the composer's menu. Starts the chat's agent if it isn't
+   * running yet (no message is sent); an agent without commands offers none.
+   */
+  async commands(chatId: string): Promise<AgentCommand[]> {
+    const rt = this.mustGet(chatId);
+    await this.ensureSession(rt);
+    return (await rt.session?.commands?.()) ?? [];
   }
 
   /** Clear the Side Ask thread for a chat; the next side question starts a fresh branch. */

@@ -1,5 +1,6 @@
 // The conversation stream: prompts, live work, sorted replies, and the whole-chat view.
-import { html, Icon, Markdown, cx, useRef, useLayoutEffect, toolLabel, toolIcon } from '../lib.js';
+import { html, Icon, Markdown, cx, useRef, useLayoutEffect, toolLabel, toolIcon, isImageAttachment } from '../lib.js';
+import { ImageThumb } from '../images.js';
 import { S, update, draftOf, stop, cancelQueued } from '../state.js';
 import { openFile } from '../workspace.js';
 import { Reply, ErrorNote } from './reply.js';
@@ -49,7 +50,11 @@ function QueuedMessages({ chat }) {
   <div class="flex flex-col items-end gap-2">
     ${chat.queued.map((q) => html`
       <div key=${q.queuedId} class="max-w-xl rounded-lg border border-dashed border-dark-outline-variant px-4 py-3 flex items-start gap-3">
-        <p class="font-body text-body-lg text-dark-on-surface-variant whitespace-pre-wrap break-words">${q.text}</p>
+        <div class="flex flex-col items-end gap-2 min-w-0">
+          ${q.text && html`<p class="font-body text-body-lg text-dark-on-surface-variant whitespace-pre-wrap break-words">${q.text}</p>`}
+          ${q.attachments?.some(isImageAttachment) && html`
+            <div class="flex flex-wrap justify-end gap-2">${q.attachments.filter(isImageAttachment).map((a) => html`<${ImageThumb} key=${a} path=${a} />`)}</div>`}
+        </div>
         <button type="button" aria-label="Remove queued message" title="Remove" onClick=${() => cancelQueued(chat.info.chatId, q.queuedId)}
           class="inline-flex shrink-0 text-dark-on-surface-variant hover:text-dark-on-surface"><${Icon} name="close" size=${16} /></button>
       </div>`)}
@@ -63,10 +68,14 @@ function UserBubble({ turn }) {
   return html`
   <div class="flex justify-end">
     <div class="max-w-xl rounded-lg bg-dark-surface-container-high px-4 py-3 border border-dark-outline-variant">
-      <p class="font-body text-body-lg text-dark-on-surface whitespace-pre-wrap break-words">${turn.prompt}</p>
-      ${turn.attachments.length > 0 && html`
+      ${turn.prompt && html`<p class="font-body text-body-lg text-dark-on-surface whitespace-pre-wrap break-words">${turn.prompt}</p>`}
+      ${turn.attachments.some(isImageAttachment) && html`
+        <div class=${cx('flex flex-wrap justify-end gap-2', turn.prompt && 'mt-2')}>
+          ${turn.attachments.filter(isImageAttachment).map((a) => html`<${ImageThumb} key=${a} path=${a} size="h-24 w-24" />`)}
+        </div>`}
+      ${turn.attachments.some((a) => !isImageAttachment(a)) && html`
         <div class="mt-2 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-          ${turn.attachments.map((a) => html`
+          ${turn.attachments.filter((a) => !isImageAttachment(a)).map((a) => html`
             <button type="button" onClick=${() => openFile(a)} class="inline-flex items-center gap-1 font-mono text-mono-md text-dark-on-surface-variant hover:text-dark-on-surface">
               <${Icon} name="description" size=${14} />${a.split('/').pop()}
             </button>`)}

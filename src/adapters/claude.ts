@@ -3,7 +3,9 @@
  * messages into AgentEvents.
  */
 import { query, type Query, type SDKMessage, type SDKUserMessage, type PermissionResult, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
-import type { AgentAdapter, AgentSession, AgentSink, AgentStartOptions } from '../core/adapter.js';
+import fs from 'node:fs';
+import type { AgentAdapter, AgentCommand, AgentSession, AgentSink, AgentStartOptions } from '../core/adapter.js';
+import { imageMediaType } from '../core/images.js';
 import { usageFrom } from '../core/proxy.js';
 import { toPermissionResult, UNANSWERED_CAPABILITY } from './claude-permissions.js';
 import { commandCheckHooks } from './command-hook.js';
@@ -31,6 +33,32 @@ function jobOptions(job: NonNullable<AgentStartOptions['job']>) {
     mcpServers: {},
     persistSession: false,
   };
+}
+
+/**
+ * Slash commands Weft leaves out of its menu: the ones that change what Weft's own controls show (model, effort,
+ * title, a fresh session) and the ones made for Claude Code's terminal. Claude Code names its terminal-only commands
+ * in the init message too; those are left out as they arrive.
+ */
+const HIDDEN_COMMANDS = new Set(['model', 'effort', 'clear', 'rename', 'color', 'focus', 'doctor', 'reload-plugins', 'heapdump', 'exit', 'statusline', 'vim', 'terminal-setup']);
+/** Commands Claude Code lists for itself or keeps only under an old name. */
+const isInternalCommand = (c: { name: string; description: string }) =>
+  c.name.startsWith('__') || c.name === 'workflow-launch-exec' || /^\(removed\)|^Renamed to /.test(c.description);
+
+/** A user message: pasted images first (as Claude Code does), then the text. An image that can't be read is skipped. */
+function userContent(text: string, images: string[], onError: (message: string) => void) {
+  if (!images.length) return text;
+  const blocks: unknown[] = [];
+  for (const file of images) {
+    const mediaType = imageMediaType(file);
+    try {
+      if (mediaType) blocks.push({ type: 'image', source: { type: 'base64', media_type: mediaType, data: fs.readFileSync(file).toString('base64') } });
+    } catch (e) {
+      onError(`Couldn't attach the pasted image ${file}: ${(e as Error).message}`);
+    }
+  }
+  if (text) blocks.push({ type: 'text', text });
+  return blocks;
 }
 
 /** Async queue that feeds user messages into a long-lived query(). */
@@ -62,6 +90,8 @@ class ClaudeSession implements AgentSession {
   private closed = false;
   /** Protocol features this Claude Code advertises in its init message. */
   private capabilities: string[] = [];
+  /** Commands Claude Code marks as made for its terminal (from the init message). */
+  private terminalCommands = new Set<string>();
   /** The newest claude.ai plan limit info (says when a limit resets). */
   private rateLimit: RateLimitInfo | undefined;
   /** A limit was already reported this turn. */
@@ -96,8 +126,16 @@ class ClaudeSession implements AgentSession {
     void this.consume();
   }
 
-  send(text: string) {
-    this.input.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null } as SDKUserMessage);
+  send(text: string, images: string[] = []) {
+    const content = userContent(text, images, (message) => this.sink.emit({ type: 'error', message, where: 'claude' }));
+    this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null } as SDKUserMessage);
+  }
+
+  async commands(): Promise<AgentCommand[]> {
+    const all = await this.q.supportedCommands();
+    return all
+      .filter((c) => !HIDDEN_COMMANDS.has(c.name) && !this.terminalCommands.has(c.name) && !isInternalCommand(c))
+      .map((c) => ({ name: c.name, description: c.description ?? '', argumentHint: c.argumentHint ?? '', isBuiltin: !!c.builtin }));
   }
   async interrupt() { await this.q.interrupt(); }
   async setPermissionMode(mode: PermissionMode) { await this.q.setPermissionMode(mode); }
@@ -131,6 +169,7 @@ class ClaudeSession implements AgentSession {
       case 'system':
         if (m.subtype === 'init') {
           this.capabilities = (m as { capabilities?: string[] }).capabilities ?? [];
+          this.terminalCommands = new Set((m as { terminal_slash_commands?: string[] }).terminal_slash_commands ?? []);
           emit({
             type: 'session.started', sessionId: m.session_id, model: m.model, cwd: m.cwd, tools: m.tools, slashCommands: m.slash_commands,
             mcpServers: m.mcp_servers.map((s) => ({ name: s.name, status: s.status })), raw: m,

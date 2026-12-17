@@ -1,5 +1,6 @@
 // Right drawer: Side Ask, off-record questions that never enter the main chat.
-import { html, Icon, Markdown, useState, useRef, useLayoutEffect, IDE } from '../lib.js';
+import { html, Icon, Markdown, useState, useRef, useLayoutEffect, IDE, isImageAttachment } from '../lib.js';
+import { ImageThumb, pasteImages, imageDrop } from '../images.js';
 import { S, activeChatId, sideAsk, resetSideAsk, setLayout, stop } from '../state.js';
 import { withKeys } from '../keys.js';
 import { isMac } from '../shortcuts.js';
@@ -25,15 +26,20 @@ export function SidePanel() {
   const chatId = activeChatId();
   const side = chatId ? S.side[chatId] : null;
   const [q, setQ] = useState('');
+  const [images, setImages] = useState([]);
+  const addImages = (paths) => setImages((cur) => [...cur, ...paths.filter((p) => !cur.includes(p))]);
   const ref = useRef(null);
   useLayoutEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; });
   const running = side?.status === 'running';
   const answeredBy = S.app.agents?.find((a) => a.id === side?.info?.agent)?.label;
   const submit = (e) => {
     e.preventDefault();
-    if (!q.trim() || running || !chatId) return;
-    sideAsk(q);
+    if ((!q.trim() && !images.length) || running || !chatId) return;
+    const [text, sent] = [q, images];
     setQ('');
+    setImages([]);
+    // Not sent (the box is cleared at once, so it doesn't wait): it comes back to the box.
+    sideAsk(text, sent).then((isSent) => { if (!isSent) { setQ(text); setImages(sent); } });
   };
   const answer = (t) => t.end?.resultText || t.texts.at(-1) || '';
 
@@ -70,8 +76,10 @@ export function SidePanel() {
             <span class="font-body text-body-sm text-dark-on-surface-variant">Ask a quick check below without adding to your main list thread.</span>
           </div>` : side.turns.map((t) => html`
           <div key=${t.turnId} class="flex flex-col gap-3">
-            <div class="rounded-md bg-dark-surface-container-highest px-3.5 py-2.5 self-end max-w-[90%]">
-              <p class="font-body text-body-md text-dark-on-surface whitespace-pre-wrap break-words">${t.prompt}</p>
+            <div class="rounded-md bg-dark-surface-container-highest px-3.5 py-2.5 self-end max-w-[90%] flex flex-col items-end gap-2">
+              ${t.prompt && html`<p class="font-body text-body-md text-dark-on-surface whitespace-pre-wrap break-words">${t.prompt}</p>`}
+              ${t.attachments.some(isImageAttachment) && html`
+                <div class="flex flex-wrap justify-end gap-1.5">${t.attachments.filter(isImageAttachment).map((a) => html`<${ImageThumb} key=${a} path=${a} />`)}</div>`}
             </div>
             ${t.running && !t.end ? html`
               <div class="rounded-md bg-dark-surface-container-lowest border border-dark-outline-variant px-3.5 py-3 flex items-center justify-between gap-2">
@@ -88,13 +96,18 @@ export function SidePanel() {
           </div>`)}
       </div>
     </div>
-    <form onSubmit=${submit} class="flex flex-col gap-2 pt-3 border-t border-dark-outline-variant shrink-0">
+    <form onSubmit=${submit} ...${imageDrop(addImages)} class="flex flex-col gap-2 pt-3 border-t border-dark-outline-variant shrink-0">
       <label class="flex flex-col gap-1.5 w-full">
         <span class="font-body text-label-md text-dark-on-surface">Ask on the side</span>
+        ${images.length > 0 && html`
+          <div class="flex flex-wrap gap-1.5">
+            ${images.map((p) => html`<${ImageThumb} key=${p} path=${p} size="h-12 w-12" onRemove=${(e) => { e.preventDefault(); setImages(images.filter((x) => x !== p)); }} />`)}
+          </div>`}
         <div class="flex items-center gap-2">
-          <input id="side-ask-input" type="text" value=${q} onInput=${(e) => setQ(e.currentTarget.value)} disabled=${!chatId} placeholder="Quick check (off-record)..."
+          <input id="side-ask-input" type="text" value=${q} onInput=${(e) => setQ(e.currentTarget.value)} onPaste=${(e) => pasteImages(e, addImages)}
+            disabled=${!chatId} placeholder="Quick check, or paste an image…"
             class="w-full px-3 py-2 rounded bg-dark-surface-container-lowest text-dark-on-surface placeholder:text-dark-on-surface-variant border border-dark-outline-variant focus:border-dark-primary focus:ring-2 focus:ring-dark-primary/20 focus:outline-none font-body text-body-md" />
-          <button type="submit" aria-label="Send Side Ask" disabled=${running || !q.trim()}
+          <button type="submit" aria-label="Send Side Ask" disabled=${running || (!q.trim() && !images.length)}
             class="inline-flex items-center justify-center w-9 h-9 rounded bg-dark-secondary text-dark-on-secondary hover:opacity-90 disabled:opacity-50 transition-opacity duration-state-change shrink-0">
             <${Icon} name="send" />
           </button>

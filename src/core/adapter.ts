@@ -77,8 +77,21 @@ export interface AgentSink {
   askPermission(req: { toolName: string; input: Record<string, unknown>; title?: string; signal: AbortSignal }): Promise<PermissionResponse>;
 }
 
+/** A slash command the agent runs when a message starts with `/name`. */
+export interface AgentCommand {
+  name: string;
+  description: string;
+  /** What goes after the name, e.g. `<file>`; empty when it takes nothing. */
+  argumentHint: string;
+  /** The agent's own command; false for a skill or command of the user's, the project's, a plugin's or an MCP server's. */
+  isBuiltin: boolean;
+}
+
 export interface AgentSession {
-  send(text: string): void;
+  /** `images`: absolute paths of pasted images. An agent that can take images gets them in the message; the text names them too. */
+  send(text: string, images?: string[]): void;
+  /** The slash commands this agent offers (built in, the user's and the project's own). Optional: none when left out. */
+  commands?(): Promise<AgentCommand[]>;
   /** Start the agent's process now, before anything is sent, so the first send doesn't wait for its start-up. Optional. */
   warm?(): void;
   interrupt(): Promise<void>;

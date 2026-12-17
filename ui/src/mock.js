@@ -19,6 +19,7 @@ const FILES = {
   'docs/auth.md': '# Auth design\n\nBack to the [README](../README.md).\n\n## Token families\n\nEvery login starts a **family**. Each refresh rotates the token inside it.\n',
 };
 const chats = {};
+const images = {}; // pasted images: path -> data URL
 let importStatus = 'new';
 async function fakeSortProgress(total) {
   for (let sorted = 0; sorted < total; sorted += 24) {
@@ -170,12 +171,26 @@ export function installMock() {
     async listChats() { return Object.values(chats); },
     async openChat(id) { return { chat: chatInfo(chats[id]), events: [], status: 'idle', sorting: [], queued: [] }; },
     async send(id, text, attachments) { chats[id]._attach = attachments; void runTurn(id, text); return { turnId: 'x' }; },
-    async sideAsk(parent, text) {
+    async sideAsk(parent, text, attachments = []) {
       let side = Object.values(chats).find((c) => c.parentChatId === parent);
       if (!side) { const id = uid(); side = chats[id] = { chatId: id, kind: 'side', parentChatId: parent, title: 'Side Ask', agent: 'claude', cwd: project.path, permissionMode: 'default', sessionId: uid(), createdAt: now(), updatedAt: now() }; }
+      side._attach = attachments;
       void runTurn(side.chatId, text, { side: true });
       return { chatId: side.chatId };
     },
+    async listCommands() {
+      await sleep(300);
+      return [
+        { name: 'compact', description: 'Free up context by summarizing the conversation so far', argumentHint: '<optional custom summarization instructions>', isBuiltin: true },
+        { name: 'context', description: 'Show current context usage', argumentHint: '', isBuiltin: true },
+        { name: 'tdd', description: 'Test-driven development, red-green-refactor', argumentHint: '', isBuiltin: false },
+        { name: 'init', description: 'Initialize a new CLAUDE.md file with codebase documentation', argumentHint: '', isBuiltin: true },
+        { name: 'review', description: 'Review a pull request', argumentHint: '[pr#]' },
+        { name: 'security-review', description: 'Complete a security review of the pending changes on the current branch', argumentHint: '' },
+      ];
+    },
+    async saveImage({ data, mediaType }) { const path = `/mock/images/${uid()}.${mediaType.split('/')[1]}`; images[path] = `data:${mediaType};base64,${data}`; return { path }; },
+    async readImage(p) { return images[p] ?? null; },
     async resetSideAsk(parent) { for (const c of Object.values(chats)) if (c.parentChatId === parent) delete chats[c.chatId]; },
     async cancelQueued() {},
     async interrupt(id) { if (chats[id]) chats[id].stop = true; chats[id]?.pending?.r(); },
