@@ -289,7 +289,8 @@ export function agyCommand(env: Record<string, string | undefined> = process.env
 
 /** Whether `agy` is on PATH, so Side Ask can fall back to the chat's own agent when it isn't. */
 export function isAgyInstalled(): boolean {
-  const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : [''];
+  // Not .cmd or .bat: they can't be started without a shell, so counting them would pick an agent that never starts.
+  const extensions = process.platform === 'win32' ? ['.exe'] : [''];
   const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
   return dirs.some((dir) => extensions.some((ext) => fs.existsSync(path.join(dir, `agy${ext}`))));
 }

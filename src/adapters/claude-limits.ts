@@ -37,6 +37,9 @@ export interface RateLimitInfo {
 }
 
 /** True when the text is one of Claude Code's "you've reached a usage limit" messages. */
+/** The model name Claude Code gives the messages it writes itself (errors, limits). */
+const SYNTHETIC_MODEL = '<synthetic>';
+
 export function isUsageLimitText(text: string): boolean {
   const t = text.trim();
   return USAGE_LIMIT_PREFIXES.some((p) => t.startsWith(p) || (p === 'requires usage credits' && t.includes(p)));
@@ -46,11 +49,13 @@ export function isUsageLimitText(text: string): boolean {
  * A limit, from an assistant message (top-level only: a subagent's failure isn't the chat's).
  * `info` is the newest rate_limit_event, for when the limit resets.
  */
-export function limitFromAssistant(m: { error?: string; message?: { content?: unknown } }, info?: RateLimitInfo): LimitFound | null {
+export function limitFromAssistant(m: { error?: string; message?: { content?: unknown; model?: string } }, info?: RateLimitInfo): LimitFound | null {
   const text = textOf(m.message?.content);
   if (m.error === 'billing_error') return { kind: 'billing', message: text || 'Out of credits.', ...resetOf(info) };
   if (m.error === 'rate_limit') return { kind: isUsageLimitText(text) || info?.status === 'rejected' ? 'usage' : 'rate', message: text || 'Rate limited.', ...resetOf(info) };
   if (m.error) return null; // overloaded, server_error and the like: not a limit
+  // The text alone counts only for Claude Code's own notices (a real model's reply carries its model name): Claude may well write "You've hit your API's rate limit…" as an answer.
+  if (m.message?.model && m.message.model !== SYNTHETIC_MODEL) return null;
   return limitFromText(text, info);
 }
 

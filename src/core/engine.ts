@@ -504,9 +504,14 @@ export class Engine {
 
   async setPermissionMode(chatId: string, mode: PermissionMode) {
     const rt = this.mustGet(chatId);
+    const previous = rt.info.permissionMode;
     rt.info.permissionMode = mode;
     this.touch(rt);
-    await rt.session?.setPermissionMode(mode);
+    try { await rt.session?.setPermissionMode(mode); } catch (e) {
+      // Refused (an organization's policy): the chat keeps its mode, or it would be stored as one it can't run in.
+      if (rt.info.permissionMode === mode) { rt.info.permissionMode = previous; this.touch(rt); }
+      throw e;
+    }
   }
 
   async setModel(chatId: string, model?: string) {
@@ -546,9 +551,14 @@ export class Engine {
     // The mode is sent before Claude resumes, so its first step already runs under it.
     const endsPlanMode = request.toolName === PLAN_APPROVAL_TOOL && response.decision !== 'deny' && rt.info.permissionMode === 'plan';
     if (!endsPlanMode) return request.resolve(response);
-    this.setPermissionMode(chatId, PLAN_APPROVED_MODE)
-      .catch((e) => this.emit(rt, { type: 'error', message: (e as Error).message, where: 'engine' }))
-      .finally(() => request.resolve(response));
+    this.setPermissionMode(chatId, PLAN_APPROVED_MODE).then(
+      () => request.resolve(response),
+      (e) => {
+        // The organization's policy refused the mode: the plan isn't approved, or Claude would carry on in plan mode.
+        this.emit(rt, { type: 'error', message: (e as Error).message, where: 'engine' });
+        request.resolve({ decision: 'deny', message: `The plan could not be approved: ${(e as Error).message}` });
+      },
+    );
   }
 
   getTokens(chatId: string) {

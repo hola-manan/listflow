@@ -9,6 +9,9 @@ import { Engine, filesFromToolCalls } from '../dist/core/index.js';
 import { Store } from '../dist/core/store.js';
 import { startCaptureProxy } from '../dist/core/proxy.js';
 import { unsortedTurns } from '../dist/core/stored-turns.js';
+import { parseSortReply } from '../dist/categorize/parse.js';
+import { limitFromAssistant } from '../dist/adapters/claude-limits.js';
+import { autoApproveReads } from '../dist/processors/examples.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-auditcore-'));
 let n = 0;
@@ -150,6 +153,57 @@ test('a chat cannot change agent while a message is being sent', async () => {
   await wait(30);
   assert.throws(() => engine.setAgent(c.chatId, 'other'));
   hold.release(); await sending;
+  await engine.stop();
+});
+
+// ── adapters and categorize ──
+const ctx = { transcript: 'We fixed the bug in parser.', files: [], openItemRefs: new Map(), fallbackSummary: 'fb' };
+const sortJson = '{"summary":"We fixed the bug in parser.","items":[{"category":"built","title":"Fixed parser","importance":3}]}';
+test('the sorter answer is read when text with braces comes before or after the JSON', () => {
+  for (const answer of [
+    '```json\n' + sortJson + '\n```\nNote: I skipped the `{}` placeholder.',
+    'I read {outDir}/x.md first.\n' + sortJson,
+    sortJson + ' {done}',
+    '{"note": "a } brace in a string"} ' + sortJson.replace('{', '{"x":"}",'),
+  ]) {
+    const r = parseSortReply(answer, ctx);
+    assert.equal(r.items.length, 1, answer);
+  }
+  assert.throws(() => parseSortReply('no json here', ctx), /did not answer with JSON/);
+  assert.throws(() => parseSortReply('{"items": [', ctx), /could not be read/);
+});
+test('Claude writing "You\'ve hit your…" in an answer is not a usage limit; Claude Code\'s own notice is', () => {
+  const text = [{ type: 'text', text: "You've hit your API's rate limit because the retry loop has no backoff." }];
+  assert.equal(limitFromAssistant({ message: { content: text, model: 'claude-sonnet-4' } }), null);
+  assert.equal(limitFromAssistant({ message: { content: [{ type: 'text', text: "You've hit your limit · resets 5pm" }], model: '<synthetic>' } })?.kind, 'usage');
+});
+test('auto-approve reads only inside the chat folder', () => {
+  const ctxOf = { chat: { cwd: '/work/app' } };
+  const decide = (toolName, input) => autoApproveReads.onToolRequest({ toolName, input }, ctxOf);
+  assert.equal(decide('Read', { file_path: '/work/app/src/a.ts' }), 'allow');
+  assert.equal(decide('Read', { file_path: 'src/a.ts' }), 'allow');
+  assert.equal(decide('Grep', { pattern: 'x' }), 'allow');
+  assert.equal(decide('Read', { file_path: '/home/me/.ssh/id_rsa' }), undefined);
+  assert.equal(decide('Read', { file_path: '/work/app-server/x' }), undefined);
+  assert.equal(decide('Read', { file_path: '../secret' }), undefined);
+  assert.equal(decide('Read', { file_path: '~/.aws/credentials' }), undefined);
+  assert.equal(decide('Bash', { command: 'ls' }), undefined);
+});
+test('a plan approval the policy refuses is denied, and the chat keeps its mode', async () => {
+  const a = agent('claude');
+  const real = a.adapter.start;
+  a.adapter.start = (o, s) => ({ ...real(o, s), setPermissionMode: async () => { throw new Error('Permission level ask is turned off'); } });
+  const engine = new Engine({ dataDir: fresh() }, [], [a.adapter]); await engine.start();
+  const c = engine.createChat({ cwd: tmp, permissionMode: 'plan' });
+  await engine.send(c.chatId, 'plan it');
+  let verdict;
+  const asking = a.sink.askPermission({ toolName: 'ExitPlanMode', input: {}, signal: new AbortController().signal }).then((r) => { verdict = r; });
+  await waitFor(() => engine.isWaitingForUser(c.chatId), 'the plan card');
+  const id = engine.getStore().readEvents(c.chatId).find((e) => e.type === 'permission.request').requestId;
+  engine.respondPermission(c.chatId, id, 'allow');
+  await asking;
+  assert.equal(verdict.decision, 'deny');
+  assert.equal(engine.getStore().getChat(c.chatId).permissionMode, 'plan');
   await engine.stop();
 });
 
