@@ -48,6 +48,7 @@ these methods (all return promises) and listens for events. In a plain browser
 | `getImportOffer()` | `{ status: 'new' \| 'imported' \| 'declined', chatCount, folderCount, replyCount, canSort, progress }`. With `'new'` it reads every Claude Code chat file to count them |
 | `importClaudeCodeChats({ isSortingAll })` | → `{ imported }`. Imports every Claude Code chat Weft doesn't have; `isSortingAll` queues all their replies for sorting (progress arrives as `import.progress`). Fails if already imported or declined |
 | `declineImport()` | records the answer; the question isn't asked again |
+| | After an import, the app keeps up with Claude Code by itself (docs/spec.md, section 3): new chats arrive as `chat.updated`, new turns in chats it has as `chat.synced`. `deleteChat` remembers the chat's Claude Code sessions, so they aren't brought back |
 
 ## Events: `on(type | '*', fn)` → unsubscribe
 
@@ -73,6 +74,8 @@ Every event has `type, seq, at, chatId, sessionId`.
 | `status` | `state: 'idle'\|'waiting'\|'running'\|'closed'`. `waiting`: a message is held until the chat's earlier replies are sorted (processed history); messages sent meanwhile queue. A chat can be `idle` with messages still queued (a cancelled wait, a failed flush): they go out with the next send. `running` can also arrive with no turn running: between a turn's end and the queued turn's start |
 | `error` | `message, where` (`claude-stderr` lines are noisy; the UI logs them to the console; `queue`: the queued messages couldn't go out, and stay queued) |
 | `git.progress` | `line` (no chatId) |
+| `chat.synced` | `turnIds` (not saved): turns the chat had in Claude Code since were added at the end of its events, after the import. Redraw the chat if it's open (calling `openChat` again, which also queues the new replies for sorting). A chat found in Claude Code for the first time arrives as `chat.updated` |
+| `import.done` | `imported` (no chatId): `importClaudeCodeChats` brought that many chats in, without a `chat.updated` for each. Read the chat list again |
 | `import.progress` | `sorted, failed, skipped, total` (no chatId): imported replies sorted so far, while sorting every imported reply. `skipped`: not tried because sorting was turned off meanwhile (picked up at a later start) |
 | `enterprise.status` | `status`, the same shape as `getAppState().enterprise` (no chatId) |
 
