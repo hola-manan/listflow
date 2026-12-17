@@ -51,6 +51,18 @@ export function recordDefaults(history, values, at) {
   return next;
 }
 
+/**
+ * Two copies of the defaults' history (this window's, and what another window saved since) as one: every change
+ * from either, in time order, within the limit.
+ */
+export function mergeHistories(a, b) {
+  const byTime = new Map();
+  for (const entry of [...a, ...b]) byTime.set(entry.at, entry);
+  const merged = [...byTime.values()].sort((x, y) => x.at.localeCompare(y.at)).slice(-IMPORTANCE_HISTORY_LIMIT);
+  if (merged.length) merged[0] = { ...merged[0], at: '' };
+  return merged;
+}
+
 /** A sorted reply's items by category: { needs_you: [{ item, turnId }], … }. */
 export function groupReply(reply) {
   const groups = emptyGroups();

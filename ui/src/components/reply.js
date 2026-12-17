@@ -2,14 +2,14 @@
 // otherwise the plain split. "See original reply" is always at the bottom.
 import { html, Icon, Markdown, cx } from '../lib.js';
 import { S, toast, isOpen, toggleOpen, importanceOfReply, setReplyImportance, commitImportance } from '../state.js';
-import { openFile } from '../workspace.js';
+import { openFile, openLinkedFile } from '../workspace.js';
 import { CATEGORIES, FOLDED_KINDS, MIN_IMPORTANCE, MAX_IMPORTANCE, groupReply, passesImportance } from '../categories.js';
 
 export function Reply({ chatId, turn }) {
   const r = turn.reply;
   return html`
   <section aria-label="Assistant reply" class="flex flex-col gap-3">
-    ${r.summary && html`<${Markdown} text=${r.summary} class="font-body text-body-lg text-dark-on-surface" />`}
+    ${r.summary && html`<${Markdown} text=${r.summary} class="font-body text-body-lg text-dark-on-surface" onLink=${openLinkedFile} />`}
     <${SortStatus} reply=${r} />
     ${r.isSorted ? html`<${SortedBody} chatId=${chatId} turn=${turn} />` : html`<${PlainBody} chatId=${chatId} turn=${turn} />`}
     ${(r.isSorted || r.items?.length > 0) && html`<${OriginalReply} chatId=${chatId} turn=${turn} />`}
@@ -44,7 +44,7 @@ function PlainBody({ chatId, turn }) {
       <div class="flex flex-col gap-2.5">
         ${items.map((it, i) => html`<${ItemCard} key=${it.id} chatId=${chatId} turnId=${turn.turnId} item=${it} n=${i + 1} />`)}
       </div>`}
-    ${turn.reply.footer && html`<${Markdown} text=${turn.reply.footer} class="font-body text-body-md text-dark-on-surface-variant" />`}`;
+    ${turn.reply.footer && html`<${Markdown} text=${turn.reply.footer} class="font-body text-body-md text-dark-on-surface-variant" onLink=${openLinkedFile} />`}`;
 }
 
 /** Each reply has its own Importance values (docs/spec.md, Filtering): moving a slider here changes this reply only. */
@@ -134,7 +134,7 @@ export function ItemCard({ chatId, turnId, item, n, showTurn }) {
       </div>
     </summary>
     <div class="px-4 pb-4 pt-3 border-t border-dark-surface-container flex flex-col gap-3">
-      ${item.description ? html`<${Markdown} text=${item.description} class=${cx('font-body text-body-md text-dark-on-surface-variant', item.category && 'border-l-2 border-dark-outline-variant pl-3')} />`
+      ${item.description ? html`<${Markdown} text=${item.description} class=${cx('font-body text-body-md text-dark-on-surface-variant', item.category && 'border-l-2 border-dark-outline-variant pl-3')} onLink=${openLinkedFile} />`
         : html`<p class="font-body text-body-sm text-dark-on-surface-variant italic">No further detail.</p>`}
       ${item.isVerbatim === false && html`<p class="font-body text-body-sm text-dark-on-surface-variant italic">Distilled wording, not found word for word in the turn.</p>`}
       ${item.facts?.length > 0 && html`
@@ -176,7 +176,7 @@ function OriginalReply({ chatId, turn }) {
       <${Icon} name=${open ? 'expand_less' : 'notes'} size=${16} />${open ? 'Hide original reply' : 'See original reply'}
     </button>
     ${open && html`<div class="rounded-md border border-dark-outline-variant bg-dark-surface-container-lowest px-4 py-3">
-      <${Markdown} text=${text} class="font-body text-body-md text-dark-on-surface" />
+      <${Markdown} text=${text} class="font-body text-body-md text-dark-on-surface" onLink=${openLinkedFile} />
     </div>`}
   </div>`;
 }

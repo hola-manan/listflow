@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { notifyInEditor } from './notify.js';
 import { widenPath, findOnPath } from './paths.js';
@@ -102,9 +103,17 @@ export async function activate(context: vscode.ExtensionContext) {
       const target = uri ?? vscode.window.activeTextEditor?.document.uri;
       const folder = target && vscode.workspace.getWorkspaceFolder(target);
       if (!target || !folder) return void vscode.window.showInformationMessage('Open a file inside your workspace first.');
+      // Relative to the folder Weft works in (the first workspace folder, or one connected in Weft), which is where
+      // the agent resolves it: not to the file's own workspace folder.
+      await ensureService();
+      const project = (service!.handlers().getAppState() as { project?: { path: string } | null }).project;
+      const relative = project ? path.relative(project.path, target.fsPath) : '';
+      if (!project || !relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+        return void vscode.window.showInformationMessage(`That file is outside the folder Weft works in${project ? ` (${project.path})` : ''}.`);
+      }
       const panel = await currentPanel();
       panel.reveal();
-      panel.compose({ attachments: [vscode.workspace.asRelativePath(target, false).replace(/\\/g, '/')] });
+      panel.compose({ attachments: [relative.replace(/\\/g, '/')] });
     }),
     vscode.window.registerWebviewPanelSerializer(WeftPanel.viewType, {
       deserializeWebviewPanel: async (panel, state) => { await ensureService(); WeftPanel.restore(panel, deps, state as { chatId?: string } | undefined); },

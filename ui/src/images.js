@@ -8,6 +8,15 @@ const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 /** The screen's own copy of each image, by path, so it shows without asking the host again. */
 const previews = new Map();
 const loading = new Set();
+/** Past this many, the longest unused go (a data URL is up to ~7 MB); they are read from the host again if shown. */
+const MAX_PREVIEWS = 30;
+const RETRY_AFTER_MS = 5000;
+
+function remember(path, url) {
+  previews.delete(path);
+  previews.set(path, url);
+  while (previews.size > MAX_PREVIEWS) previews.delete(previews.keys().next().value);
+}
 
 export { isImageAttachment };
 
@@ -26,7 +35,7 @@ async function saveImages(files) {
     try {
       const url = await readAsDataUrl(file);
       const { path } = await window.claude.saveImage({ data: url.slice(url.indexOf(',') + 1), mediaType: file.type });
-      previews.set(path, url);
+      remember(path, url);
       paths.push(path);
     } catch (e) { toast(e.message); }
   }
@@ -59,12 +68,17 @@ export const imageDrop = (onImages) => ({
 
 /** The image to show for a path: from this screen's copy, else read from the host once (null until it arrives). */
 function previewOf(path) {
-  if (previews.has(path)) return previews.get(path);
+  if (previews.has(path)) {
+    const url = previews.get(path);
+    if (url) remember(path, url); // shown again: it stays
+    return url;
+  }
   if (!loading.has(path)) {
     loading.add(path);
     window.claude.readImage(path)
-      .then((url) => { previews.set(path, url); update(); })
-      .catch(() => previews.set(path, null))
+      .then((url) => { remember(path, url); update(); })
+      // A failure (the engine restarting) isn't kept for good: the picture is asked for again after a moment.
+      .catch(() => { previews.set(path, null); setTimeout(() => { if (previews.get(path) === null) { previews.delete(path); update(); } }, RETRY_AFTER_MS); update(); })
       .finally(() => loading.delete(path));
   }
   return null;

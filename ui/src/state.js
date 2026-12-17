@@ -1,6 +1,6 @@
 // App state + actions. All talk to the engine goes through window.claude.
 import { persist, confirmAction, IDE, isImageAttachment } from './lib.js';
-import { defaultImportance, defaultsAt, recordDefaults, replyImportance } from './categories.js';
+import { defaultImportance, defaultsAt, mergeHistories, recordDefaults, replyImportance } from './categories.js';
 
 const api = () => window.claude;
 
@@ -202,6 +202,8 @@ export const isChatPanel = () => !!window.claude?.chatPanel;
 
 export const activeChatId = () => S.tabs.find((t) => t.id === S.activeTab && t.kind === 'chat')?.chatId ?? null;
 export const activeChat = () => S.chats[activeChatId()] ?? null;
+/** Nothing typed or attached (a pasted image counts), so throwing the chat away loses nothing. */
+export const isDraftEmpty = (d) => !d || (!d.text.trim() && d.attachments.length === 0);
 export const draftOf = (chatId) => (S.drafts[chatId] ??= { text: '', attachments: [] });
 
 /** Puts messages back in the chat's draft, in the order given, before what's typed there now. */
@@ -227,10 +229,11 @@ export async function newChat(opts = {}) {
   const last = activeChat()?.info;
   // Replace an unused empty chat instead of piling up blank tabs.
   const cur = activeChat();
-  if (cur && cur.turns.length === 0 && !draftOf(cur.info.chatId).text.trim()) {
+  if (cur && cur.turns.length === 0 && isDraftEmpty(draftOf(cur.info.chatId))) {
     const id = cur.info.chatId;
     S.tabs = S.tabs.filter((t) => !(t.kind === 'chat' && t.chatId === id));
     delete S.chats[id];
+    delete S.drafts[id];
     await api().deleteChat(id);
     S.app.chats = S.app.chats.filter((c) => c.chatId !== id);
   }
@@ -244,14 +247,24 @@ export async function newChat(opts = {}) {
   return info;
 }
 
+/** Chats being loaded into a tab (see openChat). */
+const opening = new Map();
+
 export async function openChat(chatId) {
   const existing = S.tabs.find((t) => t.kind === 'chat' && t.chatId === chatId);
   if (existing) { S.activeTab = existing.id; return update(); }
-  S.chats[chatId] = await loadChat(chatId);
-  const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
-  S.tabs.push(tab);
-  S.activeTab = tab.id;
-  update();
+  // A double click or a notification while it loads asks again: one load, one tab.
+  if (opening.has(chatId)) return opening.get(chatId);
+  const loading = (async () => {
+    const chat = await loadChat(chatId);
+    S.chats[chatId] = chat;
+    const tab = { id: `chat:${chatId}`, kind: 'chat', chatId };
+    S.tabs.push(tab);
+    S.activeTab = tab.id;
+    update();
+  })();
+  opening.set(chatId, loading);
+  try { await loading; } finally { opening.delete(chatId); }
 }
 
 /** Redraws an open chat from its stored events (turns it had elsewhere were added). Its tab, draft and views stay. */
@@ -308,7 +321,7 @@ async function confirmClose(chatId) {
   if (isWaiting) return confirmAction(`"${title}" is waiting for you. Closing its tab turns down what it asked and stops it. Close anyway?`, 'Close tab');
   if (isWorking) return confirmAction(`"${title}" is still working. Closing its tab stops it. Close anyway?`, 'Close tab');
   // A chat that never ran is deleted when its tab closes, and the prompt typed in it with it.
-  if (c?.turns.length === 0 && draftOf(chatId).text.trim() !== '') return confirmAction('Closing this new chat throws away the prompt you typed. Close anyway?', 'Close tab');
+  if (c?.turns.length === 0 && !isDraftEmpty(draftOf(chatId))) return confirmAction('Closing this new chat throws away the prompt you typed. Close anyway?', 'Close tab');
   return true;
 }
 
@@ -330,6 +343,7 @@ export async function closeTab(tabId, { ask = true } = {}) {
     await api().closeChat(tab.chatId);
     delete S.chats[tab.chatId];
     delete S.side[tab.chatId];
+    for (const key of Object.keys(S.commands)) if (key.startsWith(`${tab.chatId}:`)) delete S.commands[key];
     // Drop chats that were never used.
     const info = S.app.chats.find((c) => c.chatId === tab.chatId);
     if (info && info.title === 'New chat') { await api().deleteChat(tab.chatId); S.app.chats = S.app.chats.filter((c) => c.chatId !== tab.chatId); }
@@ -418,6 +432,7 @@ export async function sideAsk(text, attachments = []) {
  * The slash commands the active chat's agent offers, for the composer's menu: loaded once per chat and agent
  * (loading starts the agent, so it's asked only when the user types `/`). An empty list: the agent has none.
  */
+const COMMANDS_RETRY_MS = 3000;
 export function commandsOf(chat) {
   const key = `${chat.info.chatId}:${chat.info.agent}`;
   const known = S.commands[key];
@@ -425,7 +440,8 @@ export function commandsOf(chat) {
   S.commands[key] = { list: [], loading: true, error: null };
   api().listCommands(chat.info.chatId)
     .then((list) => { S.commands[key] = { list, loading: false, error: null }; })
-    .catch((e) => { S.commands[key] = { list: [], loading: false, error: e.message }; })
+    // A failure isn't kept: the next `/` asks again (the agent may not have been started, or signed in, a moment ago).
+    .catch((e) => { S.commands[key] = { list: [], loading: false, error: e.message }; setTimeout(() => { if (S.commands[key]?.error) { delete S.commands[key]; update(); } }, COMMANDS_RETRY_MS); })
     .finally(update);
   return S.commands[key];
 }
@@ -486,14 +502,18 @@ export function setReplyImportance(chatId, turnId, categoryId, value) {
 
 /** When a slider is let go: saves the values, and replies shown from now on use the current defaults. */
 export function commitImportance() {
-  const history = recordDefaults(S.importance.history, S.importance.current, new Date().toISOString());
-  S.importance = { ...S.importance, history };
+  // In the editor each tab keeps its own copy and another may have saved since: merge with what's saved, so neither's changes are lost.
+  const mine = recordDefaults(S.importance.history, S.importance.current, new Date().toISOString());
+  const history = mergeHistories(persist.get('importanceHistory', []), mine);
+  const byReply = { ...persist.get('importanceByReply', {}), ...S.importance.byReply };
+  S.importance = { ...S.importance, history, byReply };
   persist.set('importanceHistory', history);
-  persist.set('importanceByReply', S.importance.byReply);
+  persist.set('importanceByReply', byReply);
 }
 
 function forgetReplyImportance(chatId) {
-  const byReply = Object.fromEntries(Object.entries(S.importance.byReply).filter(([key]) => !key.startsWith(`${chatId}:`)));
+  const all = { ...persist.get('importanceByReply', {}), ...S.importance.byReply };
+  const byReply = Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(`${chatId}:`)));
   S.importance = { ...S.importance, byReply };
   persist.set('importanceByReply', byReply);
 }

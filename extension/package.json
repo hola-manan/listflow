@@ -31,7 +31,9 @@
     "workspace"
   ],
   "main": "./dist/extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "onWebviewPanel:weft.panel"
+  ],
   "contributes": {
     "commands": [
       {

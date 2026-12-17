@@ -222,6 +222,9 @@ export class WeftPanel {
     } else if (m.type === 'persist' && m.key) {
       const saved = this.deps.context.workspaceState.get<Record<string, unknown>>(STORE_KEY, {});
       await this.deps.context.workspaceState.update(STORE_KEY, { ...saved, [m.key]: m.value });
+      // The other tabs' copies of the preferences are updated too: each writes whole values, and would otherwise
+      // write over this change with what it read when it opened.
+      for (const p of WeftPanel.open) if (p !== this && !p.disposed) p.send({ type: 'persist', key: m.key, value: m.value });
     } else if (m.type === 'hostAction' && typeof m.action === 'string' && Object.hasOwn(HOST_ACTIONS, m.action)) {
       // The chat's own header buttons: the editor opens chats, as its side bar and title bar do.
       vscode.commands.executeCommand(HOST_ACTIONS[m.action]).then(undefined, (e) => {

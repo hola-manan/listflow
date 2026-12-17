@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readFile, listFiles, repoUrl, repoName, remoteKey, staysInside } from '../dist/workspace/index.js';
 import { readTranscript } from '../dist/import/claude-code-transcript.js';
+import { mergeHistories } from '../ui/src/categories.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-audit-'));
 const tests = {};
@@ -62,6 +63,16 @@ test('a transcript with null and number lines and null blocks still imports', ()
   const chat = readTranscript(lines.join('\n'));
   assert.ok(chat, 'chat was dropped');
   assert.equal(chat.turnCount, 1);
+});
+
+// ── UI: importance saved by two editor tabs ──
+test('two tabs\' importance histories merge, keeping both changes and a first entry from the beginning', () => {
+  const v = (n) => ({ needs_you: n });
+  const mine = [{ at: '', values: v(3) }, { at: '2026-01-02', values: v(4) }];
+  const theirs = [{ at: '', values: v(3) }, { at: '2026-01-03', values: v(5) }];
+  const merged = mergeHistories(theirs, mine);
+  assert.deepEqual(merged.map((e) => e.at), ['', '2026-01-02', '2026-01-03']);
+  assert.deepEqual(mergeHistories([], mine), mine);
 });
 
 let failed = 0;

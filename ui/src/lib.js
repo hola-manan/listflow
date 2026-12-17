@@ -65,7 +65,9 @@ export const Markdown = ({ text, class: cls = '', onLink }) => {
     const a = e.target.closest?.('a');
     if (!a?.href) return;
     e.preventDefault();
-    if (!onLink?.(a.getAttribute('href') ?? '')) window.open(a.href, '_blank');
+    // The link as written: `a.href` is already resolved against the page, so [app.ts](src/app.ts) would point into the app.
+    const written = a.getAttribute('href') ?? '';
+    if (!onLink?.(written) && /^https?:\/\//i.test(written)) window.open(written, '_blank');
   };
   // The whole app re-renders on every streamed token: parse only when the text changes.
   const rendered = useMemo(() => mdToHtml(text), [text]);
