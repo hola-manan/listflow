@@ -37,7 +37,7 @@ export interface ParseContext {
 
 export function parseSortReply(response: string, context: ParseContext): StructureResult {
   const raw = parseJsonObject(response);
-  if (!Array.isArray(raw.items)) throw new SortReplyError('The sorter\'s answer has no "items" list.');
+  if (!Array.isArray(raw.items)) throw new SortReplyError('The distilling agent\'s answer has no "items" list.');
   const haystack = normalize(context.transcript);
   const items = raw.items.slice(0, MAX_ITEMS).flatMap((entry, index) => {
     const item = toItem(entry, index, haystack, context.files);
@@ -55,12 +55,12 @@ export function parseSortReply(response: string, context: ParseContext): Structu
 function parseJsonObject(response: string): Record<string, unknown> {
   const start = response.indexOf('{');
   const end = response.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new SortReplyError('The sorter did not answer with JSON.');
+  if (start < 0 || end <= start) throw new SortReplyError('The distilling agent did not answer with JSON.');
   let value: unknown;
   try { value = JSON.parse(response.slice(start, end + 1)); } catch (e) {
-    throw new SortReplyError(`The sorter's JSON could not be read: ${(e as Error).message}`);
+    throw new SortReplyError(`The distilling agent's JSON could not be read: ${(e as Error).message}`);
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new SortReplyError('The sorter\'s answer is not a JSON object.');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new SortReplyError('The distilling agent\'s answer is not a JSON object.');
   return value as Record<string, unknown>;
 }
 

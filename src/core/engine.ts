@@ -100,7 +100,7 @@ const SIDE_ASK_AGENT = 'antigravity';
 /** Tools that ask the user something; processors never answer these for them. */
 const USER_INPUT_TOOLS = ['AskUserQuestion', PLAN_APPROVAL_TOOL];
 const PLAN_APPROVED_MODE: PermissionMode = 'default';
-const SORT_STOPPED = 'Sorting stopped before it finished.';
+const SORT_STOPPED = 'Distilling stopped before it finished.';
 /** A reply whose sort failed this many times is left unsorted (with its note) instead of retried on every open. */
 const MAX_SORT_ATTEMPTS = 2;
 /** At most this many of a chat's replies wait to be sorted at once (the newest unsorted ones); later opens take the next ones. */
@@ -112,7 +112,7 @@ const HISTORY_SORT_WAIT_MS = 5 * 60_000;
  * the background and the message goes with the raw history meanwhile, rather than waiting on dozens of sorts.
  */
 const MAX_SORTS_TO_WAIT_FOR = 3;
-const STOPPED_WAITING = 'Stopped before sending: Weft was waiting for the earlier replies to be sorted.';
+const STOPPED_WAITING = 'Stopped before sending: Weft was waiting for the earlier replies to be distilled.';
 /** How long stop() waits for cancelled sorts to report, so an engine restart doesn't race their notes. */
 const SORT_STOP_WAIT_MS = 5_000;
 const AGENT_LIMITS_STATE = 'agent-limits';
@@ -1012,7 +1012,7 @@ export class Engine {
       const found = byTurn.get(t.turnId);
       if (found) { entries.push(found); continue; }
       const made = this.sortsInFlight.has(chatKey + t.turnId) ? null : this.entryFor(rt, t.summary, replies.get(t.turnId));
-      if (!made) return { prompt, ttl, rawReason: 'an earlier reply wasn’t sorted yet' };
+      if (!made) return { prompt, ttl, rawReason: 'an earlier reply wasn’t distilled yet' };
       this.store.appendProcessedTurn(rt.info.chatId, made);
       entries.push(made);
     }

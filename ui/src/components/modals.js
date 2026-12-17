@@ -239,7 +239,7 @@ function SettingsModal() {
   };
   const removeKey = async () => { await window.claude.saveSettings({ apiKey: '' }); await refreshApp(); await resortOpenChats(); };
   return html`
-  <${Modal} icon="tune" title="Settings" sub="Sign-in, history, sorting, traffic recording, agent switching and notifications"
+  <${Modal} icon="tune" title="Settings" sub="Sign-in, history, distilling, traffic recording, agent switching and notifications"
     footer=${html`<${Cancel} /><${Primary} icon="check" label="Save" onClick=${save} busy=${busy} />`}>
     <${Field} label="Your name"><input type="text" value=${name} onInput=${(e) => setName(e.currentTarget.value)} placeholder="Shown on the user card" class=${inputCls.replace('font-mono text-mono-md', 'font-body text-body-md')} /><//>
     <${Field} label="Anthropic API key">
@@ -254,7 +254,7 @@ function SettingsModal() {
       </span>
     </label>
     <${Check} checked=${processed} onChange=${setProcessed} title="Send Claude processed history"
-      sub="Each earlier turn goes to Claude as what you asked plus the important items sorted from the reply, instead of every message and tool result. Bugs & fixes and narration are left out. Your next message waits until the last replies are sorted. A reply in progress is never changed. Turn off to send the full history." />
+      sub="Each earlier turn goes to Claude as what you asked plus the important items distilled from the reply, instead of every message and tool result. Bugs & fixes and narration are left out. Your next message waits until the last replies are distilled. A reply in progress is never changed. Turn off to send the full history." />
     <div class=${cx('flex flex-col gap-1.5 pl-7', !processed && 'opacity-50')}>
       <span class="font-body text-label-md text-dark-on-surface">Importance Claude gets, per category</span>
       <div class="flex flex-wrap gap-3">
@@ -268,7 +268,7 @@ function SettingsModal() {
             </select>
           </label>`)}
       </div>
-      <span class="font-body text-body-sm text-dark-on-surface-variant">Applies to replies sorted from now on; earlier turns keep what Claude already has, so its cache stays valid.</span>
+      <span class="font-body text-body-sm text-dark-on-surface-variant">Applies to replies distilled from now on; earlier turns keep what Claude already has, so its cache stays valid.</span>
     </div>
     <${SortingSection} agentId=${sortAgent} setAgentId=${setSortAgent} models=${sortModels} setModels=${setSortModels} />
     <${Check} checked=${oneHour} onChange=${setOneHour} title="Keep Claude’s cache for an hour"
@@ -312,7 +312,7 @@ function OrganizationSection({ ent }) {
       <button type="button" onClick=${() => window.claude.enterpriseCancelSignIn()} class=${link}>Cancel sign-in</button>`
     : ent.isSignedIn ? html`
       <span class=${muted}>Signed in as ${ent.user?.email ?? 'you'}${ent.org ? ` at ${ent.org}` : ''}${ent.user?.role ? ` (${ent.user.role})` : ''}.</span>
-      <span class=${muted}>Reply sorting: ${ent.hasStructurer ? 'included in your license' : 'not included in your license, so replies show unsorted'}.</span>
+      <span class=${muted}>Reply distilling: ${ent.hasStructurer ? 'included in your license' : 'not included in your license, so replies show as a plain list'}.</span>
       <button type="button" onClick=${() => run(() => window.claude.enterpriseSignOut())} disabled=${busy} class=${link}>Sign out</button>`
     : html`
       <span class=${muted}>Your organization manages Weft through ${ent.serverUrl}. Sign in to start chats.</span>

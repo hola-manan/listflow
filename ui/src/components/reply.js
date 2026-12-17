@@ -27,11 +27,11 @@ export const ErrorNote = ({ text }) => html`
 function SortStatus({ reply }) {
   if (reply.isSorting) return html`
     <p class="inline-flex items-center gap-1.5 font-body text-body-sm text-dark-on-surface-variant">
-      <${Icon} name="progress_activity" size=${15} class="animate-spin text-dark-primary" />Sorting the reply…
+      <${Icon} name="progress_activity" size=${15} class="animate-spin text-dark-primary" />Distilling the reply…
     </p>`;
   if (reply.sortError) return html`
     <p class="inline-flex items-start gap-1.5 font-body text-body-sm text-dark-on-surface-variant">
-      <${Icon} name="info" size=${15} class="text-accent mt-0.5" />Couldn't sort this reply: ${reply.sortError}
+      <${Icon} name="info" size=${15} class="text-accent mt-0.5" />Couldn't distill this reply: ${reply.sortError}
     </p>`;
   return null;
 }
@@ -51,7 +51,7 @@ function PlainBody({ chatId, turn }) {
 function SortedBody({ chatId, turn }) {
   const groups = groupReply(turn.reply);
   const shown = CATEGORIES.filter((c) => groups[c.id].length > 0);
-  if (!shown.length) return html`<p class="font-body text-body-sm text-dark-on-surface-variant">Nothing to sort in this reply; see the original below.</p>`;
+  if (!shown.length) return html`<p class="font-body text-body-sm text-dark-on-surface-variant">Nothing to distill in this reply; see the original below.</p>`;
   return html`<div class="flex flex-col gap-4">
     ${shown.map((c) => html`<${CategorySection} key=${c.id} chatId=${chatId} category=${c} entries=${groups[c.id]} scope=${turn.turnId}
       importance=${importanceOfReply(chatId, turn, c.id)} onImportance=${(v) => setReplyImportance(chatId, turn.turnId, c.id, v)} />`)}
@@ -136,7 +136,7 @@ export function ItemCard({ chatId, turnId, item, n, showTurn }) {
     <div class="px-4 pb-4 pt-3 border-t border-dark-surface-container flex flex-col gap-3">
       ${item.description ? html`<${Markdown} text=${item.description} class=${cx('font-body text-body-md text-dark-on-surface-variant', item.category && 'border-l-2 border-dark-outline-variant pl-3')} />`
         : html`<p class="font-body text-body-sm text-dark-on-surface-variant italic">No further detail.</p>`}
-      ${item.isVerbatim === false && html`<p class="font-body text-body-sm text-dark-on-surface-variant italic">The sorter's wording, not found word for word in the turn.</p>`}
+      ${item.isVerbatim === false && html`<p class="font-body text-body-sm text-dark-on-surface-variant italic">Distilled wording, not found word for word in the turn.</p>`}
       ${item.facts?.length > 0 && html`
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
           ${item.facts.map((f) => html`

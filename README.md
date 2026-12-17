@@ -1,7 +1,7 @@
 # Weft
 
 A desktop app around Claude Code. Claude runs exactly as it does in the
-terminal; Weft changes only what you see. Each reply is sorted into what
+terminal; Weft changes only what you see. Each reply is distilled into what
 needs you, what was built, findings, next steps and fixes, and every token
 that goes in or out is yours to process. What it shows and why: `docs/spec.md`.
 
@@ -17,13 +17,13 @@ that goes in or out is yours to process. What it shows and why: `docs/spec.md`.
 │ ├─ capture proxy per chat ──► api.anthropic.com (raw traffic,     │
 │ │    processed history, 1-hour cache)                             │
 │ ├─ src/processors/ YOUR logic: structure replies, tokens, memory  │
-│ └─ src/categorize/ sorts finished replies with the chat's agent    │
+│ └─ src/categorize/ distills finished replies with the chat's agent    │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
 ## Run it
 
-You need Node 20+ and git. Replies are sorted by the chat's own agent, so
+You need Node 20+ and git. Replies are distilled by the chat's own agent, so
 Claude Code alone is enough. For Side Ask on Antigravity and switching to
 Antigravity when Claude hits its limit, have the Antigravity CLI (`agy`) on
 your PATH and signed in when the app starts. Without it, Side Ask runs on a
@@ -65,19 +65,19 @@ npm run test:app     # drives the real app window (Linux: prefix with xvfb-run -
 | **Window** | No title bar or menu bar. Drag the window by the empty part of the tab strip. On Windows and Linux the system's own minimize / maximize / close (with Windows 11 snap layouts) sit in the top-right corner in the app's colors; macOS keeps its usual title bar. |
 | **Tabs** | Several chats run at once. Files open as read-only, highlighted tabs; Markdown files open as a rendered preview, with a Source switch, and links to other files in the folder open them in a tab. A coral dot means a chat is waiting for you. |
 | **Files** | The switch at the top of the left rail shows the connected folder as a tree: expand and collapse folders, click a file to open it. It refreshes when a turn ends, or with ↻. Files matching the folder's ignore patterns aren't shown. |
-| **Sorted replies** | When a turn ends, its reply shows straight away as a split list. The chat's own agent then reads the whole turn (prompt, notes between steps, tool calls, their results, final reply) on a cheap model at low effort (Haiku for Claude Code, Gemini 4 Hydrogen (low) for Antigravity; ⚙ Settings can pick another agent or model), and the reply switches to categories: **Needs you**, **What it built**, **Findings** (discoveries folded), **What's next**, **Bugs & fixes** (its own fixed mistakes folded to a count). Each item quotes the turn; a quote not found word for word is labelled. **See original reply** is always at the bottom. Every reply is sorted; replies that finished unsorted (or whose sort failed) are sorted when you open their chat. Sorting sends each turn to the sorting agent's vendor (Anthropic for Claude Code, Google for Antigravity). |
+| **Distilled replies** | When a turn ends, its reply shows straight away as a split list. The chat's own agent then reads the whole turn (prompt, notes between steps, tool calls, their results, final reply) on a cheap model at low effort (Haiku for Claude Code, Gemini 4 Hydrogen (low) for Antigravity; ⚙ Settings can pick another agent or model), and the reply switches to categories: **Needs you**, **What it built**, **Findings** (discoveries folded), **What's next**, **Bugs & fixes** (its own fixed mistakes folded to a count). Each item quotes the turn; a quote not found word for word is labelled. **See original reply** is always at the bottom. Every reply is distilled; replies that finished undistilled (or whose distillation failed) are distilled when you open their chat. Distilling sends each turn to the distilling agent's vendor (Anthropic for Claude Code, Google for Antigravity). |
 | **Importance sliders** | One per category in every reply, 1–5. They apply forward only: moving one changes that reply, and the value becomes the default for replies after it; earlier replies keep theirs. The whole-chat view shows and sets the current defaults. Items without a score always show. |
 | **Whole chat** | Switch at the top of a chat: everything built and found so far, plus the questions and next steps no later turn has settled. |
 | **Agents** | Pick Claude Code or Antigravity per chat in the composer's agent menu. The new agent gets the chat so far as a transcript; going back to one the chat ran on before resumes its own session, model and permissions, and it gets only what happened while it was away. |
 | **Switch at Claude's limit** | When Claude Code stops at its usage limit, a rate limit (after Claude Code's own retries) or out of credits, the chat moves to Antigravity with the chat so far and your cut-off request runs again there. A note in the chat says why and when Claude's limit resets. While Claude is known to be at its limit, other chats start on Antigravity without trying Claude first. Your first message after the reset time moves the chat back to Claude. Both are on by default and can be turned off in ⚙ Settings (`autoSwitchToAgy`, `switchBackToClaude` in `settings.json`). Moving sends the chat to Google. |
-| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, then the items sorted from the reply that score 4 or 5; Bugs & fixes and narration left out) instead of every message, tool call and tool result. Your next message waits until the last replies are sorted. The cutoff is set per category in ⚙ Settings. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
-| **Composer** | Attach files from the connected folder, pick agent, model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. While a reply runs, Enter (or Queue) queues your message; queued messages show under the reply and go out together when it ends, once its reply is sorted (see Processed history, and `docs/spec.md` section 4). New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
+| **Processed history** | From a chat's second turn, Claude gets each earlier turn as a short entry (what you asked, then the items distilled from the reply that score 4 or 5; Bugs & fixes and narration left out) instead of every message, tool call and tool result. Your next message waits until the last replies are distilled. The cutoff is set per category in ⚙ Settings. The turn in progress is never changed. Claude's prompt cache is kept for an hour. Both are on by default and can be turned off in ⚙ Settings. See [Processed history](#processed-history). |
+| **Composer** | Attach files from the connected folder, pick agent, model and effort, set permissions (Full access / Read + Edit / Ask before shell / Read-only), Send or Stop. While a reply runs, Enter (or Queue) queues your message; queued messages show under the reply and go out together when it ends, once its reply is distilled (see Processed history, and `docs/spec.md` section 4). New chats start in Full access unless the connected folder's access level says otherwise; with no folder they run in your home folder. |
 | **Permission card** | In Read + Edit, Ask before shell or Read-only mode, when Claude wants to run a command or edit a file, you get Allow / Always allow / Deny, right in the chat. |
 | **Question and plan cards** | When Claude asks mid-task (`AskUserQuestion`), pick an option, type your own, or Skip; your answer goes back to Claude. When it asks to approve a plan (`ExitPlanMode`), read the plan, then Approve or Keep planning with feedback. Only you answer these, in every permission mode. |
 | **Side Ask** | Off-record questions in the right drawer, answered by Antigravity (`agy`). Its first question carries the chat's whole transcript (prompts, replies, tool calls and results); follow-ups carry only what the chat added since. It runs read-only, and nothing goes back into the chat. |
 | **Connect folder** | Sets the folder new chats work in, with ignore patterns and an access level (Full access by default). |
 | **Connect Git** | Clones from GitHub, GitLab, Bitbucket or SSH using your own git credentials, into `~/Weft/repos/<name>` (`<owner>-<name>` when another repo already has that name), with submodules. The repo's default branch is picked first, or you choose one. Connecting a repo again brings it up to date; uncommitted changes and local commits are never touched. Closing the dialog stops a clone. Recent repos are remembered. |
-| **Claude Code chats** | The first time the app starts, it offers (once) to bring in the chats you had in Claude Code (`~/.claude/projects`). They appear in Recent lists with their titles and folders, and sending a message continues one where it left off. You choose whether every imported reply is sorted right away (three replies at a time across chats, so your live chats keep a free place; progress in the left rail) or as you open each chat. After that, Weft keeps up: chats you start in Claude Code later show up by themselves, and turns you have in Claude Code with a chat Weft has are added to it (sorted when you open it). |
+| **Claude Code chats** | The first time the app starts, it offers (once) to bring in the chats you had in Claude Code (`~/.claude/projects`). They appear in Recent lists with their titles and folders, and sending a message continues one where it left off. You choose whether every imported reply is distilled right away (three replies at a time across chats, so your live chats keep a free place; progress in the left rail) or as you open each chat. After that, Weft keeps up: chats you start in Claude Code later show up by themselves, and turns you have in Claude Code with a chat Weft has are added to it (distilled when you open it). |
 | **Recent lists** | Saved chats. Reopening one redraws it from the logs and resumes its Claude session. |
 | **Notifications** | When a chat needs your answer (a permission, a question or a plan to approve), finishes, or fails, and you're in another tab or another app, your system shows a notification; click it to go to the chat. Messages queued behind a turn give one notification, when the last is done. Nothing for Side Ask or a turn you stopped. On by default; ⚙ Settings, **Notify me about chats** (`notifications` in `settings.json`). In the VS Code extension they're the editor's own notifications. |
 | **Keyboard shortcuts** | New chat, closing and switching tabs, the prompt box, Stop, moving through a reply's items, the sidebars and the dialogs. **?** or Ctrl+/ (⌘/ on a Mac) lists them, and so does the keyboard button next to ⚙ Settings. See [Keyboard shortcuts](#keyboard-shortcuts). |
@@ -112,12 +112,12 @@ Each one is an object with any of these hooks (`src/core/processor.ts`):
 | Hook | Gets | Can |
 |---|---|---|
 | `structure(turn)` | the finished turn: final text, all events, raw API calls, files changed, tokens | **return the list to display** right away: items, facts, `scores.importance` |
-| `refine(turn, ctx, shown)` | the same, after the list is shown and the chat is free | **return a better list** (e.g. sorted by another model); `shouldRefine(turn)` says whether to run |
+| `refine(turn, ctx, shown)` | the same, after the list is shown and the chat is free | **return a better list** (e.g. distilled by another model); `shouldRefine(turn)` says whether to run |
 | `onPrompt(prompt)` | your prompt before sending | rewrite it (e.g. inject project memory) |
 | `onEvent(event)` | every event live, including stream chunks | observe |
 | `onApiExchange(ex)` | every raw API request and response, with token usage | observe |
 | `onTurnEnd(turn)` | the whole turn, after structuring | observe (e.g. update project memory) |
-| `processTurn(turn)` | the finished turn (main chats only) | **return `{ user, assistant }`**: what Claude gets of this turn from now on. First processor that returns wins; otherwise the sorted items (see [Processed history](#processed-history)). Runs in the background; keep it deterministic |
+| `processTurn(turn)` | the finished turn (main chats only) | **return `{ user, assistant }`**: what Claude gets of this turn from now on. First processor that returns wins; otherwise the distilled items (see [Processed history](#processed-history)). Runs in the background; keep it deterministic |
 | `onToolRequest(req)` | a permission request (not Claude's questions or plan approval) | return `'allow'` / `'deny'` |
 
 `ctx.publish(data)` sends anything to the UI as a `processor.output` event.
@@ -130,12 +130,12 @@ scores items by diff size.
 
 Included and on: `redact-secrets`, `auto-approve-reads`, `token-ledger` (CSV per
 API call and per turn) and `chat-export` (a Markdown transcript per chat). Also
-`sort-replies` (`src/categorize/`), which sorts every main-chat reply with the
+`sort-replies` (`src/categorize/`), which distills every main-chat reply with the
 chat's own agent (or the one picked in ⚙ Settings) and keeps each chat's open
-items in `processors/sort-replies/<chatId>.open.json`. It starts the sorting
+items in `processors/sort-replies/<chatId>.open.json`. It starts the distilling
 agent when the turn begins, so its start-up overlaps the chat's work instead
-of delaying the sort. Nothing from the turn is sent until it ends. Each waiting
-sorter holds about 100-150 MB of memory while the chat works. Claude Code sorts
+of delaying the distillation. Nothing from the turn is sent until it ends. Each waiting
+distiller holds about 100-150 MB of memory while the chat works. Claude Code distills
 in a lean read-only session: only Read and Grep, no CLAUDE.md, hooks or MCP
 servers, and nothing saved to `~/.claude/projects`.
 
@@ -174,9 +174,9 @@ Weft can run under a company's enterprise server (`../../enterprise-layer`; its 
 
 When it's on (all in `src/enterprise/`, which wraps the agent adapters; the engine and Claude Code run as before):
 - **Sign-in:** Settings, Organization. A short code, confirmed in the browser with the company's single sign-on. The refresh token is encrypted with your OS keychain in `enterprise-state.json` in the user-data folder.
-- **Policy before each agent session:** the server checks the agent, model, permission level, repository and limits on the first message of each session (main chats, Side Ask and the sorter). A refused session never starts the agent, and the turn ends with the reason. Later turns re-check the cached policy, so policy changes and sign-out apply from the next message. The permission picker only offers the levels the policy allows, and new chats start at the most it allows.
+- **Policy before each agent session:** the server checks the agent, model, permission level, repository and limits on the first message of each session (main chats, Side Ask and the distiller). A refused session never starts the agent, and the turn ends with the reason. Later turns re-check the cached policy, so policy changes and sign-out apply from the next message. The permission picker only offers the levels the policy allows, and new chats start at the most it allows.
 - **Policy before each command:** a Claude Code `PreToolUse` hook checks every shell command against the policy's blocked commands, in every permission mode including Full access. Antigravity has no such hook, so under the enterprise layer it runs no commands at all (`command(*)` is denied, and Full access runs as Read + Edit). A chat that moves to Antigravity, by hand or at Claude's limit, goes through the same session check, at the most the policy allows for Antigravity.
-- **Reply sorting is licensed:** the structurer runs only when the license includes `structurer` (and the org's admin hasn't switched it off).
+- **Reply distilling is licensed:** the structurer runs only when the license includes `structurer` (and the org's admin hasn't switched it off).
 - **What's sent:** session details only: who signed in, each session's agent, model, permission level, repository id (`host/owner/name` from the git remote, or `local/<folder>`) and outcome, permission and model changes, and per-turn tokens, cost and duration. Never prompts, replies, commands, file paths or file contents, whatever the org's prompt-capture setting is. Token counts leave out cache reads, so a daily token budget measures new work.
 
 Where this departs from the layer's integration guide, and why:
@@ -191,7 +191,7 @@ Limits: the server URL comes from an environment variable or the user's own `set
 `src/adapters/antigravity.ts` runs `agy --input-format stream-json
 --output-format stream-json -p ""`: one process per chat or side thread, one
 turn per stdin line, so follow-ups keep the conversation. It runs Side Ask, the
-reply sorter for its own chats, and main chats (picked by hand, or after Claude's limit). agy
+reply distiller for its own chats, and main chats (picked by hand, or after Claude's limit). agy
 can't fork a Claude session, so the engine sends the main chat as a transcript
 (`src/core/side-context.ts` for Side Ask, `src/core/handoff.ts` when a chat
 moves to another agent). The transcript goes through your processors'
@@ -227,7 +227,7 @@ agy starting up.
 - **Moving** (`src/core/engine.ts`): when a main chat's turn ends at a limit,
   the engine closes the Claude session, points the chat at Antigravity, emits
   `agent.switched` and sends the cut-off request again (`turn.start.retryOf`)
-  with the chat so far. The cut-off reply isn't sorted. A usage limit with a
+  with the chat so far. The cut-off reply isn't distilled. A usage limit with a
   reset time is remembered (store state `agent-limits`), so other chats go to
   Antigravity first until then.
 - **Going back**: the first message after the reset time moves the chat back
@@ -249,27 +249,27 @@ against the real `agy` or a real claude.ai plan limit.
 Claude Code sends Claude the whole conversation on every call: every earlier
 prompt, reply, tool call and tool result. Weft sends what matters instead.
 
-- **After each turn is sorted** (decided 2026-12-15), it becomes one entry:
-  your message, then the sorted items whose importance passes the cutoff for
+- **After each turn is distilled** (decided 2026-12-15), it becomes one entry:
+  your message, then the distilled items whose importance passes the cutoff for
   their category, grouped as Needs you, Built, Findings and Next steps (title,
   file, evidence and the quote). The cutoff is 4 (scores 4 and 5) for each,
   and can be set per category in ⚙ Settings (`historyMinImportance`). Left
   out entirely: Bugs & fixes (own and preexisting, whatever the score), items
-  with no score, the sorter's one-line summary, and everything the sorter
+  with no score, the distiller's one-line summary, and everything the distiller
   doesn't make an item of (narration, tool calls and output, thinking). Your
   answers to Claude's questions and plans during the turn stay. Entries are
   appended to `processed-history.jsonl` and never edited, so a new cutoff
-  applies to replies sorted after it. A processor's `processTurn` hook can
+  applies to replies distilled after it. A processor's `processTurn` hook can
   replace this.
-- **Waiting for the sort:** a message sent while an earlier reply is still
-  being sorted waits for it (the chat shows "waiting"). Unsorted earlier
-  replies are queued then too, and a failed sort gets its second try. After
+- **Waiting for the distillation:** a message sent while an earlier reply is still
+  being distilled waits for it (the chat shows "waiting"). Undistilled earlier
+  replies are queued then too, and a failed distillation gets its second try. After
   5 minutes the message goes anyway, with the raw history. With more than 3
-  replies to sort (an old or imported chat), it doesn't wait: it goes with
-  the raw history while they're sorted. Stop cancels the waiting message and
+  replies to distill (an old or imported chat), it doesn't wait: it goes with
+  the raw history while they're distilled. Stop cancels the waiting message and
   puts it back in the composer, with any messages queued after it, in the
   order you wrote them.
-- **A turn that can't be sorted** (no agent can sort, sorting is
+- **A turn that can't be distilled** (no agent can distill, distilling is
   off for the organization, the reply was empty, or both tries failed) goes as
   your message and Claude's final reply, without a work log.
 - Entries made before 2026-12-15 (the answer and a work log) are replaced by
@@ -310,7 +310,7 @@ prompt, reply, tool call and tool result. Weft sends what matters instead.
   cache for an hour** off to go back to 5 minutes, where Claude Code's own
   markers are left as they are.
 - **Falls back to the raw history** when an earlier turn's entry isn't
-  ready yet (its sort didn't finish within 5 minutes, or was stopped), when processed history is off, on a chat's first turn, and on
+  ready yet (its distillation didn't finish within 5 minutes, or was stopped), when processed history is off, on a chat's first turn, and on
   Side Ask. `turn.end` says which (`history.mode`, `history.reason`).
 - Only the main agent's calls are changed. Subagents, compaction's own
   summary call and title calls have a different system prompt and pass

@@ -1,7 +1,7 @@
 {
   "name": "weftcode",
   "displayName": "Weftcode",
-  "description": "Claude Code as sorted, filterable lists: what needs you, what was built, findings, next steps and fixes. Runs in VS Code, Antigravity, Cursor and other VS Code-based editors.",
+  "description": "Claude Code as distilled, filterable lists: what needs you, what was built, findings, next steps and fixes. Runs in VS Code, Antigravity, Cursor and other VS Code-based editors.",
   "version": "0.1.0",
   "publisher": "weftcode",
   "license": "UNLICENSED",
@@ -270,7 +270,7 @@
     "viewsWelcome": [
       {
         "view": "weft.chats",
-        "contents": "Every reply is sorted into what needs you, what was built, findings, next steps and fixes.\n[New Chat](command:weft.newChat)"
+        "contents": "Every reply is distilled into what needs you, what was built, findings, next steps and fixes.\n[New Chat](command:weft.newChat)"
       }
     ]
   },

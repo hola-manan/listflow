@@ -29,7 +29,7 @@ export function ChatSummary({ chat }) {
   return html`
   <section aria-label="Whole chat" class="flex flex-col gap-5">
     <p class="font-body text-body-sm text-dark-on-surface-variant">
-      From ${sorted} sorted repl${sorted === 1 ? 'y' : 'ies'}${sorted < total ? ` (${total - sorted} not sorted)` : ''}. Settled questions and next steps drop off.
+      From ${sorted} distilled repl${sorted === 1 ? 'y' : 'ies'}${sorted < total ? ` (${total - sorted} not distilled)` : ''}. Settled questions and next steps drop off.
     </p>
     ${shown.length === 0 && html`<p class="font-body text-body-md text-dark-on-surface-variant">Nothing open, built or found yet.</p>`}
     ${shown.map((c) => html`<${CategorySection} key=${c.id} chatId=${id} category=${c} label=${c.chatLabel} entries=${groups[c.id]} scope="chat" showTurn=${turnLabel}
