@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { notifyInEditor } from './notify.js';
 import { widenPath, findOnPath } from './paths.js';
 import { WeftPanel, type PanelDeps } from './panel.js';
 import { ChatsTree, recentChats, chatDescription } from './chats-tree.js';
@@ -16,10 +17,11 @@ export async function activate(context: vscode.ExtensionContext) {
   /** Starts the engine the first time it's needed (after PATH is widened: the agent registry reads it on load). */
   const startService = async () => {
     const { WeftService } = await import('../../src/host/service.js');
-    const created = new WeftService(createPlatform(context, (channel, payload) => {
+    const platform = createPlatform(context, (channel, payload) => {
       WeftPanel.emit(channel, payload);
       if (channel === 'claude:event') tree.onEvent(payload as { type?: string });
-    }));
+    });
+    const created = new WeftService({ ...platform, notify: notifyInEditor });
     await created.start();
     service = created;
     tree.refresh();

@@ -41,6 +41,11 @@ Right-click selected code for **Weft: Add Selection to Chat**. Right-click a fil
 open in the editor, and **View diff** shows what changed. Closing a chat's tab doesn't stop it while it works; open it
 again from Lists to pick it up.
 
+When a chat needs your answer (a permission, a question, a plan to approve), finishes, or fails while its tab isn't
+in front, the editor shows a notification with **Open chat**. VS Code gives extensions no way to raise the system's
+own notification, so one that arrives while the editor is in the background waits in the editor until you come back.
+Turn them off in Weft's Settings (**Notify me about chats**).
+
 ## Settings
 
 | Setting | Default | |

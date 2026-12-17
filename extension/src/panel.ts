@@ -95,6 +95,9 @@ export class WeftPanel {
     return [...WeftPanel.open].at(-1);
   }
 
+  /** Whether a tab showing this chat is on screen (in front in its editor group). */
+  static isShowing(chatId: string) { return [...WeftPanel.open].some((p) => p.chatId === chatId && !p.disposed && p.panel.visible); }
+
   /** Sends an engine event to every open tab; each screen keeps only its own chat's events. */
   static emit(channel: string, payload: unknown) {
     const ev = (channel === 'claude:gitProgress' ? { type: 'git.progress', line: payload } : payload) as { type: string; chatId?: string };

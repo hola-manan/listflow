@@ -79,4 +79,41 @@ exports.run = async () => {
   await vscode.commands.executeCommand('weft.newChat');
   assert.ok(await until(() => weftTabs().length === 2), 'the second chat did not open');
   assert.strictEqual(groupOf(weftTabs()[0]), groupOf(weftTabs()[1]), 'chats should share one group');
+
+  await checkNotifications(api, handlers);
 };
+
+/**
+ * A chat whose tab isn't open notifies in the editor, and "Open chat" brings it up. The engine's events are fed to the
+ * service directly, so no agent runs; the editor's message calls are replaced to see what would be shown.
+ */
+async function checkNotifications(api, handlers) {
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  const chat = await handlers.createChat({});
+  await handlers.renameChat(chat.chatId, 'Fix the build');
+  const listeners = api.service().engine.listeners.get('*');
+  const fire = (ev) => { for (const fn of listeners) fn({ chatId: chat.chatId, ...ev }); };
+  const shown = [];
+  const original = { info: vscode.window.showInformationMessage, warn: vscode.window.showWarningMessage };
+  vscode.window.showInformationMessage = async (message, ...items) => { shown.push({ kind: 'info', message }); return items[0]; };
+  vscode.window.showWarningMessage = async (message) => { shown.push({ kind: 'warning', message }); return undefined; };
+  try {
+    fire({ type: 'turn.start', turnId: 't1' });
+    fire({ type: 'status', state: 'running' });
+    fire({ type: 'turn.end', turnId: 't1', ok: true, resultText: '## Build fixed\nDetails follow.' });
+    fire({ type: 'status', state: 'idle' });
+    assert.deepStrictEqual(shown, [{ kind: 'info', message: 'Fix the build: Build fixed' }], 'a finished chat out of view should notify once');
+    // The fake picks "Open chat".
+    assert.ok(await until(() => weftTabs().some((t) => t.label === 'Fix the build')), 'Open chat did not bring the chat up');
+
+    fire({ type: 'permission.request', requestId: 'r1', toolName: 'Bash', title: 'Run npm test', input: {} });
+    fire({ type: 'permission.request', requestId: 'r1', toolName: 'Bash', title: 'Run npm test', input: {} });
+    const warnings = shown.filter((s) => s.kind === 'warning');
+    // The tab is open now, but VS Code's window may not be focused under test, so it can still notify; once at most.
+    assert.ok(warnings.length <= 1, 'a permission request should notify at most once');
+    if (warnings.length) assert.strictEqual(warnings[0].message, 'Fix the build: Run npm test');
+  } finally {
+    vscode.window.showInformationMessage = original.info;
+    vscode.window.showWarningMessage = original.warn;
+  }
+}
