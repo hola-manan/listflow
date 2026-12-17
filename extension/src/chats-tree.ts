@@ -46,9 +46,9 @@ export class ChatsTree implements vscode.TreeDataProvider<Chat>, vscode.Disposab
     this.changed.dispose();
   }
 
-  /** Engine events that change the list: titles, order, working or not, and import progress. */
+  /** Engine events that change the list: titles, order, working or not, the import, and its progress. */
   onEvent(ev: { type?: string } & Partial<ImportProgress>) {
-    if (ev.type === 'chat.updated' || ev.type === 'status') this.refresh();
+    if (ev.type === 'chat.updated' || ev.type === 'status' || ev.type === 'import.done') this.refresh();
     if (ev.type === 'import.progress' && this.view) {
       const p = ev as ImportProgress;
       const settled = p.sorted + p.failed;

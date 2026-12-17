@@ -236,6 +236,8 @@ export type CoreEvent = Base &
     /** waiting: a message is held until the sorter finishes the chat's earlier replies (processed history). */
     | { type: 'status'; state: ChatStatus | 'closed' }
     | { type: 'chat.updated'; chat: ChatInfo }
+    /** Turns the chat had elsewhere were added (Engine.appendImportedTurns): redraw it if it's open. Not saved. */
+    | { type: 'chat.synced'; turnIds: string[] }
     /** Messages sent while a turn ran, waiting to go together as the next turn. Not saved (like chat.updated). */
     | { type: 'queue.updated'; queued: QueuedMessage[] }
     | {
@@ -257,6 +259,9 @@ export type ChatStatus = 'idle' | 'waiting' | 'running';
 
 /** A chat's title until its first message names it; a chat still titled this and never sent is unused. */
 export const NEW_CHAT_TITLE = 'New chat';
+
+/** What a turn the agent started itself says in place of a prompt (transcripts, history, the sorter). */
+export const AGENT_TURN_TEXT = '(No message from the user: the agent carried on by itself, for example after a background task it started finished.)';
 
 /** A message sent while the chat was busy; it goes out when the running turn ends. */
 export interface QueuedMessage { queuedId: string; text: string; attachments: string[]; at: string }
