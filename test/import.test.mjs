@@ -1,11 +1,11 @@
 // Unit tests for bringing in Claude Code chats (src/import/, docs/spec.md section 3):
-// reading their files into Weft chats, and the once-per-user import with its sorting.
+// reading their files into Weft chats, the once-per-user import with its sorting, and keeping up afterwards.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readTranscript, promptOf, createClaudeCodeImport } from '../dist/import/index.js';
-import { Engine } from '../dist/core/index.js';
+import { readTranscript, readTranscriptSoFar, promptOf, createClaudeCodeImport } from '../dist/import/index.js';
+import { Engine, AGENT_TURN_TEXT } from '../dist/core/index.js';
 import { claudeAdapter } from '../dist/adapters/index.js';
 
 const SESSION = { sessionId: 's-1', cwd: 'C:\\work\\app' };
@@ -43,21 +43,39 @@ const transcript = file([
 const tests = {
   'turns start at prompts and slash commands; unanswered ones are dropped'() {
     const chat = readTranscript(transcript);
-    assert.equal(chat.turnCount, 2);
+    assert.equal(chat.turnCount, 3);
     const starts = chat.events.filter((e) => e.type === 'turn.start').map((e) => e.text);
-    assert.deepEqual(starts, ['Fix the login bug in auth.ts', '/review auth.ts']);
+    assert.deepEqual(starts, ['Fix the login bug in auth.ts', AGENT_TURN_TEXT, '/review auth.ts']);
   },
-  'a background-task notice joins the turn in progress; subagent work is left out'() {
+  'work after a background-task notice is a turn Claude started, stored like a live one; subagent work is left out'() {
     const chat = readTranscript(transcript);
-    const firstEnd = chat.events.find((e) => e.type === 'turn.end');
-    assert.equal(firstEnd.resultText, 'Tests passed.');
+    const [firstEnd, agentEnd] = chat.events.filter((e) => e.type === 'turn.end');
+    assert.equal(firstEnd.resultText, 'Fixed. Tests are running in the background.');
+    const agentStart = chat.events.filter((e) => e.type === 'turn.start')[1];
+    assert.deepEqual([agentStart.startedBy, agentStart.originalText, agentEnd.turnId, agentEnd.resultText], ['agent', '', agentStart.turnId, 'Tests passed.']);
     const texts = chat.events.filter((e) => e.type === 'assistant.message').flatMap((e) => e.content.filter((b) => b.type === 'text').map((b) => b.text));
     assert.ok(!texts.includes('subagent chatter'));
+  },
+  'a background-task notice that comes while Claude is still working joins that turn'() {
+    const chat = readTranscript(file([
+      user('Run the tests'),
+      assistant('n1', toolUse('t1', 'Bash', { command: 'npm test' })),
+      user('<task-notification>build finished</task-notification>', { promptSource: 'system' }),
+      toolResult('t1', 'ok'),
+      assistant('n2', text('All green.')),
+    ]));
+    assert.equal(chat.turnCount, 1);
+    assert.equal(chat.events.find((e) => e.type === 'turn.end').resultText, 'All green.');
+  },
+  "a chat file's name is its session: a forked chat's file starts with entries copied from the one it came from"() {
+    const forked = file([user('Fix the login bug in auth.ts'), assistant('f1', text('Done.')), user('And the logout bug?', { sessionId: 's-2' }), assistant('f2', text('Done too.'), { sessionId: 's-2' })]);
+    assert.equal(readTranscriptSoFar(forked, 'never', { sessionId: 's-2' }).chat.sessionId, 's-2');
+    assert.equal(readTranscript(forked).sessionId, 's-1');
   },
   'blocks of one API message become one message; tool calls and results come through in order'() {
     const chat = readTranscript(transcript);
     const first = chat.events.slice(0, chat.events.findIndex((e) => e.type === 'turn.end') + 1);
-    assert.deepEqual(first.map((e) => e.type), ['turn.start', 'assistant.message', 'tool.call', 'tool.result', 'assistant.message', 'tool.call', 'tool.result', 'assistant.message', 'assistant.message', 'turn.end']);
+    assert.deepEqual(first.map((e) => e.type), ['turn.start', 'assistant.message', 'tool.call', 'tool.result', 'assistant.message', 'tool.call', 'tool.result', 'assistant.message', 'turn.end']);
     assert.deepEqual(first[1].content.map((b) => b.type), ['thinking', 'text', 'tool_use']);
     assert.equal(first[3].content, 'The file was updated');
   },
@@ -125,6 +143,33 @@ const tests = {
     assert.deepEqual(chat.events.filter((e) => e.type === 'turn.start').map((e) => e.text), ['First', 'Second']);
     assert.equal(chat.events.filter((e) => e.type === 'turn.end').at(-1).resultText, 'three');
   },
+  'a chat still going on: its last turn can wait until it is finished'() {
+    const done = file([user('First'), assistant('m1', text('one')), user('Second'), assistant('m2', text('two'))]);
+    assert.equal(readTranscriptSoFar(done, 'always').chat.turnCount, 1);
+    assert.equal(readTranscriptSoFar(done, 'always').isHolding, true);
+    assert.deepEqual([readTranscriptSoFar(done, 'if-open').chat.turnCount, readTranscriptSoFar(done, 'if-open').isHolding], [2, false]);
+    assert.equal(readTranscriptSoFar(done, 'never').chat.turnCount, 2);
+  },
+  'a last turn waiting on a tool, or on Claude after a tool, looks open; Claude Code\'s turn-end note closes it'() {
+    const base = [user('First'), assistant('m1', text('one')), user('Second'), assistant('m2', text('Running the tests.'))];
+    const waitingOnTool = file([...base, assistant('m2', toolUse('t9', 'Bash', { command: 'npm test' }))]);
+    assert.deepEqual([readTranscriptSoFar(waitingOnTool, 'if-open').chat.turnCount, readTranscriptSoFar(waitingOnTool, 'if-open').isHolding], [1, true]);
+    const afterTool = file([...base, assistant('m2', toolUse('t9', 'Bash', { command: 'npm test' })), toolResult('t9', 'ok')]);
+    assert.equal(readTranscriptSoFar(afterTool, 'if-open').isHolding, true);
+    const stopReason = file([...base, { ...assistant('m3', text('Let me check.')), message: { id: 'm3', model: 'claude-opus-5-5', content: [text('Let me check.')], stop_reason: 'tool_use' } }]);
+    assert.equal(readTranscriptSoFar(stopReason, 'if-open').isHolding, true);
+    const noted = file([...base, { type: 'system', subtype: 'turn_duration', timestamp: at(), ...SESSION }]);
+    assert.equal(readTranscriptSoFar(noted, 'if-open').isHolding, false);
+    // Long quiet: only a tool call still without its result keeps the turn waiting (a long build); one that has it doesn't.
+    assert.deepEqual([readTranscriptSoFar(waitingOnTool, 'if-tool-pending').chat.turnCount, readTranscriptSoFar(waitingOnTool, 'if-tool-pending').isHolding], [1, true]);
+    assert.deepEqual([readTranscriptSoFar(afterTool, 'if-tool-pending').chat.turnCount, readTranscriptSoFar(afterTool, 'if-tool-pending').isHolding], [2, false]);
+    // Given up on (Claude Code quit midway): taken as it is.
+    assert.equal(readTranscriptSoFar(waitingOnTool, 'never').chat.turnCount, 2);
+  },
+  'a chat whose only turn is still going on has nothing to show yet'() {
+    const r = readTranscriptSoFar(file([user('First'), assistant('m1', text('one'))]), 'always');
+    assert.deepEqual([r.chat, r.isHolding], [null, true]);
+  },
 };
 
 for (const [name, fn] of Object.entries(tests)) {
@@ -155,8 +200,10 @@ function claudeCodeFolder() {
 }
 
 /** A real engine and store, with sorting replaced by sorts the test settles itself. */
-function setUp({ canSort = true, passedOver = 0 } = {}) {
-  const engine = new Engine({ dataDir: fs.mkdtempSync(path.join(tmp, 'data-')) }, [], [claudeAdapter]);
+function setUp({ canSort = true, passedOver = 0, processors = [], clock: now = Date.now, watch = false, timings = {} } = {}) {
+  const engine = new Engine({ dataDir: fs.mkdtempSync(path.join(tmp, 'data-')) }, processors, [claudeAdapter]);
+  const events = [];
+  engine.on('*', (ev) => events.push(ev));
   const sorts = [];
   const sorting = Object.assign(Object.create(engine), {
     sortAllReplies(chatId) {
@@ -170,10 +217,16 @@ function setUp({ canSort = true, passedOver = 0 } = {}) {
     },
   });
   const reports = [];
-  const importer = (projectsDir) => createClaudeCodeImport({
-    engine: sorting, projectsDir, tempDir, permissionMode: 'acceptEdits', canSort: () => canSort, onProgress: (p) => reports.push(p),
-  });
-  return { engine, store: engine.getStore(), sorts, reports, importer };
+  const importers = [];
+  const importer = (projectsDir) => {
+    const imp = createClaudeCodeImport({
+      engine: sorting, projectsDir, tempDir, permissionMode: 'acceptEdits', canSort: () => canSort, onProgress: (p) => reports.push(p),
+      sync: { now, watch, ...timings },
+    });
+    importers.push(imp);
+    return imp;
+  };
+  return { engine: sorting, store: engine.getStore(), sorts, reports, importer, events, importers };
 }
 const tick = () => new Promise((r) => setImmediate(r));
 /** A Claude Code folder with `count` chats of one reply each, in one folder. */
@@ -360,6 +413,369 @@ const serviceTests = {
   },
 };
 
+// --- Keeping up after the import (new chats, and turns had in Claude Code since) ---
+
+/** A clock the test moves: files written "now" are still being written to. */
+const fakeClock = () => { let t = Date.now(); return { now: () => t, pass: (ms) => { t += ms; } }; };
+const QUIET = 30_000;
+const STALE = 10 * 60_000;
+const ABANDONED = 24 * 60 * 60_000;
+/** Counts how often the file's content is read (fs.promises.readFile), until stopped. */
+function countReads(target) {
+  const readFile = fs.promises.readFile;
+  let n = 0;
+  fs.promises.readFile = (f, ...rest) => { if (path.resolve(String(f)) === path.resolve(target)) n++; return readFile(f, ...rest); };
+  return { count: () => n, stop: () => { fs.promises.readFile = readFile; } };
+}
+/** Writes a chat file at the clock's time, as Claude Code would. */
+const write = (projects, folder, name, text, whenMs) => {
+  fs.mkdirSync(path.join(projects, folder), { recursive: true });
+  const f = path.join(projects, folder, name);
+  fs.writeFileSync(f, text);
+  fs.utimesSync(f, new Date(whenMs), new Date(whenMs));
+  return f;
+};
+const turns = (sessionId, cwd, from, to) => Array.from({ length: to - from }, (_, k) => [
+  user(`prompt ${from + k}`, { sessionId, cwd }),
+  assistant(`${sessionId}-m${from + k}`, text(`reply ${from + k}`), { sessionId, cwd }),
+]).flat();
+/** Imports the usual folder with files old enough to be finished; returns the clock and helpers. */
+async function imported(options = {}) {
+  const c = fakeClock();
+  const env = setUp({ clock: c.now, ...options });
+  const projects = claudeCodeFolder();
+  for (const f of findFiles(projects)) fs.utimesSync(f, new Date(c.now() - STALE * 2), new Date(c.now() - STALE * 2));
+  const imp = env.importer(projects);
+  await imp.run({ isSortingAll: false });
+  await imp.syncNow();
+  return { ...env, imp, projects, c, chatOf: (sessionId) => env.store.listChats().find((x) => x.sessionId === sessionId) };
+}
+const findFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? findFiles(path.join(dir, d.name)) : [path.join(dir, d.name)]));
+const startsOf = (store, chatId) => store.readEvents(chatId).filter((e) => e.type === 'turn.start').map((e) => e.text);
+
+const syncTests = {
+  async 'a chat started in Claude Code after the import comes in at the next look, listed for the screen, and nothing is sorted'() {
+    const { store, imp, projects, c, events, sorts, chatOf } = await imported();
+    write(projects, 'C--work-web', 'n.jsonl', chatFile('n', 'C:\\work\\web', 2), c.now());
+    await imp.syncNow();
+    assert.equal(chatOf('n'), undefined, 'still being written to: it waits');
+    c.pass(QUIET + 1);
+    await imp.syncNow();
+    const n = chatOf('n');
+    assert.deepEqual([n.title, n.cwd, n.permissionMode], ['Chat n', 'C:\\work\\web', 'acceptEdits']);
+    assert.equal(store.readEvents(n.chatId).filter((e) => e.type === 'turn.end').length, 2);
+    assert.ok(events.some((e) => e.type === 'chat.updated' && e.chatId === n.chatId));
+    assert.equal(sorts.length, 0);
+  },
+  async 'turns a chat had in Claude Code since are added once, at the end, and the screen is told'() {
+    const { store, imp, projects, c, events, chatOf } = await imported();
+    const a = { ...chatOf('a') };
+    write(projects, 'C--work-app', 'a.jsonl', file([{ type: 'ai-title', aiTitle: 'Chat a', sessionId: 'a' }, ...turns('a', 'C:\\work\\app', 0, 4)]), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1', 'prompt 2', 'prompt 3']);
+    const synced = events.filter((e) => e.type === 'chat.synced');
+    assert.equal(synced.length, 1);
+    assert.equal(synced[0].turnIds.length, 2);
+    assert.ok(chatOf('a').updatedAt > a.updatedAt, 'moves up in Recent');
+    // Read again (the file changed again, with nothing new): nothing is added twice.
+    fs.utimesSync(path.join(projects, 'C--work-app', 'a.jsonl'), new Date(c.now() - QUIET - 5), new Date(c.now() - QUIET - 5));
+    await imp.syncNow();
+    assert.equal(startsOf(store, a.chatId).length, 4);
+  },
+  async 'turns Weft ran itself (their messages are in the chat) are not added again'() {
+    const { store, engine, imp, projects, c, chatOf } = await imported();
+    const a = chatOf('a');
+    // A turn sent from Weft: Claude Code wrote it to the same session file, and Weft stored it with the same message id.
+    const mine = readTranscript(file(turns('a', 'C:\\work\\app', 2, 3)));
+    engine.appendImportedTurns(a.chatId, mine.events);
+    write(projects, 'C--work-app', 'a.jsonl', file(turns('a', 'C:\\work\\app', 0, 4)), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1', 'prompt 2', 'prompt 3']);
+  },
+  async 'a last turn still waiting on a tool waits for its answer, however long the tool runs, and then comes in whole'() {
+    const { store, imp, projects, c, chatOf } = await imported();
+    const a = chatOf('a');
+    const where = { sessionId: 'a', cwd: 'C:\\work\\app' };
+    const working = [...turns('a', 'C:\\work\\app', 0, 3), assistant('a-m3', toolUse('t1', 'Bash', { command: 'npm run build' }), where)];
+    // turns 0..2, then turn 2 calls a tool: prompt 2 waits.
+    const f = write(projects, 'C--work-app', 'a.jsonl', file(working), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1']);
+    // A build quiet for longer than a stalled turn would be: still waiting, as its answer is still to come.
+    fs.utimesSync(f, new Date(c.now() - STALE - 1), new Date(c.now() - STALE - 1));
+    await imp.syncNow();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1']);
+    write(projects, 'C--work-app', 'a.jsonl', file([...working, toolResult('t1', 'built', false), assistant('a-m4', text('Built.'), where)].map((e) => ({ ...e, ...where }))), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1', 'prompt 2']);
+    assert.equal(store.readEvents(a.chatId).filter((e) => e.type === 'turn.end').at(-1).resultText, 'Built.');
+  },
+  async 'a turn whose tool never answered (Claude Code killed midway) comes in once the file is a day old'() {
+    const { store, imp, projects, c, chatOf } = await imported();
+    const a = chatOf('a');
+    const working = [...turns('a', 'C:\\work\\app', 0, 3), assistant('a-m3', toolUse('t1', 'Bash', { command: 'npm test' }), { sessionId: 'a', cwd: 'C:\\work\\app' })];
+    write(projects, 'C--work-app', 'a.jsonl', file(working), c.now() - ABANDONED - 1);
+    await imp.syncNow();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1', 'prompt 2']);
+  },
+  async 'a held file is not read again until it changes or its wait is over'() {
+    const { store, imp, projects, c, chatOf } = await imported();
+    const a = chatOf('a');
+    const working = [...turns('a', 'C:\\work\\app', 0, 3), assistant('a-m3', toolUse('t1', 'Bash', { command: 'npm test' }), { sessionId: 'a', cwd: 'C:\\work\\app' })];
+    const f = write(projects, 'C--work-app', 'a.jsonl', file(working), c.now() - QUIET - 1);
+    await imp.syncNow();
+    const reads = countReads(f);
+    await imp.syncNow();
+    await imp.syncNow();
+    assert.equal(reads.count(), 0);
+    reads.stop();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1']);
+  },
+  async 'a chat busy in Weft gets its turns once it is free'() {
+    const { store, engine, imp, projects, c, chatOf } = await imported();
+    const a = chatOf('a');
+    const append = engine.appendImportedTurns.bind(engine);
+    let isBusy = true;
+    engine.appendImportedTurns = (chatId, evs) => (isBusy ? false : append(chatId, evs));
+    write(projects, 'C--work-app', 'a.jsonl', file(turns('a', 'C:\\work\\app', 0, 3)), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.equal(startsOf(store, a.chatId).length, 2);
+    isBusy = false;
+    await imp.syncNow();
+    assert.equal(startsOf(store, a.chatId).length, 3);
+  },
+  async 'a chat working here (a message on its way) gets no turns from Claude Code until it is free'() {
+    const { store, engine, chatOf } = await imported();
+    const a = chatOf('a');
+    engine.openChat(a.chatId);
+    const rt = engine.chats.get(a.chatId);
+    rt.sendsInFlight = 1;
+    const later = readTranscript(file(turns('a', 'C:\\work\\app', 5, 6))).events;
+    assert.equal(engine.appendImportedTurns(a.chatId, later), false);
+    rt.sendsInFlight = 0;
+    assert.equal(engine.appendImportedTurns(a.chatId, later), true);
+    assert.equal(startsOf(store, a.chatId).length, 3);
+  },
+  async "Claude's work after a background task finished, once its turn was taken in, comes in as a turn of its own"() {
+    const { store, imp, projects, c, chatOf } = await imported();
+    const a = chatOf('a');
+    const where = { sessionId: 'a', cwd: 'C:\\work\\app' };
+    const done = turns('a', 'C:\\work\\app', 0, 2);
+    write(projects, 'C--work-app', 'a.jsonl', file([...done, user('<task-notification>tests finished</task-notification>', { ...where, promptSource: 'system' }), assistant('a-m9', text('Tests passed.'), where)]), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1', AGENT_TURN_TEXT]);
+    assert.equal(store.readEvents(a.chatId).filter((e) => e.type === 'turn.end').at(-1).resultText, 'Tests passed.');
+  },
+  async 'with two Weft windows on one data folder only one keeps up; the other takes over once it is gone'() {
+    const { store, importer, imp, projects, c } = await imported();
+    const other = importer(projects);
+    other.keepUp();
+    const sessionsOf = (id) => store.listChats().filter((x) => x.sessionId === id).length;
+    write(projects, 'C--work-web', 'n.jsonl', chatFile('n', 'C:\\work\\web', 1), c.now() - QUIET - 1);
+    await other.syncNow();
+    assert.equal(sessionsOf('n'), 0);
+    await imp.syncNow();
+    await other.syncNow();
+    assert.equal(sessionsOf('n'), 1);
+    imp.dispose();
+    write(projects, 'C--work-web', 'm.jsonl', chatFile('m', 'C:\\work\\web', 1), c.now() - QUIET - 1);
+    await other.syncNow();
+    assert.equal(sessionsOf('m'), 1);
+  },
+  async 'a lock left by a Weft that is gone is taken over'() {
+    const c = fakeClock();
+    const { store, importer } = setUp({ clock: c.now });
+    const projects = claudeCodeFolder();
+    const imp = importer(projects);
+    await imp.run({ isSortingAll: false });
+    imp.dispose();
+    fs.writeFileSync(path.join(store.dataDir, 'claude-code-sync.lock'), '2147483646:gone');
+    const next = importer(projects);
+    next.keepUp();
+    write(projects, 'C--work-web', 'n.jsonl', chatFile('n', 'C:\\work\\web', 1), c.now() - QUIET - 1);
+    await next.syncNow();
+    assert.equal(store.listChats().filter((x) => x.sessionId === 'n').length, 1);
+  },
+  async 'a user who imported before Weft kept up gets no deleted chat back; chats Weft has get their new turns'() {
+    const { store, engine, importer, imp, projects, c, chatOf } = await imported();
+    // As the earlier Weft left it: the import, a chat deleted since, and nothing kept up.
+    imp.dispose();
+    fs.rmSync(path.join(store.dataDir, 'claude-code-sync.json'));
+    engine.deleteChat(chatOf('b').chatId);
+    write(projects, 'C--work-app', 'a.jsonl', file(turns('a', 'C:\\work\\app', 0, 3)), c.now() - QUIET - 1);
+    const next = importer(projects);
+    next.keepUp();
+    await next.syncNow();
+    assert.equal(chatOf('b'), undefined);
+    assert.equal(startsOf(store, chatOf('a').chatId).length, 3);
+    // From now on, new chats come in.
+    write(projects, 'C--work-web', 'n.jsonl', chatFile('n', 'C:\\work\\web', 1), c.now() - QUIET - 1);
+    await next.syncNow();
+    assert.ok(chatOf('n'));
+  },
+  async 'a look-over that finds nothing new writes nothing'() {
+    const { store, imp } = await imported();
+    const writeState = store.writeState.bind(store);
+    let writes = 0;
+    store.writeState = (...args) => { writes++; return writeState(...args); };
+    await imp.syncNow();
+    await imp.syncNow();
+    store.writeState = writeState;
+    assert.equal(writes, 0);
+  },
+  async 'a last turn with no answer after its last step comes in as it is once the file is quiet for long'() {
+    const { store, imp, projects, c, chatOf } = await imported();
+    const a = chatOf('a');
+    const where = { sessionId: 'a', cwd: 'C:\\work\\app' };
+    const stopped = [...turns('a', 'C:\\work\\app', 0, 3), assistant('a-m3', toolUse('t1', 'Bash', { command: 'ls' }), where), { ...toolResult('t1', 'ok'), ...where }];
+    const f = write(projects, 'C--work-app', 'a.jsonl', file(stopped), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1']);
+    fs.utimesSync(f, new Date(c.now() - STALE - 1), new Date(c.now() - STALE - 1));
+    await imp.syncNow();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1', 'prompt 2']);
+  },
+  async 'a chat imported before (work after a background-task notice merged into its turn) gets no copy of that work'() {
+    const { store, imp, projects, c, chatOf } = await imported();
+    const a = chatOf('a');
+    const where = { sessionId: 'a', cwd: 'C:\\work\\app' };
+    const withNotice = [...turns('a', 'C:\\work\\app', 0, 2), { ...user('<task-notification>done</task-notification>', { promptSource: 'system' }), ...where }, assistant('a-m9', text('Tests passed.'), where)];
+    // As the earlier reader stored it: the work after the notice joined turn 1, so its message is in the chat.
+    store.appendEvents(a.chatId, [{ type: 'assistant.message', messageId: 'a-m9', model: '', content: [text('Tests passed.')], usage: null, subagent: false, raw: null, at: at(), seq: 0, chatId: a.chatId, sessionId: 'a' }]);
+    write(projects, 'C--work-app', 'a.jsonl', file(withNotice), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.deepEqual(startsOf(store, a.chatId), ['prompt 0', 'prompt 1']);
+  },
+  async 'a chat started and deleted in Weft before the import question is answered is not imported'() {
+    const { engine, store, importer } = setUp();
+    const projects = claudeCodeFolder();
+    const imp = importer(projects);
+    const mine = engine.addImportedChat({ title: 'mine', cwd: 'C:\\work\\app', sessionId: 'a', permissionMode: 'default', createdAt: at(), updatedAt: at() }, []);
+    imp.forgetChat(mine.chatId);
+    engine.deleteChat(mine.chatId);
+    await imp.run({ isSortingAll: false });
+    assert.deepEqual(store.listChats().map((x) => x.sessionId), ['b']);
+  },
+  async 'two Wefts with their own stores on one data folder see each other’s chats, and only one keeps up'() {
+    const { store, imp, projects, c } = await imported();
+    const otherEngine = new Engine({ dataDir: store.dataDir }, [], [claudeAdapter]);
+    const other = createClaudeCodeImport({ engine: otherEngine, projectsDir: projects, tempDir, permissionMode: 'default', canSort: () => false, onProgress: () => {}, sync: { now: c.now, watch: false } });
+    other.keepUp();
+    // A chat started in the other window (a Claude Code session of its own), then continued in the terminal.
+    const started = otherEngine.addImportedChat({ title: 'there', cwd: 'C:\\work\\web', sessionId: 'w', permissionMode: 'default', createdAt: at(), updatedAt: at() }, readTranscript(chatFile('w', 'C:\\work\\web', 1)).events);
+    write(projects, 'C--work-web', 'w.jsonl', chatFile('w', 'C:\\work\\web', 2), c.now() - QUIET - 1);
+    await imp.syncNow();
+    await other.syncNow();
+    const sessions = (s) => s.listChats().filter((x) => x.sessionId === 'w');
+    assert.equal(sessions(store).length, 1);
+    assert.equal(sessions(otherEngine.getStore()).length, 1);
+    assert.equal(startsOf(store, started.chatId).length, 2);
+    other.dispose();
+  },
+  async 'a chat list that can\'t be read for a moment (another window writing it) is kept, not emptied'() {
+    const { store } = await imported();
+    const before = store.listChats().length;
+    const index = path.join(store.dataDir, 'chats.json');
+    const good = fs.readFileSync(index, 'utf8');
+    fs.writeFileSync(index, good.slice(0, 10));
+    const warn = console.warn;
+    console.warn = () => {};
+    try { assert.equal(store.listChats().length, before); } finally { console.warn = warn; }
+    fs.writeFileSync(index, good);
+    assert.equal(store.listChats().length, before);
+  },
+  async 'a lock whose Weft is still running but stopped touching it is taken over'() {
+    const c = fakeClock();
+    const { store, importer } = setUp({ clock: c.now, timings: { rescanMs: 1_000 } });
+    const projects = claudeCodeFolder();
+    const imp = importer(projects);
+    await imp.run({ isSortingAll: false });
+    imp.dispose();
+    const lock = path.join(store.dataDir, 'claude-code-sync.lock');
+    fs.writeFileSync(lock, `${process.pid}:frozen`);
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(lock, old, old);
+    const next = importer(projects);
+    next.keepUp();
+    write(projects, 'C--work-web', 'n.jsonl', chatFile('n', 'C:\\work\\web', 1), c.now() - QUIET - 1);
+    await next.syncNow();
+    assert.equal(store.listChats().filter((x) => x.sessionId === 'n').length, 1);
+  },
+  async 'a big chat found later is not sorted all at once: its replies wait for it to be opened'() {
+    let refined = 0;
+    const sorter = { name: 'test-sorter', async refine(turn, ctx, shown) { refined++; return { summary: shown.summary, items: shown.items, isSorted: true }; } };
+    const { engine, imp, projects, c, chatOf } = await imported({ processors: [sorter] });
+    write(projects, 'C--work-big', 'big.jsonl', file(turns('big', 'C:\\work\\big', 0, 60)), c.now() - QUIET - 1);
+    write(projects, 'C--work-app', 'a.jsonl', file(turns('a', 'C:\\work\\app', 0, 30)), c.now() - QUIET - 1);
+    await imp.syncNow();
+    await tick();
+    assert.equal(refined, 0);
+    assert.equal(engine.unsortedReplyCount(chatOf('big').chatId), 60);
+    engine.openChat(chatOf('big').chatId);
+    await tick(); await tick();
+    assert.equal(refined, 20, 'opening sorts the newest 20, as for any chat');
+  },
+  async 'a chat deleted in Weft, or moved to another agent, is not brought back'() {
+    const { store, engine, imp, projects, c, chatOf } = await imported();
+    const b = chatOf('b');
+    imp.forgetChat(b.chatId);
+    engine.deleteChat(b.chatId);
+    const a = chatOf('a');
+    store.saveChat({ ...a, agent: 'antigravity', sessionId: 'agy-1', agentHistory: { claude: { sessionId: 'a', permissionMode: 'default', seenEvents: 0 } } });
+    write(projects, 'C--work-api', 'b.jsonl', file(turns('b', 'C:\\work\\api', 0, 3)), c.now() - QUIET - 1);
+    write(projects, 'C--work-app', 'a.jsonl', file(turns('a', 'C:\\work\\app', 0, 3)), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.deepEqual(store.listChats().map((x) => x.sessionId), ['agy-1']);
+    assert.equal(startsOf(store, a.chatId).length, 2);
+  },
+  async 'a chat started and deleted in Weft is not brought in from its Claude Code file'() {
+    const { store, engine, imp, projects, c } = await imported();
+    const mine = engine.addImportedChat({ title: 'made here', cwd: 'C:\\work\\app', sessionId: 'here', permissionMode: 'default', createdAt: at(), updatedAt: at() }, []);
+    await imp.syncNow(); // the next look sees it
+    engine.deleteChat(mine.chatId); // without forgetChat: the look already noted its session
+    write(projects, 'C--work-app', 'here.jsonl', chatFile('here', 'C:\\work\\app', 1), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.ok(!store.listChats().some((x) => x.sessionId === 'here'));
+  },
+  async 'files that did not change are not read again, also after a restart'() {
+    const { store, importer, imp, projects, c, chatOf } = await imported();
+    const f = path.join(projects, 'C--work-app', 'a.jsonl');
+    const { size, mtime } = fs.statSync(f);
+    // Same size and time, other content: taken as unchanged (only the size and time are looked at).
+    const other = file(turns('a', 'C:\\work\\app', 0, 3));
+    fs.writeFileSync(f, other.slice(0, size).padEnd(size, ' '));
+    fs.utimesSync(f, mtime, mtime);
+    imp.dispose();
+    const next = importer(projects);
+    next.keepUp();
+    await next.syncNow();
+    assert.equal(startsOf(store, chatOf('a').chatId).length, 2);
+  },
+  async 'after declining, nothing is kept up'() {
+    const c = fakeClock();
+    const { store, importer } = setUp({ clock: c.now });
+    const projects = claudeCodeFolder();
+    const imp = importer(projects);
+    imp.decline();
+    imp.keepUp();
+    write(projects, 'C--work-web', 'n.jsonl', chatFile('n', 'C:\\work\\web', 1), c.now() - QUIET - 1);
+    await imp.syncNow();
+    assert.equal(store.listChats().length, 0);
+  },
+  async 'watching the folder brings a new chat in without waiting for the look-over'() {
+    const { store, imp, projects } = await imported({ clock: Date.now, watch: true, timings: { debounceMs: 50, quietMs: 0 } });
+    write(projects, 'C--work-web', 'w.jsonl', chatFile('w', 'C:\\work\\web', 1), Date.now() - 1000);
+    const until = Date.now() + 5000;
+    while (Date.now() < until && !store.listChats().some((x) => x.sessionId === 'w')) await new Promise((r) => setTimeout(r, 50));
+    if (!store.listChats().some((x) => x.sessionId === 'w')) {
+      // Some systems can't watch a folder tree; the regular look-over covers them.
+      console.log('    (watching not available here: covered by the look-over)');
+      await imp.syncNow();
+    }
+    assert.ok(store.listChats().some((x) => x.sessionId === 'w'));
+  },
+};
+
 // --- How a queued sort ends (Engine.sortAllReplies) ---
 
 const engineTests = {
@@ -395,5 +811,9 @@ for (const [name, fn] of Object.entries(engineTests)) {
 
 for (const [name, fn] of Object.entries(serviceTests)) {
   try { await fn(); console.log('  ✓', name); } catch (err) { console.log('  ✗', name, '-', err.message); process.exitCode = 1; }
+}
+
+for (const [name, fn] of Object.entries(syncTests)) {
+  try { await fn(); console.log('  ✓', name); } catch (err) { console.log('  ✗', name, '-', err.stack); process.exitCode = 1; }
 }
 fs.rmSync(tmp, { recursive: true, force: true });
