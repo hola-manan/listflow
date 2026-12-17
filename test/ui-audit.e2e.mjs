@@ -130,6 +130,17 @@ await step('a chat with only a pasted image is not thrown away as empty', async 
   assert.deepEqual(r, [true, false]);
 });
 
+await step('markdown keeps web and relative links, and drops javascript: and data: ones', async () => {
+  const out = await page.evaluate(async () => {
+    const { mdToHtml } = await import('/src/lib.js');
+    return mdToHtml('[a](https://x.dev/p) [b](src/a.ts) [c](javascript:alert(1)) [d](data:text/html,x) ![e](javascript:alert(2)) ![f](img/a.png)');
+  });
+  assert.match(out, /href="https:\/\/x\.dev\/p"/);
+  assert.match(out, /href="src\/a\.ts"/);
+  assert.match(out, /src="img\/a\.png"/);
+  assert.ok(!/javascript:|data:text/i.test(out), out);
+});
+
 await browser.close();
 server.close();
 if (failures) process.exit(1);

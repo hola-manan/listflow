@@ -11,6 +11,7 @@ import { startCaptureProxy } from '../dist/core/proxy.js';
 import { unsortedTurns } from '../dist/core/stored-turns.js';
 import { parseSortReply } from '../dist/categorize/parse.js';
 import { limitFromAssistant } from '../dist/adapters/claude-limits.js';
+import { redactSecrets } from '../dist/core/redact.js';
 import { autoApproveReads } from '../dist/processors/examples.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weft-auditcore-'));
@@ -154,6 +155,16 @@ test('a chat cannot change agent while a message is being sent', async () => {
   assert.throws(() => engine.setAgent(c.chatId, 'other'));
   hold.release(); await sending;
   await engine.stop();
+});
+
+// ── redaction ──
+test('more key shapes are masked, and ordinary text is left alone', () => {
+  const secrets = [
+    'sk-abcdefghijklmnopqrstuvwxyz', 'AKIAABCDEFGHIJKLMNOP', 'ghp_' + 'a'.repeat(36), 'github_pat_' + 'A1'.repeat(20),
+    'AIza' + 'b'.repeat(35), 'xoxb-1234567890-abcdefghij', '-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n-----END RSA PRIVATE KEY-----',
+  ];
+  for (const secret of secrets) assert.equal(redactSecrets(`key: ${secret} done`), 'key: [REDACTED] done', secret);
+  assert.equal(redactSecrets('a skeleton task-list github_issue_42 ghost'), 'a skeleton task-list github_issue_42 ghost');
 });
 
 // ── adapters and categorize ──
