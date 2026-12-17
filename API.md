@@ -9,7 +9,7 @@ these methods (all return promises) and listens for events. In a plain browser
 **App & settings**
 | Method | |
 |---|---|
-| `getAppState()` | `{ settings, project, recentRepos, agents, chats, enterprise, isDev }`. `isDev`: the app runs from source (not packaged), so `devRestart` exists. `enterprise` is `null` when the enterprise layer is off, else `{ serverUrl, isSignedIn, user?, org?, licenseState?, hasStructurer, allowedPermissionModes, signIn?: { userCode, url }, problem? }` |
+| `getAppState()` | `{ settings, project, recentRepos, agents, chats, enterprise, isDev, gitByEditor }`. `gitByEditor`: the host has its own Source Control (the VS Code extension), so Connect Git calls `openSourceControl()` instead of showing the clone dialog, and a connected folder's `project.git` is the repo and branch that Source Control shows. `isDev`: the app runs from source (not packaged), so `devRestart` exists. `enterprise` is `null` when the enterprise layer is off, else `{ serverUrl, isSignedIn, user?, org?, licenseState?, hasStructurer, allowedPermissionModes, signIn?: { userCode, url }, problem? }` |
 | `saveSettings({ apiKey?, userName?, captureTraffic?, autoSwitchToAgy?, switchBackToClaude?, processedHistory?, cacheOneHour?, historyMinImportance?, sortWith? })` → `{ restarted }` | API key is encrypted with your OS keychain. `autoSwitchToAgy` (default on): move a chat to Antigravity when Claude hits its limit. `switchBackToClaude` (default on): move it back on the first message after the limit resets. `processedHistory` (default on): send Claude earlier turns as processed entries. `historyMinImportance` (`{ needs_you?, built?, findings?, next? }`, 1-5, default 4 each): the lowest score of a sorted item Claude gets. `cacheOneHour` (default on): cache markers ask for 1 hour instead of 5 minutes. These four apply from the next turn, without restarting agents. `sortWith` (`{ agent?, models? }`): `agent` sorts every chat's replies (left out: each chat's own agent); `models` maps an agent id to a model id (left out: the agent's cheap model; `agent-default`: the agent's own default). It applies from the next sort. `restarted`: the agents were restarted (a new key, traffic recording, or the proxy starting or stopping) |
 | `enterpriseSignIn()` | Device-flow sign-in to the organization: opens the browser and resolves once approved there (the code arrives in `enterprise.status`). Rejects with `aborted` after `enterpriseCancelSignIn()` |
 | `enterpriseCancelSignIn()`, `enterpriseSignOut()` | |
@@ -24,6 +24,7 @@ these methods (all return promises) and listens for events. In a plain browser
 | `listBranches(provider, urlOrSlug)` | remote branches, default first |
 | `connectGit({ provider, input, branch?, access? })` | clones, or updates an existing clone (fetch, switch branch, fast-forward; uncommitted changes and local commits are never touched). Progress arrives as `git.progress` events. → project plus `warning` (a sentence, or null, when something was left as it was). `access` as for `connectFolder` (default `'full'`) |
 | `cancelGit()` | stops the clone in progress; a cancelled new clone leaves no folder |
+| `openSourceControl()` | Only where `gitByEditor`: shows the IDE's Source Control for the open folder, or its own Clone Repository when the folder isn't a repo. Rejects elsewhere |
 | `disconnectProject()` | |
 | `listFiles()` / `readFile(relPath)` | files of the connected project: `[{ path, size }]` with `/`-separated paths (ignore patterns applied, at most 5,000) / `{ path, size, text, language }`, or `text: null` with a `reason` |
 
@@ -73,6 +74,7 @@ Every event has `type, seq, at, chatId, sessionId`.
 | `status` | `state: 'idle'\|'waiting'\|'running'\|'closed'`. `waiting`: a message is held until the chat's earlier replies are sorted (processed history); messages sent meanwhile queue. A chat can be `idle` with messages still queued (a cancelled wait, a failed flush): they go out with the next send. `running` can also arrive with no turn running: between a turn's end and the queued turn's start |
 | `error` | `message, where` (`claude-stderr` lines are noisy; the UI logs them to the console; `queue`: the queued messages couldn't go out, and stay queued) |
 | `git.progress` | `line` (no chatId) |
+| `project.changed` | (no chatId) The IDE's git changed (another branch, a repo opened): call `getAppState()` again for the project. Only where `gitByEditor` |
 | `import.progress` | `sorted, failed, skipped, total` (no chatId): imported replies sorted so far, while sorting every imported reply. `skipped`: not tried because sorting was turned off meanwhile (picked up at a later start) |
 | `enterprise.status` | `status`, the same shape as `getAppState().enterprise` (no chatId) |
 

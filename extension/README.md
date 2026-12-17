@@ -28,6 +28,9 @@ optional; it sorts replies and answers Side Ask.
 
 Chats open beside your code, with the cursor in the composer.
 
+Git is VS Code's own: **Weft: Connect Git** opens Source Control (or VS Code's Clone Repository when the folder isn't
+a repo yet), and Weft works on whatever branch Source Control is on.
+
 | Key (`Cmd` for `Ctrl` on macOS) | |
 |---|---|
 | `Ctrl+Alt+L` | With code selected: add it to the chat. Otherwise: go to the chat in use (or start one). |

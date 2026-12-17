@@ -4,6 +4,7 @@ import { WeftPanel, type PanelDeps } from './panel.js';
 import { ChatsTree } from './chats-tree.js';
 import type { WeftService } from '../../src/host/service.js';
 import { createPlatform } from './platform.js';
+import { watchSourceControl } from './source-control.js';
 
 let service: WeftService | undefined;
 let starting: Promise<void> | undefined;
@@ -45,6 +46,12 @@ export async function activate(context: vscode.ExtensionContext) {
     tree,
     view,
     view.onDidChangeVisibility(() => { if (view.visible) void startFromSideBar(); }),
+    // A branch switched or a repo opened in VS Code's Source Control: each chat tab shows it.
+    watchSourceControl(() => WeftPanel.emit('claude:event', { type: 'project.changed' })),
+    vscode.commands.registerCommand('weft.connectGit', async () => {
+      await ensureService();
+      await service!.handlers().openSourceControl();
+    }),
     vscode.commands.registerCommand('weft.open', async () => {
       const panel = WeftPanel.active();
       if (panel) panel.reveal(); else await openChat();

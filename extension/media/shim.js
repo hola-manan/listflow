@@ -42,7 +42,7 @@
     'setPermissionMode', 'setModel', 'setEffort', 'setAgent', 'renameChat', 'closeChat', 'deleteChat', 'getTokens', 'getExchanges',
     'getImportOffer', 'importClaudeCodeChats', 'declineImport',
     'enterpriseSignIn', 'enterpriseCancelSignIn', 'enterpriseSignOut',
-    'confirm', 'openExternal', 'openInEditor', 'openDiff',
+    'confirm', 'openExternal', 'openInEditor', 'openDiff', 'openSourceControl',
   ];
   const api = {
     on(type, fn) {

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Access, HostPlatform } from '../../src/host/service.js';
 import { findOnPath } from './paths.js';
+import { createSourceControl } from './source-control.js';
 
 const SECRET_KEY = 'weft.anthropicApiKey';
 
@@ -35,6 +36,7 @@ export function createPlatform(context: vscode.ExtensionContext, emit: HostPlatf
       try { await vscode.commands.executeCommand('git.openChange', uri); }
       catch { await vscode.window.showTextDocument(uri, { viewColumn: vscode.ViewColumn.Beside, preview: true }); }
     },
+    sourceControl: createSourceControl(),
     emit,
   };
 }

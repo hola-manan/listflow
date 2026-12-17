@@ -76,6 +76,12 @@
         "icon": "$(folder)"
       },
       {
+        "command": "weft.connectGit",
+        "title": "Connect Git (Source Control)",
+        "category": "Weft",
+        "icon": "$(source-control)"
+      },
+      {
         "command": "weft.toggleSideAsk",
         "title": "Toggle Side Ask",
         "category": "Weft",
@@ -158,6 +164,11 @@
         },
         {
           "command": "weft.connectFolder",
+          "when": "view == weft.chats",
+          "group": "1_folder"
+        },
+        {
+          "command": "weft.connectGit",
           "when": "view == weft.chats",
           "group": "1_folder"
         }

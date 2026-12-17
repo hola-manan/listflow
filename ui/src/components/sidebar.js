@@ -1,6 +1,6 @@
 // Left thread rail: brand, New Chat, Recent lists or the folder's file tree, Project context, user card.
 import { html, Icon, cx, confirmAction } from '../lib.js';
-import { S, newChat, openChat, deleteChat, activeChatId, setLayout, update } from '../state.js';
+import { S, newChat, openChat, deleteChat, activeChatId, setLayout, update, connectGit } from '../state.js';
 import { FileTree } from './file-tree.js';
 import { ImportProgress } from './import-chats.js';
 import { withKeys } from '../keys.js';
@@ -107,7 +107,7 @@ export function Sidebar() {
       <div class="pt-4 border-t border-dark-outline-variant flex flex-col gap-2">
         <span class="px-2 font-body text-label-md text-dark-on-surface-variant">Project context</span>
         <${ContextButton} icon="folder_open" label=${p ? `Folder: ${p.name}/` : 'Connect folder'} connected=${!!p} onClick=${() => { S.modal = 'folder'; update(); }} />
-        <${ContextButton} icon="commit" label=${p?.git ? `Git: ${p.name} (${p.git.branch})` : 'Connect Git'} connected=${!!p?.git} onClick=${() => { S.modal = 'git'; update(); }} />
+        <${ContextButton} icon="commit" label=${p?.git ? `Git: ${p.name} (${p.git.branch})` : 'Connect Git'} connected=${!!p?.git} onClick=${connectGit} />
       </div>
     </div>
 

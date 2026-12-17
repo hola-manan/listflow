@@ -54,11 +54,26 @@ export interface HostPlatform {
   openFile(absPath: string): Promise<void>;
   /** Shows a file's changes (against the last commit) in the IDE; the file itself when there is no diff to show. */
   openDiff(absPath: string): Promise<void>;
+  /**
+   * The IDE's own git (VS Code's Source Control). With it, a folder's repo and branch are what the IDE's git shows, and
+   * Connect Git opens the IDE's Source Control instead of Weft's own clone dialog. Left out (Electron), Weft clones
+   * repos itself.
+   */
+  sourceControl?: {
+    /** The repo at `folder` as the IDE's git sees it: its remote (origin first) and branch; null when it isn't one. */
+    repoAt(folder: string): { url: string | null; branch: string | null } | null;
+    /** Shows the IDE's Source Control, or its clone flow when the open folder isn't a repo. */
+    open(): Promise<void>;
+  };
   /** The organization's policy layer; null or left out when it's off. */
   enterprise?: EnterprisePort | null;
   /** Sends an event to the screen. `channel` is 'claude:event' or 'claude:gitProgress'. */
   emit(channel: string, payload: unknown): void;
 }
+
+/** Which provider a remote is on, as Connect Git names them; any other host counts as an SSH address. */
+const providerOf = (url: string): ws.GitProvider =>
+  /github\.com[:/]/i.test(url) ? 'github' : /gitlab\.com[:/]/i.test(url) ? 'gitlab' : /bitbucket\.org[:/]/i.test(url) ? 'bitbucket' : 'ssh';
 
 interface Project {
   path: string;
@@ -114,10 +129,18 @@ export class WeftService {
   /** What the user connected by hand (Connect folder / Git), else the IDE's open folder. */
   private project(): Project | null {
     const chosen = this.engine.getStore().readState<Project | null>(this.projectKey(), null);
-    if (chosen) return chosen;
+    if (chosen) return this.withEditorGit(chosen);
     const folder = this.p.workspaceFolder();
     if (!folder) return null;
-    return { path: folder, name: path.basename(folder), source: 'folder', ignore: ws.DEFAULT_IGNORE, access: this.p.defaultAccess() };
+    return this.withEditorGit({ path: folder, name: path.basename(folder), source: 'folder', ignore: ws.DEFAULT_IGNORE, access: this.p.defaultAccess() });
+  }
+  /** A folder's repo and branch as the IDE's git shows them, now (the user may have switched branch there). */
+  private withEditorGit(proj: Project): Project {
+    if (proj.source !== 'folder' || !this.p.sourceControl) return proj;
+    const repo = this.p.sourceControl.repoAt(proj.path);
+    if (!repo?.branch) return proj;
+    const url = repo.url ?? '';
+    return { ...proj, git: { url, provider: providerOf(url), branch: repo.branch } };
   }
   private setProject(project: Project | null) { this.engine.getStore().writeState(this.projectKey(), project); }
   private projectKey() {
@@ -284,6 +307,8 @@ export class WeftService {
           agents: e().listAgents(),
           chats: e().listChats(),
           enterprise: p.enterprise?.status() ?? null,
+          // Connect Git is the IDE's Source Control (openSourceControl), not Weft's own clone dialog.
+          gitByEditor: !!p.sourceControl,
         };
       },
       saveSettings: async (patch: Settings & { apiKey?: string }) => {
@@ -384,6 +409,10 @@ export class WeftService {
       openExternal: (url: string) => { if (/^https?:\/\//i.test(url)) p.openExternal(url); },
       openInEditor: (rel: string) => p.openFile(this.projectFile(rel)),
       openDiff: (rel: string) => p.openDiff(this.projectFile(rel)),
+      openSourceControl: async () => {
+        if (!p.sourceControl) throw new Error('This host has no Source Control of its own; use Connect Git.');
+        await p.sourceControl.open();
+      },
     };
   }
 

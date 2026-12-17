@@ -137,6 +137,8 @@ function handleEvent(ev) {
   if (ev.type === 'host.toggleSideAsk') return setLayout({ right: !S.layout.right });
   if (ev.type === 'host.chatDeleted') return forgetChat(ev.chatId);
   if (ev.type === 'git.progress') { S.gitProgress = ev.line; return update(); }
+  // The IDE's git changed (another branch, a repo opened): show the repo and branch it's on now.
+  if (ev.type === 'project.changed') return void refreshApp().catch((e) => console.warn('Could not refresh the project', e));
   if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
   if (ev.type === 'chat.updated') {
@@ -445,6 +447,19 @@ export function setChatView(chatId, view) {
 export function setLayout(patch) {
   S.layout = { ...S.layout, ...patch };
   persist.set('layout', S.layout);
+  update();
+}
+
+/**
+ * Connect Git: the IDE's own Source Control where the host has one (it shows the repo, or clones one), else Weft's own
+ * clone dialog.
+ */
+export function connectGit() {
+  if (S.app.gitByEditor && api().openSourceControl) {
+    api().openSourceControl().catch((e) => toast(e.message));
+    return;
+  }
+  S.modal = 'git';
   update();
 }
 
