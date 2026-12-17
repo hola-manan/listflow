@@ -23,10 +23,16 @@ Click the Weft icon in the activity bar: **Lists** shows your chats. Click one t
 by pasting an Anthropic API key in Settings (the gear in the Lists title), or leave it empty to use your existing
 `claude login`. The Side Ask button in a chat tab's title bar shows or hides off-record questions.
 
+Each chat tab starts with **Past chats** and **New chat** at the top, as in the Claude Code extension: Past chats
+lists your earlier chats to search and reopen (also **Weft: Past Chats**), and New chat starts one in a new tab.
+
 You need [Claude Code](https://claude.com/claude-code) installed (`claude` on your PATH). Antigravity's `agy` is
 optional; it distills replies and answers Side Ask.
 
 Chats open beside your code, with the cursor in the composer.
+
+Git is VS Code's own: **Weft: Connect Git** opens Source Control (which offers Clone and Initialize Repository when the
+folder isn't a repo yet), and Weft works on whatever branch Source Control is on.
 
 | Key (`Cmd` for `Ctrl` on macOS) | |
 |---|---|

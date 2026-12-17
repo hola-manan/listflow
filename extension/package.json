@@ -52,6 +52,12 @@
         "category": "Weft"
       },
       {
+        "command": "weft.showHistory",
+        "title": "Past Chats",
+        "category": "Weft",
+        "icon": "$(history)"
+      },
+      {
         "command": "weft.deleteChat",
         "title": "Delete Chat",
         "category": "Weft",
@@ -74,6 +80,12 @@
         "title": "Connect Folder…",
         "category": "Weft",
         "icon": "$(folder)"
+      },
+      {
+        "command": "weft.connectGit",
+        "title": "Connect Git (Source Control)",
+        "category": "Weft",
+        "icon": "$(source-control)"
       },
       {
         "command": "weft.toggleSideAsk",
@@ -147,17 +159,27 @@
           "group": "navigation@1"
         },
         {
-          "command": "weft.settings",
+          "command": "weft.showHistory",
           "when": "view == weft.chats",
           "group": "navigation@2"
         },
         {
-          "command": "weft.refreshChats",
+          "command": "weft.settings",
           "when": "view == weft.chats",
           "group": "navigation@3"
         },
         {
+          "command": "weft.refreshChats",
+          "when": "view == weft.chats",
+          "group": "navigation@4"
+        },
+        {
           "command": "weft.connectFolder",
+          "when": "view == weft.chats",
+          "group": "1_folder"
+        },
+        {
+          "command": "weft.connectGit",
           "when": "view == weft.chats",
           "group": "1_folder"
         }

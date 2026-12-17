@@ -2,9 +2,10 @@ import * as vscode from 'vscode';
 import { notifyInEditor } from './notify.js';
 import { widenPath, findOnPath } from './paths.js';
 import { WeftPanel, type PanelDeps } from './panel.js';
-import { ChatsTree } from './chats-tree.js';
+import { ChatsTree, recentChats, chatDescription } from './chats-tree.js';
 import type { WeftService } from '../../src/host/service.js';
 import { createPlatform } from './platform.js';
+import { watchSourceControl } from './source-control.js';
 
 let service: WeftService | undefined;
 let starting: Promise<void> | undefined;
@@ -47,12 +48,31 @@ export async function activate(context: vscode.ExtensionContext) {
     tree,
     view,
     view.onDidChangeVisibility(() => { if (view.visible) void startFromSideBar(); }),
+    // A branch switched or a repo opened in VS Code's Source Control: each chat tab shows it.
+    watchSourceControl(() => WeftPanel.emit('claude:event', { type: 'project.changed' })),
+    vscode.commands.registerCommand('weft.connectGit', async () => {
+      await ensureService();
+      await service!.handlers().openSourceControl();
+    }),
     vscode.commands.registerCommand('weft.open', async () => {
       const panel = WeftPanel.active();
       if (panel) panel.reveal(); else await openChat();
     }),
     vscode.commands.registerCommand('weft.newChat', () => openChat()),
     vscode.commands.registerCommand('weft.openChat', (chatId: string) => openChat(chatId)),
+    vscode.commands.registerCommand('weft.showHistory', async () => {
+      await ensureService();
+      const current = WeftPanel.active()?.shownChatId;
+      const items = (await recentChats(service!)).map((c) => ({
+        label: c.title,
+        description: [chatDescription(c), c.chatId === current ? 'open here' : ''].filter(Boolean).join(' · '),
+        iconPath: new vscode.ThemeIcon(service!.isRunning(c.chatId) ? 'loading~spin' : 'checklist'),
+        chatId: c.chatId,
+      }));
+      if (!items.length) return void vscode.window.showInformationMessage('No earlier chats yet.');
+      const pick = await vscode.window.showQuickPick(items, { title: 'Past chats', placeHolder: 'Search past chats', matchOnDescription: true });
+      if (pick) await openChat(pick.chatId);
+    }),
     vscode.commands.registerCommand('weft.deleteChat', async (chat?: { chatId: string; title: string }) => {
       if (!chat) return;
       await ensureService();

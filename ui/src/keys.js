@@ -32,7 +32,7 @@ export const SHORTCUTS = [
   { id: 'toggleFiles', editorOwns: true, group: 'Panels and dialogs', label: 'Switch the sidebar between Lists and Files', keys: ['Mod+Shift+E'] },
   { id: 'sideAsk', group: 'Panels and dialogs', label: 'Side Ask: open and type, or close', keys: ['Mod+J'] },
   { id: 'connectFolder', group: 'Panels and dialogs', label: 'Connect folder', keys: ['Mod+O'] },
-  { id: 'connectGit', group: 'Panels and dialogs', label: 'Connect Git', keys: ['Mod+Shift+G'] },
+  { id: 'connectGit', editorOwns: true, group: 'Panels and dialogs', label: 'Connect Git', keys: ['Mod+Shift+G'] },
   { id: 'settings', group: 'Panels and dialogs', label: 'Settings', keys: ['Mod+,'] },
   { id: 'help', group: 'Panels and dialogs', label: 'Keyboard shortcuts', keys: ['Mod+/', '?'] },
 ];
