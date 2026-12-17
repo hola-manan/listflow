@@ -167,6 +167,46 @@ await step('keys: Mod+W on a new chat with a typed prompt asks first', async () 
   await waitForTabs(before - 1);
 });
 
+// The system's notifications are recorded instead of shown: a test machine may have no notification service.
+await step('notifications: a question in a chat you left notifies, and the click brings the chat back', async () => {
+  await app.evaluate(({ Notification }) => {
+    globalThis.shownNotices = [];
+    Notification.isSupported = () => true;
+    Notification.prototype.show = function () { globalThis.shownNotices.push(this); };
+  });
+  const shown = () => app.evaluate(() => globalThis.shownNotices.map((n) => ({ title: n.title, body: n.body })));
+  const before = await tabCount();
+  await win.keyboard.press('ControlOrMeta+t');
+  await waitForTabs(before + 1);
+  await win.waitForTimeout(300);
+  await win.locator('#composer-input').fill('Ask me which color');
+  await win.keyboard.press('Enter');
+  await win.getByText('Ask me which color').first().waitFor();
+  // Another tab in front: the chat that asks is out of view.
+  await win.keyboard.press('ControlOrMeta+t');
+  await waitForTabs(before + 2);
+  for (const startedAt = Date.now(); !(await shown()).length && Date.now() - startedAt < 60000;) await win.waitForTimeout(200);
+  const notices = await shown();
+  assert.equal(notices.length, 1, `one notification, got ${JSON.stringify(notices)}`);
+  assert.equal(notices[0].body, 'Asks: Which color?');
+  await app.evaluate(() => globalThis.shownNotices.at(-1).emit('click'));
+  // Only the tab in front is drawn, so the question showing means its chat came back.
+  await win.getByText('Which color?').first().waitFor({ timeout: 5000 });
+});
+
+await step('notifications: a chat that finishes in front of you says nothing (out of view, it does)', async () => {
+  const count = async () => (await app.evaluate(() => globalThis.shownNotices.length));
+  const isFocused = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused());
+  // A test display may have no window manager to give the window focus; then every chat is out of view.
+  const inView = await isFocused();
+  await win.getByText('Blue', { exact: true }).first().click();
+  await win.getByRole('button', { name: 'Send answers' }).click();
+  await win.getByText('Got: ', { exact: false }).first().waitFor({ timeout: 60000 });
+  await win.waitForTimeout(500);
+  assert.equal(await count(), inView ? 1 : 2, `window focused: ${inView}`);
+  if (process.env.VERBOSE) console.log('    window focused:', inView);
+});
+
 // Pressing keys above goes straight to the page, so check the menu itself: its Close Window would catch Mod+W first.
 await step('keys: the app menu has no Close Window, and keeps quit, zoom and dev tools', async () => {
   const roles = await app.evaluate(({ Menu }) => {

@@ -36,8 +36,21 @@ export const onChange = (fn) => { renderFn = fn; };
 export const update = () => {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; renderFn(); });
+  requestAnimationFrame(() => { queued = false; renderFn(); reportViewedChat(); });
 };
+
+/**
+ * The desktop app tells its host which chat is on screen, so a notification about that chat isn't sent while the
+ * user looks at it. A chat's own tab (the IDE) is known to its host already.
+ */
+let viewedChat;
+function reportViewedChat() {
+  if (isChatPanel() || !api()?.viewingChat) return;
+  const chatId = activeChatId();
+  if (chatId === viewedChat) return;
+  viewedChat = chatId;
+  Promise.resolve(api().viewingChat(chatId)).catch(() => {});
+}
 
 const newChatState = (info) => ({ info, turns: [], switches: [], status: 'idle', permissions: [], error: null, queued: [] });
 
@@ -133,6 +146,8 @@ export const focusComposer = () => setTimeout(() => { if (!S.modal) document.get
 function handleEvent(ev) {
   if (ev.type === 'host.compose') return compose(ev);
   if (ev.type === 'host.focusComposer') return focusComposer();
+  // A notification was clicked: its chat comes up (opened in a tab if it isn't).
+  if (ev.type === 'host.openChat') return void openChat(ev.chatId).catch((e) => toast(e.message));
   if (ev.type === 'host.modal') { S.modal = ev.modal; return update(); }
   if (ev.type === 'host.toggleSideAsk') return setLayout({ right: !S.layout.right });
   if (ev.type === 'host.chatDeleted') return forgetChat(ev.chatId);
