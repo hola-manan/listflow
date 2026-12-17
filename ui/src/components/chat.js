@@ -163,7 +163,7 @@ function Empty({ chatId }) {
       </span>
       <h1 class="font-headline text-headline-lg text-dark-on-surface">See only what’s important</h1>
       <p class="font-body text-body-md text-dark-on-surface-variant max-w-md">
-        Every reply is sorted into what needs you, what was built, findings, next steps and fixes, each with its own Importance filter.
+        Every reply is distilled into what needs you, what was built, findings, next steps and fixes, each with its own Importance filter.
       </p>
       ${!S.app.project && html`
         <button type="button" onClick=${() => { S.modal = 'folder'; update(); }} class="mt-1 inline-flex items-center gap-1.5 font-body text-label-md text-dark-primary hover:underline">

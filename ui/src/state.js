@@ -235,7 +235,7 @@ export async function openChat(chatId) {
     if (!t.reply) continue;
     const { sortError, ...reply } = t.reply;
     if (sorting.includes(t.turnId)) t.reply = { ...reply, isSorting: true };
-    else if (t.reply.isSorting) t.reply = { ...reply, isSorting: false, sortError: 'Sorting stopped before it finished.' };
+    else if (t.reply.isSorting) t.reply = { ...reply, isSorting: false, sortError: 'Distilling stopped before it finished.' };
   }
   c.status = status;
   if (status === 'idle') c.permissions = [];

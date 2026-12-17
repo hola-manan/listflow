@@ -309,7 +309,7 @@ check('sorter got the whole turn: prompt, tool call, tool result, final reply', 
   for (const part of ['## User\nWrite notes.', '## Tool call: Write', '## Tool result', '## Agent final reply\nI wrote the notes file', 'Earlier open items:\n(none)']) assert(p.includes(part), part);
   assert(!p.includes('sk-abcdefghijklmnopqrstuvwxyz'), 'secret redacted');
 });
-check('a sort cut off by a stop settles with a note instead of spinning', () => assert.deepEqual([stoppedSort.reply.isSorting, stoppedSort.reply.isSorted, stoppedSort.reply.sortError], [false, undefined, 'Sorting stopped before it finished.']));
+check('a sort cut off by a stop settles with a note instead of spinning', () => assert.deepEqual([stoppedSort.reply.isSorting, stoppedSort.reply.isSorted, stoppedSort.reply.sortError], [false, undefined, 'Distilling stopped before it finished.']));
 const sortEntries = readJsonl(sortLog);
 const sortPrompts = sortEntries.filter((e) => e.prompt);
 check('the sorter\'s agy starts while Claude is still working, not after', () => {

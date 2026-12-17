@@ -32,7 +32,7 @@ export async function importChats({ isSortingAll }) {
     S.importOffer = null;
     S.modal = null;
     await refreshApp();
-    toast(`Imported ${imported} Claude Code chat${imported === 1 ? '' : 's'}.${isSortingAll ? ' Sorting their replies…' : ''}`, 'info');
+    toast(`Imported ${imported} Claude Code chat${imported === 1 ? '' : 's'}.${isSortingAll ? ' Distilling their replies…' : ''}`, 'info');
   } catch (e) { toast(e.message); }
   finally { isImporting = false; }
 }

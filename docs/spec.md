@@ -13,19 +13,19 @@ Claude asks in two ways:
 
 These cards appear the moment Claude asks, and the tab shows a dot while one is waiting. Processors never answer them automatically; only you can.
 
-## 2. Sorted replies
+## 2. Distilled replies
 
-When a turn finishes, the reply appears straight away, split as before. The sorter then reads the **whole turn** and the reply switches to the sorted view (usually 30–40 s later). The whole turn means the prompt, Claude's notes between steps, its tool calls, their results (errors in full, successful output shortened) and the final reply.
+When a turn finishes, the reply appears straight away, split as before. The distiller then reads the **whole turn** and the reply switches to the distilled view (usually 30–40 s later). The whole turn means the prompt, Claude's notes between steps, its tool calls, their results (errors in full, successful output shortened) and the final reply.
 
-The sorter is the chat's own agent (decided 2026-12-15; it used to be Antigravity for every chat), so a user with only Claude Code gets sorted replies. It runs on a cheap model at low effort: Haiku for Claude Code, Gemini 4 Hydrogen (low, `gemini-4-hydrogen-low`) for Antigravity (Google's Flash models are for Enterprise plans only). If the account can't use that model, the sort is retried once on the agent's own default model. In ⚙ Settings, "Sort replies with" picks one agent for every chat and a model for each agent; left alone, each chat uses its own agent and the cheap model. The sorter is read-only for every agent. Claude Code sorts in a lean session: only Read and Grep, a short system prompt instead of Claude Code's own, no CLAUDE.md, hooks or MCP servers, and nothing saved where Weft imports chats from.
+The distiller is the chat's own agent (decided 2026-12-15; it used to be Antigravity for every chat), so a user with only Claude Code gets distilled replies. It runs on a cheap model at low effort: Haiku for Claude Code, Gemini 4 Hydrogen (low, `gemini-4-hydrogen-low`) for Antigravity (Google's Flash models are for Enterprise plans only). If the account can't use that model, the distillation is retried once on the agent's own default model. In ⚙ Settings, "Distill replies with" picks one agent for every chat and a model for each agent; left alone, each chat uses its own agent and the cheap model. The distiller is read-only for every agent. Claude Code distills in a lean session: only Read and Grep, a short system prompt instead of Claude Code's own, no CLAUDE.md, hooks or MCP servers, and nothing saved where Weft imports chats from.
 
-Every reply is sorted; there is no switch and no per-reply "sort this" button. A reply that isn't sorted (it finished before sorting existed, or its sort failed or was cut off) is sorted when its chat is opened:
+Every reply is distilled; there is no switch and no per-reply "distill this" button. A reply that isn't distilled (it finished before distilling existed, or its distillation failed or was cut off) is distilled when its chat is opened:
 
-- Up to the 20 newest unsorted replies per open, oldest first; the next open takes the next ones.
-- A sort that fails is tried twice in all, then the reply keeps its note. A sort cut off by quitting or a settings change doesn't count as a try.
-- One sort at a time per chat and four across all chats (two before 2026-12-13; raised for importing Claude Code chats). The reply you just got goes ahead of older ones waiting in the same chat.
-- An older reply sorted late is shown only the open items of replies before it, so it can't settle questions asked after it.
-- A chat whose folder no longer exists isn't sorted.
+- Up to the 20 newest undistilled replies per open, oldest first; the next open takes the next ones.
+- A distillation that fails is tried twice in all, then the reply keeps its note. A distillation cut off by quitting or a settings change doesn't count as a try.
+- One distillation at a time per chat and four across all chats (two before 2026-12-13; raised for importing Claude Code chats). The reply you just got goes ahead of older ones waiting in the same chat.
+- An older reply distilled late is shown only the open items of replies before it, so it can't settle questions asked after it.
+- A chat whose folder no longer exists isn't distilled.
 
 ### Categories (in display order)
 
@@ -41,18 +41,18 @@ Listed items show their title; click to see the quote.
 
 Narration ("Let me read X…") is left out. Nothing is lost: **See original reply** at the bottom of every reply shows Claude's text exactly as it came back.
 
-### Rules for the sorter's output
+### Rules for the distiller's output
 
-- Each item carries a **quote copied exactly from the turn**. Weft checks every quote against the transcript; a quote that isn't found is labelled as the sorter's wording.
-- Titles are the sorter's short labels (at most ~10 words).
+- Each item carries a **quote copied exactly from the turn**. Weft checks every quote against the transcript; a quote that isn't found is labelled as the distiller's wording.
+- Titles are the distiller's short labels (at most ~10 words).
 - Importance runs 1–5.
-- The output is JSON and is checked before display. If no agent can sort, the sort fails or returns something invalid, the reply stays in the plain split view with a short note.
+- The output is JSON and is checked before display. If no agent can distill, the distillation fails or returns something invalid, the reply stays in the plain split view with a short note.
 
 ### Two views
 
-- **Replies**: each reply sorted on its own.
+- **Replies**: each reply distilled on its own.
 - **Whole chat**: a running roll-up made of:
-  - **Still open**: Needs you and What's next items that a later turn hasn't settled. The sorter gets the open items with each turn and says which ones the turn resolved.
+  - **Still open**: Needs you and What's next items that a later turn hasn't settled. The distiller gets the open items with each turn and says which ones the turn resolved.
   - **Built so far**, Findings, and Bugs & fixes, all across turns.
 
 ### Filtering
@@ -65,7 +65,7 @@ Narration ("Let me read X…") is left out. Nothing is lost: **See original repl
 
 ### Privacy
 
-Sorting sends every finished turn to the sorting agent's vendor (Anthropic for Claude Code, Google for Antigravity), including file contents and command output the agent saw. It is always on (decided 2026-12-13; it used to be opt-in). Opening an older chat sends its unsorted turns too (see the limits above). The sorter starts (and, for agy, signs in and opens a conversation) as each turn begins, so it is ready when the turn ends; nothing from the turn is sent until then, and turns that end up unsorted send nothing. Secrets in the prompt and the tool output are masked only by a simple pattern match. Deleting a chat deletes the sorter's files for it.
+Distilling sends every finished turn to the distilling agent's vendor (Anthropic for Claude Code, Google for Antigravity), including file contents and command output the agent saw. It is always on (decided 2026-12-13; it used to be opt-in). Opening an older chat sends its undistilled turns too (see the limits above). The distiller starts (and, for agy, signs in and opens a conversation) as each turn begins, so it is ready when the turn ends; nothing from the turn is sent until then, and turns that end up undistilled send nothing. Secrets in the prompt and the tool output are masked only by a simple pattern match. Deleting a chat deletes the distiller's files for it.
 
 ## 3. Bringing in your Claude Code chats (decided 2026-12-13)
 
@@ -75,24 +75,24 @@ Weft can show the chats you had with Claude Code before (or beside) Weft, not on
 - **What a chat looks like:** each prompt you typed (or slash command you ran) starts a turn; Claude's notes, tool calls and their results, and its final reply follow, as in a Weft chat. System messages, command output, compaction summaries and subagent work are left out. A background-task notice isn't a turn of its own: what Claude does after it joins the turn in progress. Prompts Claude never answered are left out.
 - **Title and folder:** the title you gave the chat in Claude Code (`/rename`), else Claude Code's own title, else the first prompt; its folder, and its dates. They appear in Recent lists.
 - **Keep going:** sending a message in an imported chat resumes that Claude Code session in its folder, as `claude --resume` would. New imported chats get the default permission level (Full access).
-- **Sorting:** you choose when accepting: sort every reply now, or leave them to be sorted as each chat is opened (as older replies are). Sorting everything sends every imported turn to the sorting agent's vendor (see Privacy). Replies of one chat are sorted in order (each one needs the open items before it); different chats sort side by side, up to four replies at a time. A reply you just got in a live chat never waits for imported ones: older replies use at most three of the four places. Opening an imported chat that is still waiting sorts all its replies first, in order. If sorting is turned off meanwhile (organization license), the rest waits ("Sorting paused") and carries on at a later start once it's back; nothing counts as failed. Progress shows in the left rail; quitting pauses it and the next start carries on.
+- **Distilling:** you choose when accepting: distill every reply now, or leave them to be distilled as each chat is opened (as older replies are). Distilling everything sends every imported turn to the distilling agent's vendor (see Privacy). Replies of one chat are distilled in order (each one needs the open items before it); different chats distill side by side, up to four replies at a time. A reply you just got in a live chat never waits for imported ones: older replies use at most three of the four places. Opening an imported chat that is still waiting distills all its replies first, in order. If distilling is turned off meanwhile (organization license), the rest waits ("Distilling paused") and carries on at a later start once it's back; nothing counts as failed. Progress shows in the left rail; quitting pauses it and the next start carries on.
 - **Once:** after you import or decline, Weft doesn't ask again. Closing the question without answering asks again at the next start. Chats imported and then deleted in Weft aren't brought back.
 
 ## 4. Messages sent while Claude works (decided 2026-12-15)
 
-- **Claude carrying on by itself:** when a background task Claude started (a subagent, a background command) finishes after its reply, Claude Code goes on working with no message from you. In Weft that work is a turn of its own: the chat shows as running, a line says Claude carried on by itself, and its reply is sorted like any other. (Imported chats differ: there, what Claude did after a background-task notice joins the turn before it; see section 3.)
+- **Claude carrying on by itself:** when a background task Claude started (a subagent, a background command) finishes after its reply, Claude Code goes on working with no message from you. In Weft that work is a turn of its own: the chat shows as running, a line says Claude carried on by itself, and its reply is distilled like any other. (Imported chats differ: there, what Claude did after a background-task notice joins the turn before it; see section 3.)
 - **Queued, not mid-work:** a message you send while a reply is running (yours, or one Claude started by itself) waits in a queue, shown under the reply, each with a way to take it back. When the reply ends (finished, stopped or failed), everything queued goes out together as your next message. A message never reaches Claude in the middle of its work.
-- **If the agent crashes:** the reply ends as failed and the queue goes out as usual; the next message starts the agent again and carries on the same session. A sorter that crashes fails its sort at once, so a message waiting for it isn't held.
+- **If the agent crashes:** the reply ends as failed and the queue goes out as usual; the next message starts the agent again and carries on the same session. A distiller that crashes fails its distillation at once, so a message waiting for it isn't held.
 - **Not kept:** the queue lives only while the chat is open. Closing the chat's tab puts queued messages back in its message box; quitting the app drops them.
 - **Side Ask** answers one question at a time and doesn't queue.
 
 ## Enterprise layer (optional)
 
-When an organization's server is set, Weft sends that server session details only: who signed in, each agent session's agent, model, permission level, repository id and outcome, permission and model changes, and tokens, cost and duration. It never sends prompts, replies, commands, file paths or file contents. The organization's policy can refuse a session, a permission level or a shell command, and its license decides whether replies are sorted. Without a server set, none of this happens.
+When an organization's server is set, Weft sends that server session details only: who signed in, each agent session's agent, model, permission level, repository id and outcome, permission and model changes, and tokens, cost and duration. It never sends prompts, replies, commands, file paths or file contents. The organization's policy can refuse a session, a permission level or a shell command, and its license decides whether replies are distilled. Without a server set, none of this happens.
 
 ## What Claude gets of earlier turns (decided 2026-12-15)
 
-With processed history on, each earlier turn reaches Claude as your message plus the sorted items scored 4 or 5 (the cutoff is set per category in Settings). Bugs & fixes and everything that isn't an item (narration, tool calls and output) are left out. A message waits until the last replies are sorted (with a longer backlog it goes at once, with the full history, while they're sorted); a reply that can't be sorted goes as its final reply. Details: README, Processed history.
+With processed history on, each earlier turn reaches Claude as your message plus the distilled items scored 4 or 5 (the cutoff is set per category in Settings). Bugs & fixes and everything that isn't an item (narration, tool calls and output) are left out. A message waits until the last replies are distilled (with a longer backlog it goes at once, with the full history, while they're distilled); a reply that can't be distilled goes as its final reply. Details: README, Processed history.
 
 ## Out of scope for now
 

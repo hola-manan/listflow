@@ -1,6 +1,6 @@
 # Weft for VS Code
 
-Claude Code, shown as sorted lists: what needs you, what was built, findings, next steps and fixes. It is the
+Claude Code, shown as distilled lists: what needs you, what was built, findings, next steps and fixes. It is the
 Weft desktop app, made part of your editor: your chats are in the side bar, each chat opens in an editor tab, and
 it uses your editor's theme, fonts and icons. It works in VS Code and in editors built on it (Antigravity,
 Cursor, Windsurf, VSCodium).
@@ -24,7 +24,7 @@ by pasting an Anthropic API key in Settings (the gear in the Lists title), or le
 `claude login`. The Side Ask button in a chat tab's title bar shows or hides off-record questions.
 
 You need [Claude Code](https://claude.com/claude-code) installed (`claude` on your PATH). Antigravity's `agy` is
-optional; it sorts replies and answers Side Ask.
+optional; it distills replies and answers Side Ask.
 
 Chats open beside your code, with the cursor in the composer.
 

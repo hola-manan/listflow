@@ -53,7 +53,7 @@ export class ChatsTree implements vscode.TreeDataProvider<Chat>, vscode.Disposab
       const p = ev as ImportProgress;
       const settled = p.sorted + p.failed;
       const done = settled + (p.skipped ?? 0) >= p.total;
-      this.view.message = done ? undefined : `Sorting imported replies: ${settled}/${p.total}`;
+      this.view.message = done ? undefined : `Distilling imported replies: ${settled}/${p.total}`;
       if (done) this.refresh();
     }
   }
