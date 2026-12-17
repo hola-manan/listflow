@@ -966,6 +966,10 @@ export class Engine {
     const ttl = this.cacheTtl();
     if (rt.info.kind !== 'chat') return { prompt, ttl, rawReason: 'Side Ask keeps its own history' };
     if (!this.isProcessedHistoryOn()) return { prompt, ttl, rawReason: 'processed history is off' };
+    return { ...this.processedPlan(rt, prompt, ttl, retryOf), isTurnReplaced: true };
+  }
+
+  private processedPlan(rt: ChatRuntime, prompt: string, ttl: CacheTtl, retryOf?: string): HistoryPlan {
     const events = this.store.readEvents(rt.info.chatId);
     // A retry repeats the failed turn's request, so the failed turn isn't history.
     const turns = storedTurns(events).filter((t) => t.turnId !== retryOf);
