@@ -110,7 +110,9 @@ function findFile(text: string, files: FileChange[]): FileChange | null {
 export function filesFromToolCalls(calls: { name: string; input: any }[], cwd: string): FileChange[] {
   const map = new Map<string, FileChange>();
   const lines = (s: unknown) => (typeof s === 'string' && s.length ? s.split('\n').length : 0);
-  const rel = (p: string) => (p && p.startsWith(cwd) ? p.slice(cwd.length).replace(/^[\\/]/, '') : p);
+  // Inside the folder only: "/repo/app-server/x.ts" is not under "/repo/app".
+  const base = cwd.replace(/[\\/]+$/, '');
+  const rel = (p: string) => (p && base && p.startsWith(base) && /^[\\/]/.test(p.slice(base.length)) ? p.slice(base.length).replace(/^[\\/]/, '') : p);
   const add = (p: string, a: number, r: number) => {
     if (!p) return;
     const k = rel(p);

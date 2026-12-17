@@ -330,8 +330,11 @@ export class Engine {
     const files = attachments.filter((a) => !isPastedImage(a));
     if (files.length) sent = `${sent}\n\nAttached files (read them as needed):\n${files.map((a) => `- ${a}`).join('\n')}`;
     if (images.length) sent = `${sent}\n\nPasted images (saved at these paths):\n${images.map((a) => `- ${a}`).join('\n')}`;
+    // The session may have gone while this message waited (sorts, processors): start it again before the turn is set.
+    if (!rt.session) await this.ensureSession(rt);
     // The agent may have started a turn of its own while this one was getting ready.
     if (this.isBusy(rt, options)) return this.enqueue(rt, text, attachments, options, hasWaited);
+    if (!rt.session) throw new Error('The agent is not running. Send the message again.');
     options.onStart?.();
     const turnId = randomUUID();
     const history = rt.proxy ? new TurnRewriter(this.historyPlan(rt, sent, options.retryOf)) : undefined;
@@ -339,7 +342,7 @@ export class Engine {
       turnId, original: text, sent, attachments, events: [], exchanges: [], proxyUsage: emptyUsage(),
       ...(handoff ? { handoffUpTo: handoff.upTo } : {}), ...(history ? { history } : {}),
     };
-    if (rt.info.title === NEW_CHAT_TITLE && rt.info.kind === 'chat') rt.info.title = titleFromPrompt(text);
+    if (rt.info.title === NEW_CHAT_TITLE && rt.info.kind === 'chat') rt.info.title = titleFromPrompt(text) || (images.length ? 'Pasted image' : 'Attached files');
     this.touch(rt);
     this.emit(rt, {
       type: 'turn.start', turnId, text: sent, originalText: text, attachments,
@@ -347,7 +350,7 @@ export class Engine {
       ...(options.retryOf ? { retryOf: options.retryOf } : {}),
     });
     this.emit(rt, { type: 'status', state: 'running' });
-    rt.session!.send(sent, images);
+    rt.session.send(sent, images);
     return { turnId };
   }
 
@@ -491,7 +494,7 @@ export class Engine {
     const rt = this.mustGet(chatId);
     if (rt.info.kind !== 'chat') throw new Error('Only a main chat can change agents.');
     if (agent === rt.info.agent) return { ...rt.info };
-    if (rt.turn) throw new Error(BUSY);
+    if (rt.turn || this.hasWorkUnderWay(chatId)) throw new Error(BUSY);
     this.adapterById(agent);
     // The user's pick wins over a remembered limit: if it's still there, the next turn finds out.
     this.forgetLimit(agent);
@@ -571,6 +574,7 @@ export class Engine {
     rt.session?.close();
     void rt.proxy?.close();
     this.chats.delete(chatId);
+    for (const key of [...this.ctxCache.keys()]) if (key.startsWith(`${chatId}:`)) this.ctxCache.delete(key);
     this.emit(rt, { type: 'status', state: 'closed' });
     const side = this.sideChatOf.get(chatId);
     if (side) { this.closeChat(side); this.sideChatOf.delete(chatId); }
@@ -579,6 +583,10 @@ export class Engine {
   deleteChat(chatId: string) {
     this.closeChat(chatId);
     this.abortSorts((key) => key.startsWith(`${chatId}:`));
+    // Its Side Ask chats hold copies of its transcript, and nothing in the list can reach them.
+    for (const side of this.store.listChats()) {
+      if (side.kind === 'side' && side.parentChatId === chatId) { this.closeChat(side.chatId); this.store.deleteChat(side.chatId); }
+    }
     this.store.deleteChat(chatId);
   }
 
@@ -753,7 +761,9 @@ export class Engine {
 
   private ensureSession(rt: ChatRuntime, branch?: { resume?: string; fork?: boolean }): Promise<void> {
     if (rt.session) return Promise.resolve();
-    rt.starting ??= (async () => {
+    if (rt.starting) return rt.starting;
+    let starting!: Promise<void>;
+    starting = (async () => {
       const adapter = this.adapterFor(rt.info);
       // The proxy also carries processed history and the cache TTL, so it runs when those are on even if traffic isn't recorded.
       if (adapter.capabilities.captureProxy && (this.settings.captureTraffic !== false || this.isProcessedHistoryOn() || this.cacheTtl() !== '5m')) {
@@ -762,6 +772,13 @@ export class Engine {
           (ex) => this.handleExchange(rt, ex),
           (body) => rt.turn?.history?.rewrite(body) ?? null,
         );
+        // The chat was closed, or moved to another agent, while the proxy started: this start is no longer wanted.
+        if (this.chats.get(rt.info.chatId) !== rt || rt.starting !== starting) {
+          const stale = rt.proxy;
+          rt.proxy = null;
+          void stale?.close();
+          throw new Error('The chat was closed or changed while its agent started.');
+        }
       }
       const sessionToken = {};
       rt.sessionToken = sessionToken;
@@ -781,7 +798,10 @@ export class Engine {
       // Still 'running' while queued messages go out: the chat's work hasn't ended.
       this.emitStatus(rt);
     })();
-    return rt.starting;
+    rt.starting = starting;
+    // A failed start must not stay: every later message would fail with it until the chat is closed.
+    starting.catch(() => { if (rt.starting === starting) rt.starting = null; });
+    return starting;
   }
 
   /**
@@ -789,7 +809,10 @@ export class Engine {
    * the next message starts the agent again, resuming the same session.
    */
   private onSessionDied(rt: ChatRuntime, message: string) {
+    // Closed too, so an enterprise session record ends and a process that outlived its event stream is killed.
+    const dead = rt.session;
     this.dropSession(rt);
+    try { dead?.close(); } catch { /* it is gone already */ }
     if (rt.turn) this.onAgentEvent(rt, { type: 'turn.end', ok: false, resultText: message, usage: null, cumulativeCostUsd: null, durationMs: 0, numTurns: 0, raw: null });
   }
 
@@ -1121,6 +1144,8 @@ export class Engine {
   }
 
   private handleExchange(rt: ChatRuntime, ex: ApiExchange) {
+    // A late exchange of a closed or deleted chat: recording it would bring the deleted chat's files back.
+    if (this.chats.get(rt.info.chatId) !== rt) return;
     const isRecorded = this.settings.captureTraffic !== false;
     if (isRecorded) this.store.logExchange(rt.info.chatId, ex);
     const countable = ex.usage && ex.path.startsWith('/v1/messages') && !ex.path.includes('count_tokens');
@@ -1151,6 +1176,7 @@ export class Engine {
     }
     const requestId = randomUUID();
     return new Promise<PermissionResponse>((resolve) => {
+      if (req.signal.aborted) { resolve({ decision: 'deny' }); return; }
       rt.pending.set(requestId, { toolName: req.toolName, resolve });
       req.signal.addEventListener('abort', () => this.respondPermission(rt.info.chatId, requestId, 'deny', 'auto'), { once: true });
       const plan = req.toolName === PLAN_APPROVAL_TOOL ? planFromChat(this.store.readEvents(rt.info.chatId), { plansDir: this.settings.plansDir ?? DEFAULT_PLANS_DIR }) : undefined;
@@ -1196,11 +1222,13 @@ export class Engine {
     const key = `${rt.info.chatId}:${p.name}`;
     let c = this.ctxCache.get(key);
     if (!c) {
+      const live = () => this.chats.get(rt.info.chatId) ?? rt;
       c = {
-        get chat() { return { ...rt.info }; },
+        // The chat may have been closed and opened again since this was made: always the runtime it has now.
+        get chat() { return { ...live().info }; },
         outDir: this.store.processorDir(p.name),
-        publish: (data) => this.emit(rt, { type: 'processor.output', processor: p.name, data }),
-        sessionTokens: () => ({ usage: { ...rt.sessionUsage }, costUsd: rt.sessionCost }),
+        publish: (data) => this.emit(live(), { type: 'processor.output', processor: p.name, data }),
+        sessionTokens: () => ({ usage: { ...live().sessionUsage }, costUsd: live().sessionCost }),
       };
       this.ctxCache.set(key, c);
     }
