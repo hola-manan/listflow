@@ -1,14 +1,15 @@
 /**
- * Bringing in the user's Claude Code chats, once per user (docs/spec.md, section 3).
- * The decision and the list of imported chats live in the store's `claude-code-import` state.
- * Chat files are read one at a time (they can be tens of MB each), so the app stays responsive.
+ * Bringing in the user's Claude Code chats (docs/spec.md, section 3): asked once per user, then kept up to date
+ * (claude-code-sync.ts). The decision and the list of imported chats live in the store's `claude-code-import` state;
+ * what keeping up has seen lives in `claude-code-sync`. Chat files are read one at a time (they can be tens of MB
+ * each), so the app stays responsive.
  */
-import fs from 'node:fs';
-import path from 'node:path';
 import type { Engine, PermissionMode, QueuedSort, SortOutcome } from '../core/index.js';
-import { readTranscript, type ImportedChat } from './claude-code-transcript.js';
+import type { ImportedChat } from './claude-code-transcript.js';
+import { addChat, findTranscripts, isInside, knownSessions, readChatFile, readSyncState, saveSyncState } from './claude-code-files.js';
+import { createClaudeCodeSync, SYNC_TIMINGS, type SyncTimings } from './claude-code-sync.js';
 
-export { readTranscript, promptOf } from './claude-code-transcript.js';
+export { readTranscript, readTranscriptSoFar, promptOf } from './claude-code-transcript.js';
 
 export interface ImportOffer {
   /** 'new': not asked yet. */
@@ -40,6 +41,8 @@ export interface ClaudeCodeImportOptions {
   /** Whether replies can be sorted now (with the enterprise layer on, the license must include it). */
   canSort: () => boolean;
   onProgress: (progress: ImportProgress) => void;
+  /** Keeping up after the import: the clock and the timings, which tests shorten. */
+  sync?: Partial<SyncTimings> & { now?: () => number; watch?: boolean };
 }
 
 const STATE = 'claude-code-import';
@@ -65,18 +68,28 @@ export function createClaudeCodeImport(o: ClaudeCodeImportOptions) {
     o.onProgress(progress);
   };
 
+  const timings: SyncTimings = { ...SYNC_TIMINGS, ...o.sync };
+  const now = o.sync?.now ?? Date.now;
+  const sync = createClaudeCodeSync({
+    engine: o.engine, projectsDir: o.projectsDir, tempDir: o.tempDir, permissionMode: o.permissionMode,
+    timings, now, isWatching: o.sync?.watch !== false, isImporting: () => isRunning,
+  });
+
   /** Every Claude Code chat to bring in, one file at a time: not already in Weft, not a test run. */
   async function* chatsToImport(): AsyncGenerator<ImportedChat> {
-    const known = new Set(store.listChats().map((c) => c.sessionId).filter(Boolean));
+    const known = knownSessions(store);
     for (const file of findTranscripts(o.projectsDir)) {
-      let chat: ImportedChat | null;
-      try { chat = readTranscript(await fs.promises.readFile(file, 'utf8')); } catch (e) {
-        console.warn(`Couldn't read Claude Code chat ${file}: ${(e as Error).message}`);
-        continue;
-      }
+      const read = await readChatFile(file, { now: now(), timings, isImporting: true });
+      if (!read) continue;
+      const { chat } = read;
+      // A chat Weft has already is left to keeping up, which adds the turns it had in Claude Code.
+      if (!read.isHolding && !(chat && known.has(chat.sessionId))) readFiles.set(file, read.signature);
       if (chat && !known.has(chat.sessionId) && !isInside(o.tempDir, chat.cwd)) yield chat;
     }
   }
+
+  /** Files read through to the end during the import: keeping up doesn't read them again. */
+  const readFiles = new Map<string, string>();
 
   const settle = (outcome: SortOutcome) => {
     if (outcome === 'sorted') report({ sorted: progress.sorted + 1 });
@@ -139,17 +152,19 @@ export function createClaudeCodeImport(o: ClaudeCodeImportOptions) {
         for await (const c of chatsToImport()) {
           // Weft restarted its engine mid-import: what's in stays, and the question comes back for the rest.
           if (isDisposed) throw new Error('Weft restarted while importing. The chats not brought in yet are offered at the next start.');
-          const info = o.engine.addImportedChat(
-            { title: c.title, cwd: c.cwd, sessionId: c.sessionId, permissionMode: o.permissionMode, createdAt: c.createdAt, updatedAt: c.updatedAt },
-            c.events,
-          );
+          // The chat list is read again once the import is done: one by one, hundreds of chats would flood the screen.
+          const info = addChat(o.engine, c, o.permissionMode, { isAnnounced: false });
           imported.push({ chatId: info.chatId, expected: c.turnCount });
         }
         if (isDisposed) throw new Error('Weft restarted while importing. The chats not brought in yet are offered at the next start.');
         const isSorting = isSortingAll && o.canSort();
         const chatIds = imported.map((c) => c.chatId);
         store.writeState(STATE, { status: 'imported', at: new Date().toISOString(), chatIds, isSortingAll: isSorting } satisfies ImportState);
+        const previous = readSyncState(store);
+        saveSyncState(store, { files: { ...previous?.files, ...Object.fromEntries(readFiles) }, sessions: [...knownSessions(store)] }, previous);
+        readFiles.clear();
         if (isSorting) sortAll(imported);
+        keepUp();
         return { imported: chatIds.length };
       } finally {
         isRunning = false;
@@ -180,43 +195,38 @@ export function createClaudeCodeImport(o: ClaudeCodeImportOptions) {
       queueChat(chatsToSort.splice(i, 1)[0]);
     },
 
+    /** At start, once the user has imported: keeps up with Claude Code from now on (claude-code-sync.ts). */
+    keepUp,
+
+    /** Reads the changed chat files now (what watching and the regular look-over call). Resolves when done. */
+    syncNow: sync.syncNow,
+
+    /** Before a chat is deleted in Weft: its Claude Code sessions aren't brought back. */
+    forgetChat(chatId: string) {
+      const chat = store.getChat(chatId);
+      const ids = [chat?.sessionId, ...Object.values(chat?.agentHistory ?? {}).map((h) => h.sessionId)].filter((id): id is string => !!id);
+      const previous = readSyncState(store);
+      if (!ids.length) return;
+      // Imported with a Weft that didn't keep up, and not kept up since: keeping up starts by taking every session there is as seen.
+      if (!previous && state()?.status === 'imported') return;
+      saveSyncState(store, { files: previous?.files ?? {}, sessions: [...new Set([...(previous?.sessions ?? []), ...ids])] }, previous);
+    },
+
     progress: () => progress,
 
-    /** Before the engine stops (quit, settings change): its cut-off sorts aren't failures, and no more chats are queued. */
-    dispose() { isDisposed = true; },
+    /** Before the engine stops (quit, settings change): its cut-off sorts aren't failures, and no more chats are queued or read. */
+    dispose() {
+      isDisposed = true;
+      sync.dispose();
+    },
   };
+
+  function keepUp() {
+    if (!isDisposed && state()?.status === 'imported') sync.start();
+  }
 }
 
 export type ClaudeCodeImport = ReturnType<typeof createClaudeCodeImport>;
 
 /** A chat to sort with everything, and how many of its replies were counted for the progress total. */
 interface ChatToSort { chatId: string; expected: number }
-
-/** `<projectsDir>/<folder>/<sessionId>.jsonl`. Subagent files live deeper and aren't chats. Unreadable folders are skipped. */
-function findTranscripts(projectsDir: string): string[] {
-  let folders: fs.Dirent[];
-  try { folders = fs.readdirSync(projectsDir, { withFileTypes: true }); } catch (e) {
-    // No folder: Claude Code was never used here, so there's nothing to import.
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.warn(`Couldn't list Claude Code chats in ${projectsDir}: ${(e as Error).message}`);
-    return [];
-  }
-  return folders.filter((d) => d.isDirectory()).flatMap((d) => {
-    const dir = path.join(projectsDir, d.name);
-    try { return fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(dir, f)); } catch (e) {
-      console.warn(`Couldn't list Claude Code chats in ${dir}: ${(e as Error).message}`);
-      return [];
-    }
-  });
-}
-
-/** By the folder's path or its real one: macOS's temp folder is a link (`/var` → `/private/var`), and chats record the real path. */
-function isInside(dir: string, target: string) {
-  return [path.resolve(dir), realPath(dir)].some((d) => {
-    const rel = path.relative(d, path.resolve(target));
-    return !rel.startsWith('..') && !path.isAbsolute(rel);
-  });
-}
-
-function realPath(dir: string) {
-  try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } // no such folder: nothing can be inside it anyway
-}

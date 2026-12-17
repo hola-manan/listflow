@@ -18,6 +18,12 @@ fs.mkdirSync(work); fs.mkdirSync(home);
 fs.writeFileSync(path.join(work, 'hello.txt'), 'hello\n');
 const shots = process.env.SHOTS_DIR;
 
+// Claude Code chats were imported before (an empty import), so the app keeps up with new ones from the start.
+const claudeConfig = path.join(tmp, 'claude-config');
+fs.mkdirSync(path.join(claudeConfig, 'projects'), { recursive: true });
+fs.mkdirSync(path.join(tmp, 'user-data', 'data'), { recursive: true });
+fs.writeFileSync(path.join(tmp, 'user-data', 'data', 'claude-code-import.json'), JSON.stringify({ status: 'imported', at: new Date().toISOString(), chatIds: [], isSortingAll: false }));
+
 const mock = await startMockApi(work);
 const app = await electron.launch({
   args: [root, '--no-sandbox'],
@@ -25,7 +31,7 @@ const app = await electron.launch({
     ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(tmp, 'config'), WEFT_USER_DATA: path.join(tmp, 'user-data'), ANTHROPIC_API_KEY: 'sk-ant-test-not-real',
     WEFT_UPSTREAM: mock.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
     // Claude Code's own folder in the temp dir too: the test's chats stay out of ~/.claude, and the app finds no chats to offer importing.
-    CLAUDE_CONFIG_DIR: path.join(tmp, 'claude-config'),
+    CLAUDE_CONFIG_DIR: claudeConfig,
     // The fake agy, so Side Ask never reaches the real Antigravity. Replies are sorted by the chat's own agent
     // (Claude Code, against the fake API through WEFT_UPSTREAM).
     WEFT_AGY_COMMAND: JSON.stringify([process.execPath, path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agy.mjs')]),
@@ -161,6 +167,46 @@ await step('keys: Mod+W on a new chat with a typed prompt asks first', async () 
   await waitForTabs(before - 1);
 });
 
+// The system's notifications are recorded instead of shown: a test machine may have no notification service.
+await step('notifications: a question in a chat you left notifies, and the click brings the chat back', async () => {
+  await app.evaluate(({ Notification }) => {
+    globalThis.shownNotices = [];
+    Notification.isSupported = () => true;
+    Notification.prototype.show = function () { globalThis.shownNotices.push(this); };
+  });
+  const shown = () => app.evaluate(() => globalThis.shownNotices.map((n) => ({ title: n.title, body: n.body })));
+  const before = await tabCount();
+  await win.keyboard.press('ControlOrMeta+t');
+  await waitForTabs(before + 1);
+  await win.waitForTimeout(300);
+  await win.locator('#composer-input').fill('Ask me which color');
+  await win.keyboard.press('Enter');
+  await win.getByText('Ask me which color').first().waitFor();
+  // Another tab in front: the chat that asks is out of view.
+  await win.keyboard.press('ControlOrMeta+t');
+  await waitForTabs(before + 2);
+  for (const startedAt = Date.now(); !(await shown()).length && Date.now() - startedAt < 60000;) await win.waitForTimeout(200);
+  const notices = await shown();
+  assert.equal(notices.length, 1, `one notification, got ${JSON.stringify(notices)}`);
+  assert.equal(notices[0].body, 'Asks: Which color?');
+  await app.evaluate(() => globalThis.shownNotices.at(-1).emit('click'));
+  // Only the tab in front is drawn, so the question showing means its chat came back.
+  await win.getByText('Which color?').first().waitFor({ timeout: 5000 });
+});
+
+await step('notifications: a chat that finishes in front of you says nothing (out of view, it does)', async () => {
+  const count = async () => (await app.evaluate(() => globalThis.shownNotices.length));
+  const isFocused = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused());
+  // A test display may have no window manager to give the window focus; then every chat is out of view.
+  const inView = await isFocused();
+  await win.getByText('Blue', { exact: true }).first().click();
+  await win.getByRole('button', { name: 'Send answers' }).click();
+  await win.getByText('Got: ', { exact: false }).first().waitFor({ timeout: 60000 });
+  await win.waitForTimeout(500);
+  assert.equal(await count(), inView ? 1 : 2, `window focused: ${inView}`);
+  if (process.env.VERBOSE) console.log('    window focused:', inView);
+});
+
 // Pressing keys above goes straight to the page, so check the menu itself: its Close Window would catch Mod+W first.
 await step('keys: the app menu has no Close Window, and keeps quit, zoom and dev tools', async () => {
   const roles = await app.evaluate(({ Menu }) => {
@@ -169,6 +215,34 @@ await step('keys: the app menu has no Close Window, and keeps quit, zoom and dev
   });
   assert.ok(!roles.includes('close'), 'menu still has Close Window');
   for (const role of ['quit', 'zoomin', 'resetzoom', 'toggledevtools', 'copy', 'paste']) assert.ok(roles.includes(role), `menu lost ${role}`);
+});
+
+// A chat started in Claude Code (the terminal) while the app is open, then continued there.
+const outside = '/srv/outside-project'; // not in the temp folder: those are test runs and stay out
+const ccLine = (o) => JSON.stringify({ sessionId: 'ext-1', cwd: outside, timestamp: new Date(Date.now() - 120_000).toISOString(), ...o });
+const ccTurn = (n, answer) => [
+  ccLine({ type: 'user', message: { role: 'user', content: `Outside prompt ${n}` } }),
+  ccLine({ type: 'assistant', message: { id: `ext-m${n}`, model: 'claude-opus-5-5', content: [{ type: 'text', text: answer }] } }),
+];
+const ccFile = path.join(claudeConfig, 'projects', '-srv-outside-project', 'ext-1.jsonl');
+const writeCc = (lines) => {
+  fs.mkdirSync(path.dirname(ccFile), { recursive: true });
+  fs.writeFileSync(ccFile, lines.join('\n') + '\n');
+  const old = new Date(Date.now() - 120_000); // finished a while ago: nothing still being written
+  fs.utimesSync(ccFile, old, old);
+};
+await step('a chat started in Claude Code after the import shows up by itself', async () => {
+  writeCc([ccLine({ type: 'ai-title', aiTitle: 'Started in the terminal' }), ...ccTurn(1, 'First answer from the terminal.')]);
+  await win.waitForFunction(async () => (await window.claude.listChats()).some((c) => c.title === 'Started in the terminal'), null, { timeout: 15000 });
+  if (!(await win.getByRole('navigation', { name: 'Recent lists' }).count())) await win.getByRole('tab', { name: /Lists/ }).first().click();
+  await win.getByRole('navigation', { name: 'Recent lists' }).getByText('Started in the terminal').click();
+  await win.getByText('First answer from the terminal.').first().waitFor({ timeout: 5000 });
+});
+await step('turns it gets in Claude Code later appear in the open chat', async () => {
+  writeCc([ccLine({ type: 'ai-title', aiTitle: 'Started in the terminal' }), ...ccTurn(1, 'First answer from the terminal.'), ...ccTurn(2, 'Second answer from the terminal.')]);
+  await win.getByText('Second answer from the terminal.').first().waitFor({ timeout: 15000 });
+  const chat = (await win.evaluate(() => window.claude.listChats())).filter((c) => c.title === 'Started in the terminal');
+  assert.equal(chat.length, 1, 'one chat, not a copy');
 });
 
 await step('no UI errors', async () => { assert.deepEqual(errors.filter((e) => !/Autofill|DevTools/.test(e)), []); });

@@ -15,28 +15,32 @@ import type { ApiExchange, ChatInfo, CoreEvent } from './types.js';
 import { isCurrentEntry, type ProcessedTurn } from './processed-history.js';
 
 export class Store {
-  private chats: Record<string, ChatInfo>;
+  private chats: Record<string, ChatInfo> = {};
+  /**
+   * chats.json's size and time as last read or written here. Several Wefts can share a data folder (one per VS Code
+   * window): the index is read again whenever another one changed it, and each change writes over a fresh copy.
+   */
+  private indexStamp: string | null = null;
 
   constructor(readonly dataDir: string) {
     fs.mkdirSync(path.join(dataDir, 'chats'), { recursive: true });
-    this.chats = readJson(this.indexFile, {});
   }
 
   private get indexFile() { return path.join(this.dataDir, 'chats.json'); }
   chatDir(id: string) { return path.join(this.dataDir, 'chats', id); }
 
   saveChat(c: ChatInfo) {
-    this.chats[c.chatId] = c;
-    writeJson(this.indexFile, this.chats);
+    this.index()[c.chatId] = c;
+    this.writeIndex();
   }
-  getChat(id: string): ChatInfo | undefined { return this.chats[id]; }
+  getChat(id: string): ChatInfo | undefined { return this.index()[id]; }
   listChats(): ChatInfo[] {
-    return Object.values(this.chats).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return Object.values(this.index()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
   /** Also removes processor files named after the chat (exports, sorter transcripts): they hold its contents. */
   deleteChat(id: string) {
-    delete this.chats[id];
-    writeJson(this.indexFile, this.chats);
+    delete this.index()[id];
+    this.writeIndex();
     fs.rmSync(this.chatDir(id), { recursive: true, force: true });
     const processorsDir = path.join(this.dataDir, 'processors');
     if (!fs.existsSync(processorsDir)) return;
@@ -45,6 +49,31 @@ export class Store {
       if (!fs.statSync(dir).isDirectory()) continue;
       for (const file of fs.readdirSync(dir)) if (file.startsWith(id)) fs.rmSync(path.join(dir, file), { recursive: true, force: true });
     }
+  }
+
+  /** The chat index, read again if another Weft changed it since. */
+  private index() {
+    const stamp = stampOf(this.indexFile);
+    if (stamp === this.indexStamp) return this.chats;
+    if (stamp === null) {
+      this.chats = {};
+      this.indexStamp = null;
+      return this.chats;
+    }
+    try {
+      this.chats = JSON.parse(fs.readFileSync(this.indexFile, 'utf8'));
+      this.indexStamp = stamp;
+    } catch (e) {
+      // Locked or half-written for a moment (a scanner, another window writing): keep the list, try again next time.
+      // Taking it as empty would make the next save drop every other chat.
+      console.warn(`Couldn't read the chat list, keeping the one read before: ${(e as Error).message}`);
+    }
+    return this.chats;
+  }
+
+  private writeIndex() {
+    writeJson(this.indexFile, this.chats);
+    this.indexStamp = stampOf(this.indexFile);
   }
 
   logEvent(ev: CoreEvent) {
@@ -111,8 +140,13 @@ export function readJsonl(file: string): unknown[] {
 function readJson<T>(file: string, fallback: T): T {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
+/** `size:modified`, or null when there's no such file. */
+function stampOf(file: string) {
+  try { const s = fs.statSync(file); return `${s.size}:${s.mtimeMs}`; } catch { return null; }
+}
 function writeJson(file: string, v: unknown) {
-  const tmp = file + '.tmp';
+  // Per process: two Wefts on one data folder may write at the same moment.
+  const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(v, null, 2));
   fs.renameSync(tmp, file);
 }

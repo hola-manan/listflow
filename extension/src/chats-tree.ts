@@ -12,18 +12,32 @@ const REFRESH_DELAY_MS = 250;
 /** The same folder, whatever the case of a Windows drive letter or a trailing separator. */
 const isSameFolder = (a: string, b: string) => path.relative(a, b) === '';
 
-interface Chat { chatId: string; title: string; cwd: string; updatedAt: string }
+export interface Chat { chatId: string; title: string; cwd: string; updatedAt: string }
 
 /** Import progress, as the engine reports it. */
 interface ImportProgress { sorted: number; failed: number; skipped?: number; total: number }
 
-const ago = (iso: string) => {
+export const ago = (iso: string) => {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
   if (s < 60) return 'now';
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 };
+
+/** The saved chats, newest first, as the list shows them. */
+export async function recentChats(service: WeftService): Promise<Chat[]> {
+  const chats = (await service.handlers().listChats()) as Chat[];
+  return chats.filter((c) => c.title !== NEW_CHAT_TITLE)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, LIMIT);
+}
+
+/** The chat's folder when it isn't the open workspace's, and how long ago it changed: "api · 3h". */
+export function chatDescription(chat: Chat): string {
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  return [folder && isSameFolder(chat.cwd, folder) ? '' : path.basename(chat.cwd), ago(chat.updatedAt)].filter(Boolean).join(' · ');
+}
 
 export class ChatsTree implements vscode.TreeDataProvider<Chat>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
@@ -46,9 +60,9 @@ export class ChatsTree implements vscode.TreeDataProvider<Chat>, vscode.Disposab
     this.changed.dispose();
   }
 
-  /** Engine events that change the list: titles, order, working or not, and import progress. */
+  /** Engine events that change the list: titles, order, working or not, the import, and its progress. */
   onEvent(ev: { type?: string } & Partial<ImportProgress>) {
-    if (ev.type === 'chat.updated' || ev.type === 'status') this.refresh();
+    if (ev.type === 'chat.updated' || ev.type === 'status' || ev.type === 'import.done') this.refresh();
     if (ev.type === 'import.progress' && this.view) {
       const p = ev as ImportProgress;
       const settled = p.sorted + p.failed;
@@ -61,9 +75,8 @@ export class ChatsTree implements vscode.TreeDataProvider<Chat>, vscode.Disposab
   getTreeItem(chat: Chat): vscode.TreeItem {
     const running = this.service()?.isRunning(chat.chatId) ?? false;
     const item = new vscode.TreeItem(chat.title, vscode.TreeItemCollapsibleState.None);
-    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     item.id = chat.chatId;
-    item.description = [folder && isSameFolder(chat.cwd, folder) ? '' : path.basename(chat.cwd), ago(chat.updatedAt)].filter(Boolean).join(' · ');
+    item.description = chatDescription(chat);
     item.tooltip = `${chat.title}\n${chat.cwd}`;
     item.iconPath = new vscode.ThemeIcon(running ? 'loading~spin' : 'checklist');
     item.contextValue = 'chat';
@@ -74,9 +87,6 @@ export class ChatsTree implements vscode.TreeDataProvider<Chat>, vscode.Disposab
   async getChildren(parent?: Chat): Promise<Chat[]> {
     const service = this.service();
     if (parent || !service) return [];
-    const chats = (await service.handlers().listChats()) as Chat[];
-    return chats.filter((c) => c.title !== NEW_CHAT_TITLE)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, LIMIT);
+    return recentChats(service);
   }
 }

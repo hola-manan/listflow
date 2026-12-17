@@ -36,16 +36,25 @@ Last updated 2026-12-13. Done so far: the plumbing (engine, IPC, stored events, 
 - [ ] **See what Claude Code sends.** A panel that shows a chat's first request in parts: the system prompt, each tool definition with its size, and the reminders added before your first message (your CLAUDE.md files, attribution, account context). It's all in the chat's captured `api.jsonl` already. Overlaps the "raw API exchanges" panel in section 3.
 - [ ] **Edit what Claude Code sends (only if decided: this breaks the "Claude unchanged" rule).** The SDK allows: adding text to the end of Claude Code's prompt (`systemPrompt.append`), replacing the prompt entirely (custom prompt), and choosing which tools are sent (`tools` / `disallowedTools`). Applies to new chats only, because a chat's system prompt is recorded on its first request. The billing header isn't ours to change. Size, from a real first request (2026-12-12): system prompt 7.4K characters; tool definitions 43.8K characters (PowerShell alone 10.3K); reminders in the first message 8.3K.
 
-- notification system
-- 
+- [x] **Notifications** (done 2026-12-17, spec section 5). A chat that needs you, finishes or fails while you're looking elsewhere notifies once: the system's notification in the desktop app, the editor's in VS Code. Follow-ups:
+  - Not seen yet on macOS or Linux, or with a packaged Windows build (its AppUserModelId `com.weftcode.weft` must match the installer's).
+  - A failover that couldn't continue, followed by a queued message that went out fine, notifies only the failure.
+
 ## 6. Claude Code chats in Weft ✅ done 2026-12-13
 
 Spec in `docs/spec.md` (section 3); code in `src/import/`, `ui/src/claude-code-import.js`, `ui/src/components/import-chats.js`. Offered once per user; imports every Claude Code chat Weft doesn't have (not test runs in temp folders), resumable; sorting everything sorts up to four replies at a time across chats (was two for everything; one place stays free for live replies), queues six chats at a time, and picks up again after a restart. Chat files are read one at a time, so the app stays responsive. A dry run on this computer found 22 chats with 302 replies in 9 folders (0.8 s to find, 1 s to import, 48 MB).
 
 Follow-ups:
-- [ ] No way to run it again later (e.g. for chats made in the terminal since). A "Bring in new Claude Code chats" button in Settings would reuse the same import (it skips chats already in).
+- [x] No way to run it again later (e.g. for chats made in the terminal since). Done 2026-12-15 without a button: after the import, Weft keeps up by itself (watches Claude Code's folder, looks it over every two minutes); new chats come in and chats it has get the turns they had in Claude Code since. Sorted when opened, never all at once.
 - [ ] Imported turns have no token counts or cost (Claude Code's files have usage per message; not added up yet).
-- [ ] A chat still open in a terminal is imported as it was then; continuing it in both places at once would mix the two.
+- [x] A chat still open in a terminal is imported as it was then. Its later turns now come in once each is finished (see above). Still open: typing in both places at the same moment makes two branches of one Claude Code session; Weft shows the turns of both, in the order it found them.
+- [ ] Keeping up doesn't update a chat's title when you rename it in Claude Code later (`/rename`), so a name you gave it in Weft isn't overwritten.
+- [ ] A turn taken in while it looked finished (its file quiet for 30 s, Claude's last step an answer) and that then went on misses the rest; a turn-end mark in Claude Code's file, where present, settles it. (A turn waiting on a tool's result now waits up to a day; work after a background-task notice is a turn of its own, so it's no longer lost.)
+- [ ] Keeping up reads a changed chat file whole, including chats run in Weft (whose turns it then finds it has). Reading only what was added since (by byte offset) would make long chats cheaper.
+- [ ] Only one Weft per data folder keeps up (a lock); the other VS Code windows don't hear of turns it brings in until a chat is reopened. Two windows changing the chat list at the same instant can still lose one change (it's read, changed and written, not locked).
+- [ ] A forked Claude Code chat imported before 2026-12-17 got the session of the chat it was forked from (its file starts with that chat's entries). Keeping up now reads that chat's file into it too, so it gets the other chat's later turns. Rare; deleting and re-importing it fixes it.
+- [ ] Users who imported before keeping up existed start keeping up from the upgrade: Claude Code chats started between their import and the upgrade aren't brought in (they can't be told apart from chats deleted in Weft).
+- [ ] Users who declined aren't offered the import again, so nothing is kept up for them.
 - [ ] If the app crashes mid-import, the chats already in stay, but no answer is saved: the question comes back (offering the rest) and those first chats aren't part of "sort everything" (they're sorted when opened).
 - [ ] Sorting everything keeps each imported chat loaded in the engine after its replies are sorted, so quitting writes a "closed" event into each of them (harmless, but it grows their files a little and sends many events to the window at quit).
 - [ ] Sorting goes to the chat's folder; a chat whose folder is gone or moved can't be sorted (it stays a plain list).

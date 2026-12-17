@@ -3,12 +3,13 @@
  * `window.claude` method live in WeftService (src/host/service.ts), shared with the IDE extension; this file
  * gives it Electron's side of the platform and exposes it to the window (see preload.cjs and API.md).
  */
-import { app, BrowserWindow, Menu, ipcMain, dialog, safeStorage, shell, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, Menu, Notification, ipcMain, dialog, safeStorage, shell, type MenuItemConstructorOptions } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Enterprise, EnterpriseStatus } from '../enterprise/index.js';
 import { WeftService, type HostPlatform } from '../host/service.js';
+import type { ChatNotice } from '../host/notifications.js';
 import { LEGACY_APP_NAME, adoptLegacyFolder } from '../core/index.js';
 import { rebuildAndRestart } from './dev-restart.js';
 
@@ -53,6 +54,37 @@ let enterprise: Enterprise | null = null;
 const send = (channel: string, payload: unknown) => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 };
+
+/** Each chat's notification on screen, kept so its click handler lives (and a newer one about the chat replaces it). */
+const notices = new Map<string, Notification>();
+
+/** Whether the user is looking at this chat: the window is in front and its screen shows the chat. */
+const isInView = (chatId: string) => !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused() && service.viewedChat() === chatId;
+
+/** The system's notification for a chat, unless it's in view. Clicking it brings the window forward on that chat. */
+function notify(notice: ChatNotice) {
+  if (!Notification.isSupported() || isInView(notice.chatId)) return;
+  notices.get(notice.chatId)?.close();
+  const n = new Notification({ title: notice.title, body: notice.body, silent: notice.kind === 'done' });
+  const forget = () => { if (notices.get(notice.chatId) === n) notices.delete(notice.chatId); };
+  n.on('click', () => {
+    forget();
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    send('claude:event', { type: 'host.openChat', chatId: notice.chatId });
+  });
+  n.on('close', forget);
+  notices.set(notice.chatId, n);
+  n.show();
+}
+
+/** The chat came into view: its notification has nothing more to say. */
+function clearNoticeInView() {
+  const chatId = service?.viewedChat();
+  if (chatId && isInView(chatId)) { notices.get(chatId)?.close(); notices.delete(chatId); }
+}
 
 /** An admin can set the server for everyone through the environment (MDM); settings.json is the fallback. */
 const enterpriseUrl = () => process.env.WEFT_ENTERPRISE_URL || readSettings().enterpriseUrl;
@@ -106,6 +138,7 @@ function createPlatform(): HostPlatform {
     openDiff: async (absPath) => { await shell.openPath(absPath); },
     enterprise,
     emit: send,
+    notify,
   };
 }
 
@@ -140,9 +173,13 @@ function createWindow() {
   });
   // Links in replies can come from tool output (e.g. a cloned repo): only web links leave the app.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  win.on('focus', clearNoticeInView);
   if (process.env.UI_URL) void win.loadURL(process.env.UI_URL);
   else void win.loadFile(path.join(root, 'ui/index.html'));
 }
+
+// Windows shows a notification only for an app with an id; a development build goes by its electron.exe.
+if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'com.weftcode.weft' : process.execPath);
 
 app.whenReady().then(async () => {
   // Running on the folder Listflow still has open would put two engines on the same chats.
@@ -161,6 +198,8 @@ app.whenReady().then(async () => {
   handlers.getAppState = () => ({ ...(getAppState() as object), isDev: !app.isPackaged });
   // Development only: a packaged app has no source to build.
   if (!app.isPackaged) handlers.devRestart = () => rebuildAndRestart(root);
+  const viewingChat = handlers.viewingChat;
+  handlers.viewingChat = (chatId: unknown) => { viewingChat(chatId); clearNoticeInView(); };
   for (const [name, fn] of Object.entries(handlers)) ipcMain.handle(`claude:${name}`, (_e, ...args) => fn(...args));
   await service.start();
   setAppMenu();

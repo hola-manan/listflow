@@ -48,6 +48,18 @@ const markers = (body) => {
   walk(body);
   return out;
 };
+/** The TTL of each marker in request order (tools, system, messages, then a top-level one, which lands on the last block). */
+const ttlsInOrder = (body) => {
+  const list = [...(body.tools ?? []), ...(body.system ?? []), ...body.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : []))].filter((b) => b?.cache_control).map((b) => b.cache_control);
+  if (body.cache_control) list.push(body.cache_control);
+  return list.map((c) => c.ttl ?? '5m');
+};
+/** A rewriter for a split-cache turn that has already seen the turn's first call. */
+const laterCall = () => {
+  const r = new TurnRewriter(plan({ isTurnReplaced: true }));
+  r.rewrite(structuredClone(call1));
+  return r;
+};
 const strip = (v) => JSON.parse(JSON.stringify(v, (k, x) => (k === 'cache_control' ? undefined : x)));
 const asBlocks = (m) => ({ role: m.role, content: typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content });
 
@@ -237,6 +249,115 @@ const tests = {
     // The cut drops the finished call and its result together; the turn opens with the message alone.
     assert.deepEqual(strip(out.body.messages.at(-1)), { role: 'user', content: [{ type: 'text', text: 'Now add a test' }] });
     assert(!JSON.stringify(out.body.messages).includes('tu9'));
+  },
+  'split cache, consecutive turns: system prompt and processed turns for an hour, the running turn for 5 minutes'() {
+    // Turn 2: one entry. Its calls: the opening message, then a tool call and its result.
+    const r2 = new TurnRewriter(plan({ isTurnReplaced: true }));
+    const turn2 = [call1, call2].map((c) => r2.rewrite(structuredClone(c)).body);
+    for (const body of turn2) {
+      assert.deepEqual(body.system.filter((b) => b.cache_control).map((b) => b.cache_control), [{ type: 'ephemeral', ttl: '1h' }, { type: 'ephemeral', ttl: '1h' }]);
+      assert.deepEqual(body.messages[2].content.at(-1).cache_control, { type: 'ephemeral', ttl: '1h' }, 'the processed history: 1 hour');
+      assert.deepEqual(body.messages.at(-1).content.at(-1).cache_control, { type: 'ephemeral' }, 'the turn’s newest block: 5 minutes');
+      assert.equal(markers(body).length, 4);
+      assert(ttlsInOrder(body).join() === ['1h', '1h', '1h', '5m'].join(), ttlsInOrder(body).join());
+    }
+    // The 5-minute marker follows the tail: on the opening message at the first call, on the tool's result at the next.
+    assert(asBlocks(turn2[0].messages[3]).content.at(-1).cache_control);
+    assert(!asBlocks(turn2[1].messages[3]).content.some((b) => b.cache_control), 'the opening message lost its marker once the tail moved on');
+    assert.deepEqual(turn2[1].messages.at(-1).content.at(-1).cache_control, { type: 'ephemeral' });
+
+    // Turn 3: turn 2 is now an entry. Earlier entries are byte for byte the same, the marker moves to the new one.
+    const entry2 = { turnId: 't2', user: 'Now add a test', assistant: 'Built:\n- Added a test', by: 'sorted', at: '' };
+    const raw3 = [...call2.messages.slice(0, -1), { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu2', content: 'ok' }] }, { role: 'assistant', content: [{ type: 'text', text: 'Added.' }] }];
+    const opening3 = { role: 'user', content: 'Now run it' };
+    const r3 = new TurnRewriter({ prompt: 'Now run it', ttl: '1h', entries: [entry, entry2], isTurnReplaced: true });
+    const turn3 = r3.rewrite(request([...raw3, withMarker(opening3)])).body;
+    assert.equal(JSON.stringify(strip(turn3.messages.slice(0, 3))), JSON.stringify(strip(turn2[0].messages.slice(0, 3))), 'turn 2’s cached prefix, unchanged');
+    assert(!turn3.messages[2].content.some((b) => b.cache_control), 'the older entry no longer carries the marker');
+    assert.deepEqual(turn3.messages[4].content.at(-1).cache_control, { type: 'ephemeral', ttl: '1h' }, 'the newly processed turn: written for an hour');
+    assert.deepEqual(turn3.messages.at(-1).content.at(-1).cache_control, { type: 'ephemeral' }, 'the new turn: 5 minutes');
+    assert.equal(ttlsInOrder(turn3).join(), '1h,1h,1h,5m');
+  },
+  'split cache: a turn whose request has no marker of its own gets one on its newest block (not a thinking block)'() {
+    const bare = structuredClone(call2);
+    bare.messages.at(-1).content = bare.messages.at(-1).content.map(({ cache_control: _c, ...b }) => b);
+    const body = laterCall().rewrite(bare).body;
+    assert.deepEqual(body.messages.at(-1).content.at(-1).cache_control, { type: 'ephemeral' });
+    // The newest message ends in thinking: the marker goes on the block before it.
+    const thinkingLast = applyCacheTtl({ messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }, { role: 'assistant', content: [{ type: 'text', text: 'a' }, { type: 'thinking', thinking: 't', signature: 's' }] }] }, '1h', -1, true);
+    assert.deepEqual(thinkingLast.messages[1].content.map((b) => b.cache_control), [{ type: 'ephemeral' }, undefined]);
+  },
+  'split cache: Claude Code’s own 1-hour marker on the turn becomes 5 minutes; a top-level automatic marker stays 5 minutes'() {
+    const hour = structuredClone(call2);
+    hour.messages.at(-1).content.at(-1).cache_control = { type: 'ephemeral', ttl: '1h' };
+    const body = laterCall().rewrite(hour).body;
+    assert.deepEqual(body.messages.at(-1).content.at(-1).cache_control, { type: 'ephemeral' });
+    const top = { ...structuredClone(call1), cache_control: { type: 'ephemeral', ttl: '1h' } };
+    top.messages[top.messages.length - 1] = { role: 'user', content: 'Now add a test' };
+    const out = new TurnRewriter(plan({ isTurnReplaced: true })).rewrite(top).body;
+    assert.deepEqual(out.cache_control, { type: 'ephemeral' }, 'automatic caching marks the last block: the turn');
+    assert.equal(markers(out).filter((c) => c.ttl === undefined).length, 1, 'no second tail marker next to the automatic one');
+    assert(markers(out).length <= 4);
+  },
+  'split cache: the first turn of a chat (nothing to process yet) still keeps its own messages at 5 minutes'() {
+    const first = request([{ role: 'user', content: [reminder, { type: 'text', text: 'Fix the bug', cache_control: { type: 'ephemeral' } }] }, env]);
+    const out = new TurnRewriter({ prompt: 'Fix the bug', ttl: '1h', rawReason: 'no earlier turns', isTurnReplaced: true }).rewrite(first);
+    assert.equal(out.note.history, 'raw');
+    assert.equal(ttlsInOrder(out.body).join(), '1h,1h,5m');
+  },
+  'split cache: crowded requests keep the history marker and the newest turn marker, within 4'() {
+    const crowded = request([...rawTurn1, withMarker(opening2), { role: 'assistant', content: [{ type: 'tool_use', id: 'tu2', name: 'Write', input: {} }] }, withMarker({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu2', content: 'ok' }] })], { tools: [{ ...TOOLS[0], cache_control: { type: 'ephemeral' } }] });
+    const body = laterCall().rewrite(crowded).body;
+    assert.equal(markers(body).length, 4);
+    assert.deepEqual(body.messages[2].content.at(-1).cache_control, { type: 'ephemeral', ttl: '1h' });
+    assert.deepEqual(body.messages.at(-1).content.at(-1).cache_control, { type: 'ephemeral' });
+    const order = ttlsInOrder(body);
+    assert.equal(order.lastIndexOf('1h') < order.indexOf('5m'), true, order.join());
+  },
+  'split cache, crowded with a top-level marker: the automatic marker is never dropped, order stays 1h before 5m'() {
+    const body = {
+      cache_control: { type: 'ephemeral' },
+      tools: [{ name: 't', cache_control: { type: 'ephemeral' } }],
+      system: [{ type: 'text', text: 'a', cache_control: { type: 'ephemeral' } }, { type: 'text', text: 'b', cache_control: { type: 'ephemeral' } }],
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'earlier' }] }, { role: 'assistant', content: [{ type: 'text', text: 'entry' }] },
+        { role: 'user', content: [{ type: 'text', text: 'now', cache_control: { type: 'ephemeral' } }] },
+      ],
+    };
+    const out = applyCacheTtl(body, '1h', 1, true);
+    assert.deepEqual(out.cache_control, { type: 'ephemeral' }, 'the automatic marker stays, at 5 minutes');
+    assert.deepEqual(out.messages[1].content[0].cache_control, { type: 'ephemeral', ttl: '1h' }, 'the history marker stays, at 1 hour');
+    assert.equal(ttlsInOrder(out).length, 4);
+    const order = ttlsInOrder(out);
+    assert(order.lastIndexOf('1h') < order.indexOf('5m'), order.join());
+  },
+  'split cache, raw turn with earlier raw turns: every message marker is the turn’s own (5 minutes), the system prompt 1 hour'() {
+    const body = {
+      system: [{ type: 'text', text: 'a', cache_control: { type: 'ephemeral' } }],
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'one', cache_control: { type: 'ephemeral' } }] }, { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+        { role: 'user', content: [{ type: 'text', text: 'two', cache_control: { type: 'ephemeral', ttl: '1h' } }] },
+      ],
+    };
+    assert.equal(ttlsInOrder(applyCacheTtl(body, '1h', -1, true)).join(), '1h,5m,5m');
+  },
+  'split cache: a plain-string opening message gets the turn’s marker; an empty text block never does'() {
+    const asString = applyCacheTtl({ messages: [{ role: 'user', content: [{ type: 'text', text: 'entry' }] }, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, { role: 'user', content: 'Now add a test' }] }, '1h', 1, true);
+    assert.deepEqual(asString.messages[2].content, [{ type: 'text', text: 'Now add a test', cache_control: { type: 'ephemeral' } }]);
+    assert.equal(ttlsInOrder(asString).join(), '1h,5m');
+    const emptyLast = applyCacheTtl({ messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }, { type: 'text', text: '' }] }] }, '1h', -1, true);
+    assert.deepEqual(emptyLast.messages[0].content.map((b) => b.cache_control), [{ type: 'ephemeral' }, undefined]);
+  },
+  '5-minute mode: the history marker matches a 1-hour top-level marker after it'() {
+    const body = {
+      cache_control: { type: 'ephemeral', ttl: '1h' },
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'earlier' }] }, { role: 'assistant', content: [{ type: 'text', text: 'entry' }] }, { role: 'user', content: [{ type: 'text', text: 'now' }] }],
+    };
+    assert.equal(ttlsInOrder(applyCacheTtl(body, '5m', 1, true)).join(), '1h,1h');
+  },
+  '5-minute mode and processed history off are unchanged by the split'() {
+    assert(markers(new TurnRewriter(plan({ ttl: '5m', isTurnReplaced: true })).rewrite(structuredClone(call1)).body).every((c) => c.ttl === undefined));
+    assert(markers(new TurnRewriter(plan({ entries: undefined, rawReason: 'processed history is off' })).rewrite(structuredClone(call1)).body).every((c) => c.ttl === '1h'));
   },
   'applyCacheTtl with no history only sets the TTL'() {
     const body = applyCacheTtl(structuredClone(call1), '1h');
