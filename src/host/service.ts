@@ -3,10 +3,10 @@
  * src/electron/main.ts (API.md), with everything platform-specific behind `HostPlatform`.
  * The organization (enterprise) layer is optional: a host that has it passes it in `HostPlatform.enterprise`.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Engine, historyCutoffs, type ChatInfo, type CoreEvent, type Effort, type HistoryCutoffs, type PermissionMode } from '../core/index.js';
+import { Engine, historyCutoffs, IMAGE_MEDIA_TYPES, MAX_IMAGE_BYTES, imageMediaType, type ChatInfo, type CoreEvent, type Effort, type HistoryCutoffs, type PermissionMode } from '../core/index.js';
 import type { AgentAdapter } from '../core/adapter.js';
 import { permissionInput } from '../electron/permission-input.js';
 import { createProcessors } from '../processors/index.js';
@@ -393,9 +393,12 @@ export class WeftService {
         this.claudeCodeImport?.sortChatNow(chatId);
         return e().openChat(chatId);
       },
-      send: (chatId: string, text: string, attachments?: string[]) => e().send(chatId, text, attachments),
+      send: (chatId: string, text: string, attachments?: string[]) => e().send(chatId, text, this.checkAttachments(attachments)),
       cancelQueued: (chatId: string, queuedId: string) => e().cancelQueued(chatId, queuedId),
-      sideAsk: (chatId: string, text: string) => e().sideAsk(chatId, text),
+      sideAsk: (chatId: string, text: string, attachments?: string[]) => e().sideAsk(chatId, text, this.checkAttachments(attachments)),
+      listCommands: (chatId: string) => e().commands(chatId),
+      saveImage: (image: { data: string; mediaType: string }) => this.saveImage(image),
+      readImage: (file: string) => this.readImage(file),
       resetSideAsk: (chatId: string) => e().resetSideAsk(chatId),
       interrupt: (chatId: string) => { this.notifier.userStopped(chatId); return e().interrupt(chatId); },
       respondPermission: (chatId: string, requestId: string, decision: unknown, extra?: unknown) =>
@@ -448,6 +451,41 @@ export class WeftService {
         await p.sourceControl.open();
       },
     };
+  }
+
+  // ── pasted images ──
+  /** Where pasted images are kept: Weft's own data, not the project. */
+  private get imagesDir() { return path.join(this.p.dataRoot, 'images'); }
+
+  private isSavedImage(file: string) {
+    const inside = path.relative(this.imagesDir, path.resolve(file));
+    return !!inside && !inside.startsWith('..') && !path.isAbsolute(inside) && !!imageMediaType(file);
+  }
+
+  /** Saves an image pasted into a message (base64 `data`), to attach by the path returned. */
+  private saveImage({ data, mediaType }: { data: string; mediaType: string }): { path: string } {
+    const ext = Object.entries(IMAGE_MEDIA_TYPES).find(([, type]) => type === mediaType)?.[0];
+    if (!ext) throw new Error('Only PNG, JPEG, GIF and WebP images can be pasted.');
+    const bytes = Buffer.from(String(data), 'base64');
+    if (!bytes.length) throw new Error('The pasted image is empty.');
+    if (bytes.length > MAX_IMAGE_BYTES) throw new Error(`The pasted image is ${(bytes.length / 1024 / 1024).toFixed(1)} MB; the most an image can be is ${MAX_IMAGE_BYTES / 1024 / 1024} MB.`);
+    fs.mkdirSync(this.imagesDir, { recursive: true });
+    const file = path.join(this.imagesDir, `${randomUUID()}${ext === '.jpeg' ? '.jpg' : ext}`);
+    fs.writeFileSync(file, bytes);
+    return { path: file };
+  }
+
+  /** A pasted image as a data URL, to show it; null once it's gone. Only images Weft saved can be read. */
+  private readImage(file: string): string | null {
+    if (!this.isSavedImage(file)) throw new Error('Not a pasted image');
+    if (!fs.existsSync(file)) return null;
+    return `data:${imageMediaType(file)};base64,${fs.readFileSync(file).toString('base64')}`;
+  }
+
+  /** Project files go by relative path; an absolute path has to be an image Weft saved (never any file on disk). */
+  private checkAttachments(attachments: string[] = []): string[] {
+    for (const a of attachments) if (path.isAbsolute(a) && !this.isSavedImage(a)) throw new Error(`Can't attach ${a}: only project files and pasted images can be attached.`);
+    return attachments;
   }
 
   /** The absolute path of an existing file inside the project. */

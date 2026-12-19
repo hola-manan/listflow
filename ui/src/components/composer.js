@@ -1,9 +1,11 @@
 // Bottom composer: attachments, prompt, agent/effort, permissions, send/stop.
 // (Importance sliders live on each category of a sorted reply.)
-import { html, Icon, cx, useState, useEffect, useRef, fileIcon } from '../lib.js';
+import { html, Icon, cx, useState, useEffect, useRef, fileIcon, isImageAttachment } from '../lib.js';
 import { S, update, draftOf, send, stop, setChatOption, setChatAgent, toast } from '../state.js';
 import { withKeys } from '../keys.js';
 import { isMac } from '../shortcuts.js';
+import { ImageThumb, pasteImages, imageDrop } from '../images.js';
+import { SlashMenu, typedCommand, matchingCommands } from './slash-menu.js';
 
 export const PERMISSIONS = [
   { mode: 'acceptEdits', label: 'Read + Edit', sub: 'Modify repo files without prompts' },
@@ -150,8 +152,34 @@ export function Composer({ chat }) {
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   });
+  const addImages = (paths) => { for (const p of paths) if (!d.attachments.includes(p)) d.attachments.push(p); update(); };
+  const canSend = !!d.text.trim() || d.attachments.some(isImageAttachment);
+
+  // Slash commands: the menu shows while the message is just `/name`; Esc hides it until the name changes.
+  const [selected, setSelected] = useState(0);
+  const [dismissed, setDismissed] = useState(null);
+  const typed = typedCommand(d.text);
+  const menu = typed != null && dismissed !== d.text ? matchingCommands(chat, typed) : null;
+  const isMenuOpen = !!menu && (menu.loading || menu.hasAny || !!menu.error);
+  useEffect(() => setSelected(0), [typed]);
+  /** Tab puts the command in the box; Enter also sends one that takes nothing after its name. */
+  const pick = (c, isSending = false) => {
+    d.text = `/${c.name} `;
+    if (isSending && !c.argumentHint) { d.text = `/${c.name}`; send(); } else update();
+    ta.current?.focus();
+  };
+  const onMenuKey = (e) => {
+    const n = menu.items.length;
+    if (e.key === 'ArrowDown' && n) { e.preventDefault(); setSelected((selected + 1) % n); return true; }
+    if (e.key === 'ArrowUp' && n) { e.preventDefault(); setSelected((selected - 1 + n) % n); return true; }
+    if ((e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) && menu.items[selected]) { e.preventDefault(); pick(menu.items[selected], e.key === 'Enter'); return true; }
+    if (e.key === 'Escape') { e.preventDefault(); setDismissed(d.text); return true; }
+    return false;
+  };
+
   const onKey = (e) => {
     if (S.modal) return; // a dialog's keys are its own, even if focus stayed here
+    if (isMenuOpen && !e.isComposing && onMenuKey(e)) return;
     // While the chat works, Enter queues the message: it goes out when the reply ends.
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     // Esc in the prompt box stops the reply, unless it's closing one of the composer's menus.
@@ -164,10 +192,13 @@ export function Composer({ chat }) {
         <${Icon} name="progress_activity" size=${15} class="animate-spin text-dark-primary mt-0.5 shrink-0" />
         <span>Weft is still distilling the earlier replies. Your message${chat.pending ? html` <span class="text-dark-on-surface">“${clipPreview(chat.pending)}”</span>` : ''} goes to Claude as soon as they are distilled. Stop cancels it.</span>
       </div>`}
-    <div class="max-w-3xl w-full mx-auto rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant p-3.5 flex flex-col gap-3">
+    <div ...${imageDrop(addImages)} class="relative max-w-3xl w-full mx-auto rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant p-3.5 flex flex-col gap-3">
+      ${isMenuOpen && html`<${SlashMenu} ...${menu} selected=${selected} onPick=${(c) => pick(c)} />`}
       ${d.attachments.length > 0 && html`
         <div class="flex flex-wrap items-center gap-2">
-          ${d.attachments.map((a) => html`
+          ${d.attachments.map((a) => isImageAttachment(a)
+            ? html`<${ImageThumb} key=${a} path=${a} onRemove=${() => { d.attachments = d.attachments.filter((x) => x !== a); update(); }} />`
+            : html`
             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-dark-surface-container text-dark-on-surface border border-dark-outline-variant">
               <${Icon} name="description" size=${15} class="text-dark-on-surface-variant" />
               <span class="font-body text-label-md" title=${a}>${a.split('/').pop()}</span>
@@ -176,7 +207,9 @@ export function Composer({ chat }) {
             </span>`)}
         </div>`}
       <textarea id="composer-input" ref=${ta} rows="2" value=${d.text} onInput=${(e) => { d.text = e.currentTarget.value; update(); }} onKeyDown=${onKey}
-        aria-label="Prompt" placeholder=${running ? 'Queue a message for when it’s done…' : 'Prompt your coding agent…'}
+        onPaste=${(e) => pasteImages(e, addImages)}
+        aria-label="Prompt" aria-expanded=${isMenuOpen}
+        placeholder=${running ? 'Queue a message for when it’s done…' : 'Prompt your coding agent… / for commands, paste images'}
         class="w-full resize-none border-0 bg-transparent p-0 font-body text-body-lg text-dark-on-surface placeholder:text-dark-on-surface-variant focus:ring-0 focus:outline-none"></textarea>
       <div class="pt-2 border-t border-dark-surface-container flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
@@ -186,7 +219,7 @@ export function Composer({ chat }) {
         </div>
         ${running ? html`
           <div class="flex items-center gap-2">
-            ${d.text.trim() && html`
+            ${canSend && html`
               <button type="button" onClick=${send} title="Sends when the reply ends"
                 class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-dark-surface-container text-dark-on-surface hover:bg-dark-surface-container-high border border-dark-outline-variant transition-colors duration-state-change">
                 <${Icon} name="schedule_send" /><span class="font-body text-label-lg">Queue</span>
@@ -196,7 +229,7 @@ export function Composer({ chat }) {
               <${Icon} name="stop_circle" class="text-accent" /><span class="font-body text-label-lg">Stop</span>
             </button>
           </div>` : html`
-          <button type="button" onClick=${send} disabled=${!d.text.trim()}
+          <button type="button" onClick=${send} disabled=${!canSend}
             class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-dark-primary text-dark-on-primary hover:bg-dark-primary-container disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
             <span class="font-body text-label-lg">Send</span><${Icon} name="arrow_upward" />
           </button>`}

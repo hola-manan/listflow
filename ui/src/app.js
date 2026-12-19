@@ -12,6 +12,7 @@ import { Modals } from './components/modals.js';
 import { refreshTreeOnTurnEnd } from './workspace.js';
 import { offerImport } from './claude-code-import.js';
 import { ImportModal } from './components/import-chats.js';
+import { ImageViewer } from './images.js';
 import { installShortcuts } from './shortcuts.js';
 
 function Toast() {
@@ -47,6 +48,7 @@ function App() {
   </div>
   <${Modals} />
   <${ImportModal} />
+  <${ImageViewer} />
   <${Toast} />`;
 }
 

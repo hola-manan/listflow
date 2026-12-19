@@ -22,7 +22,7 @@ const CODICONS = {
   bug_report: 'bug', block: 'circle-slash', auto_awesome: 'sparkle', attach_file: 'attach', arrow_upward: 'arrow-up', arrow_forward: 'arrow-right',
   account_tree: 'type-hierarchy', database: 'database', science: 'beaker', terminal: 'terminal', search: 'search', public: 'globe',
   travel_explore: 'search', build: 'tools', notes: 'note', radio_button_checked: 'pass-filled', radio_button_unchecked: 'circle-large-outline',
-  check_box: 'pass-filled', check_box_outline_blank: 'circle-large-outline', history: 'history',
+  check_box: 'pass-filled', check_box_outline_blank: 'circle-large-outline', image: 'file-media', broken_image: 'file-media', history: 'history',
 };
 
 /** Codicons are drawn for 16px: larger, they blur. */
@@ -36,6 +36,9 @@ export const Icon = ({ name, size = 18, class: cls = '', fill = false }) => {
 };
 
 export const cx = (...xs) => xs.filter(Boolean).join(' ');
+
+/** A pasted image (an absolute path to an image file the host saved), not a project file (those are relative). */
+export const isImageAttachment = (a) => /^(\/|[A-Za-z]:[\\/])/.test(a) && /\.(png|jpe?g|gif|webp)$/i.test(a);
 
 // Markdown: raw HTML from the agent is shown as text, never executed.
 const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

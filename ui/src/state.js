@@ -1,5 +1,5 @@
 // App state + actions. All talk to the engine goes through window.claude.
-import { persist, confirmAction, IDE } from './lib.js';
+import { persist, confirmAction, IDE, isImageAttachment } from './lib.js';
 import { defaultImportance, defaultsAt, recordDefaults, replyImportance } from './categories.js';
 
 const api = () => window.claude;
@@ -26,6 +26,8 @@ export const S = {
   importOffer: null,   // the one-time question about Claude Code chats: { chatCount, folderCount, replyCount, canSort }
   importProgress: null, // sorting every imported reply: { sorted, failed, skipped, total }
   toast: null,
+  imageView: null,     // a pasted image shown full size (its path)
+  commands: {},        // `${chatId}:${agent}` -> the agent's slash commands: { list, loading, error }
   isRestarting: false, // development only: rebuilding before the app reopens
 };
 
@@ -356,8 +358,9 @@ export async function send() {
   if (!chatId) return;
   const d = draftOf(chatId);
   const text = d.text.trim();
-  if (!text) return;
   const attachments = d.attachments;
+  // An image can go on its own; a file can't (it says nothing without a question).
+  if (!text && !attachments.some(isImageAttachment)) return;
   S.drafts[chatId] = { text: '', attachments: [] };
   // Shown while the message waits for earlier replies to be sorted (status 'waiting'); it goes once they are.
   // A message sent while the chat is busy queues instead (and shows in the queue).
@@ -403,11 +406,28 @@ export async function respondPermission(chatId, requestId, decision, extra) {
   try { await api().respondPermission(chatId, requestId, decision, extra); } catch (e) { toast(e.message); }
 }
 
-export async function sideAsk(text) {
+/** `attachments`: pasted images. Returns false when the question didn't go (so the box keeps it). */
+export async function sideAsk(text, attachments = []) {
   const chatId = activeChatId();
-  if (!chatId || !text.trim()) return;
+  if (!chatId || (!text.trim() && !attachments.length)) return false;
   S.side[chatId] ??= newChatState({ chatId: null, kind: 'side' });
-  try { await api().sideAsk(chatId, text.trim()); } catch (e) { toast(e.message); }
+  try { await api().sideAsk(chatId, text.trim(), attachments); return true; } catch (e) { toast(e.message); return false; }
+}
+
+/**
+ * The slash commands the active chat's agent offers, for the composer's menu: loaded once per chat and agent
+ * (loading starts the agent, so it's asked only when the user types `/`). An empty list: the agent has none.
+ */
+export function commandsOf(chat) {
+  const key = `${chat.info.chatId}:${chat.info.agent}`;
+  const known = S.commands[key];
+  if (known) return known;
+  S.commands[key] = { list: [], loading: true, error: null };
+  api().listCommands(chat.info.chatId)
+    .then((list) => { S.commands[key] = { list, loading: false, error: null }; })
+    .catch((e) => { S.commands[key] = { list: [], loading: false, error: e.message }; })
+    .finally(update);
+  return S.commands[key];
 }
 
 export async function resetSideAsk() {

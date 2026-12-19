@@ -38,7 +38,7 @@
   const methods = [
     'getAppState', 'saveSettings',
     'pickFolder', 'previewFolder', 'connectFolder', 'disconnectProject', 'listBranches', 'connectGit', 'cancelGit', 'listFiles', 'readFile',
-    'createChat', 'listChats', 'openChat', 'send', 'cancelQueued', 'sideAsk', 'resetSideAsk', 'interrupt', 'respondPermission',
+    'createChat', 'listChats', 'openChat', 'send', 'cancelQueued', 'sideAsk', 'resetSideAsk', 'listCommands', 'saveImage', 'readImage', 'interrupt', 'respondPermission',
     'setPermissionMode', 'setModel', 'setEffort', 'setAgent', 'renameChat', 'closeChat', 'deleteChat', 'getTokens', 'getExchanges',
     'getImportOffer', 'importClaudeCodeChats', 'declineImport',
     'enterpriseSignIn', 'enterpriseCancelSignIn', 'enterpriseSignOut',

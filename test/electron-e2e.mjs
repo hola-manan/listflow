@@ -104,7 +104,7 @@ await step('expand an item and open its file in a tab', async () => {
 if (shots) await win.screenshot({ path: path.join(shots, 'e3_reply.png') });
 
 await step('Side Ask answers off-record', async () => {
-  await win.getByPlaceholder('Quick check (off-record)...').fill('Is this safe?');
+  await win.locator('#side-ask-input').fill('Is this safe?');
   await win.keyboard.press('Enter');
   await win.getByText('Side answer: yes.').waitFor({ timeout: 60000 });
 });

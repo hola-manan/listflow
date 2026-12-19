@@ -13,7 +13,7 @@
     "cli": "npm run build && node dist/cli.js",
     "analyze": "npm run build && node dist/analyze.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node test/legacy-folder.test.mjs && node test/side-context.test.mjs && node test/side-ask-fork.test.mjs && node test/categorize.test.mjs && node test/sorter-choice.test.mjs && node test/files.test.mjs && node test/shortcuts.test.mjs && node test/git.test.mjs && node test/editor-git.test.mjs && node test/import.test.mjs && node test/queue.test.mjs && node test/waiting.test.mjs && node test/notifications.test.mjs && node test/enterprise.test.mjs && node test/failover.test.mjs && node test/processed-history.test.mjs && node test/e2e.mjs && node test/processed-history.e2e.mjs && node test/sort-with-claude.e2e.mjs",
+    "test": "npm run build && node test/legacy-folder.test.mjs && node test/side-context.test.mjs && node test/side-ask-fork.test.mjs && node test/categorize.test.mjs && node test/sorter-choice.test.mjs && node test/files.test.mjs && node test/shortcuts.test.mjs && node test/git.test.mjs && node test/editor-git.test.mjs && node test/import.test.mjs && node test/queue.test.mjs && node test/waiting.test.mjs && node test/notifications.test.mjs && node test/enterprise.test.mjs && node test/failover.test.mjs && node test/processed-history.test.mjs && node test/e2e.mjs && node test/processed-history.e2e.mjs && node test/sort-with-claude.e2e.mjs && node test/images-commands.e2e.mjs",
     "test:app": "npm run build && node test/electron-e2e.mjs"
   },
   "dependencies": {
