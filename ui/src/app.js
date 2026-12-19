@@ -41,10 +41,10 @@ function App() {
     ${left && html`<${Sidebar} />`}
     <main class="flex flex-col bg-dark-surface min-w-0 min-h-0">
       ${single ? chat && html`<${ChatHeader} chat=${chat} />` : html`<${TabBar} />`}
-      ${tab?.kind === 'file' ? html`<${FileView} path=${tab.path} />` : chat ? html`<${ChatView} chat=${chat} />` : html`<div class="flex-1"></div>`}
-      ${chat && tab?.kind === 'chat' && html`<${Composer} chat=${chat} />`}
+      ${tab?.kind === 'file' ? html`<${FileView} path=${tab.path} />` : chat ? html`<${ChatView} key=${chat.info.chatId} chat=${chat} />` : html`<div class="flex-1"></div>`}
+      ${chat && tab?.kind === 'chat' && html`<${Composer} key=${chat.info.chatId} chat=${chat} />`}
     </main>
-    ${S.layout.right && html`<${SidePanel} />`}
+    ${S.layout.right && html`<${SidePanel} key=${chat?.info.chatId ?? ''} />`}
   </div>
   <${Modals} />
   <${ImportModal} />
@@ -53,6 +53,16 @@ function App() {
 }
 
 installShortcuts();
+
+// A file or link dropped anywhere else would navigate the window away from the app: only the composer and Side Ask
+// take drops (their own handlers run first and mark theirs as handled).
+for (const type of ['dragover', 'drop']) {
+  document.addEventListener(type, (e) => {
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    if (type === 'dragover' && e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+  });
+}
 
 const root = document.getElementById('app');
 let lastModal = null;

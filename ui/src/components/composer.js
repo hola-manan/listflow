@@ -110,8 +110,10 @@ function AttachPicker({ chatId }) {
   const d = draftOf(chatId);
   const show = async () => {
     if (!S.app.project) { toast('Connect a folder first to attach its files.', 'info'); S.modal = 'folder'; return update(); }
-    setOpen(!open);
-    if (!files) setFiles(await window.claude.listFiles());
+    const opening = !open;
+    setOpen(opening);
+    // Asked each time it opens: the folder may have another project, or new files, since last time.
+    if (opening) { setFiles(null); setFiles(await window.claude.listFiles()); }
   };
   const list = (files ?? []).filter((f) => !q || f.path.toLowerCase().includes(q.toLowerCase())).slice(0, 60);
   const add = (p) => { if (!d.attachments.includes(p)) d.attachments.push(p); setOpen(false); setQ(''); update(); };
@@ -152,7 +154,12 @@ export function Composer({ chat }) {
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   });
-  const addImages = (paths) => { for (const p of paths) if (!d.attachments.includes(p)) d.attachments.push(p); update(); };
+  // The draft as it is when the image has been saved: sending in the meantime replaced it with a new one.
+  const addImages = (paths) => {
+    const now = draftOf(id);
+    for (const p of paths) if (!now.attachments.includes(p)) now.attachments.push(p);
+    update();
+  };
   const canSend = !!d.text.trim() || d.attachments.some(isImageAttachment);
 
   // Slash commands: the menu shows while the message is just `/name`; Esc hides it until the name changes.

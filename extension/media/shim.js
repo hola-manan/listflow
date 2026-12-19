@@ -32,6 +32,7 @@
       pending.delete(data.id);
       if (data.ok) p?.resolve(data.value); else p?.reject(new Error(data.error));
     } else if (data?.type === 'event') dispatch(data.ev);
+    else if (data?.type === 'persist' && typeof data.key === 'string') saved[data.key] = data.value; // another tab saved it
     else if (data?.type === 'hostState') vscode.setState(data.state); // the tab's chat, for after a reload
   });
 

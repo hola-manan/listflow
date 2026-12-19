@@ -81,11 +81,31 @@ export function normalizeRemote(url: string): string | undefined {
 
 function originUrl(cwd: string): string | undefined {
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    const config = path.join(dir, '.git', 'config');
-    if (fs.existsSync(config)) {
+    const config = gitConfigIn(dir);
+    if (config) {
       const text = fs.readFileSync(config, 'utf8');
       return /\[remote "origin"\][^[]*?^\s*url\s*=\s*(.+)$/m.exec(text)?.[1]?.trim();
     }
     if (path.dirname(dir) === dir) return undefined;
   }
+}
+
+/**
+ * The git config for the repository at `dir`, or undefined when `dir` isn't one. In a linked worktree or a submodule
+ * `.git` is a file pointing at the real folder (a worktree's names the main one in `commondir`).
+ */
+function gitConfigIn(dir: string): string | undefined {
+  const dotGit = path.join(dir, '.git');
+  try {
+    let gitDir = dotGit;
+    if (fs.statSync(dotGit).isFile()) {
+      const target = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, 'utf8'))?.[1]?.trim();
+      if (!target) return undefined;
+      gitDir = path.resolve(dir, target);
+      const common = path.join(gitDir, 'commondir');
+      if (fs.existsSync(common)) gitDir = path.resolve(gitDir, fs.readFileSync(common, 'utf8').trim());
+    }
+    const config = path.join(gitDir, 'config');
+    return fs.existsSync(config) ? config : undefined;
+  } catch { return undefined; }
 }

@@ -2,7 +2,7 @@
 import { html, Icon, Markdown, cx, useRef, useLayoutEffect, toolLabel, toolIcon, isImageAttachment } from '../lib.js';
 import { ImageThumb } from '../images.js';
 import { S, update, draftOf, stop, cancelQueued } from '../state.js';
-import { openFile } from '../workspace.js';
+import { openFile, openLinkedFile } from '../workspace.js';
 import { Reply, ErrorNote } from './reply.js';
 import { RequestCard } from './requests.js';
 import { ViewSwitch, ChatSummary } from './chat-summary.js';
@@ -151,7 +151,7 @@ function Interrupted({ turn }) {
   const text = turn.texts.at(-1);
   return html`
   <section class="flex flex-col gap-2">
-    ${text && html`<${Markdown} text=${text} class="font-body text-body-md text-dark-on-surface-variant" />`}
+    ${text && html`<${Markdown} text=${text} class="font-body text-body-md text-dark-on-surface-variant" onLink=${openLinkedFile} />`}
     <p class="inline-flex items-center gap-1.5 font-body text-body-sm text-dark-on-surface-variant"><${Icon} name="stop_circle" size=${15} class="text-accent" />Stopped before finishing.</p>
   </section>`;
 }

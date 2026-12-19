@@ -21,6 +21,10 @@ export class Store {
    * window): the index is read again whenever another one changed it, and each change writes over a fresh copy.
    */
   private indexStamp: string | null = null;
+  private hasReadIndex = false;
+  private isIndexBackedUp = false;
+  /** Files known to end in a newline (or to be new), so appends needn't look again. */
+  private tidyFiles = new Set<string>();
 
   constructor(readonly dataDir: string) {
     fs.mkdirSync(path.join(dataDir, 'chats'), { recursive: true });
@@ -63,10 +67,16 @@ export class Store {
     try {
       this.chats = JSON.parse(fs.readFileSync(this.indexFile, 'utf8'));
       this.indexStamp = stamp;
+      this.hasReadIndex = true;
     } catch (e) {
       // Locked or half-written for a moment (a scanner, another window writing): keep the list, try again next time.
       // Taking it as empty would make the next save drop every other chat.
       console.warn(`Couldn't read the chat list, keeping the one read before: ${(e as Error).message}`);
+      // Nothing read before, so nothing to keep: the next save would write over the file with one chat. Keep a copy of it.
+      if (!this.hasReadIndex && !this.isIndexBackedUp) {
+        this.isIndexBackedUp = true;
+        try { fs.copyFileSync(this.indexFile, `${this.indexFile}.bad-${Date.now()}`); } catch { /* the copy is a courtesy */ }
+      }
     }
     return this.chats;
   }
@@ -78,6 +88,7 @@ export class Store {
 
   logEvent(ev: CoreEvent) {
     if (ev.type === 'assistant.delta') return; // reconstructible from assistant.message
+    if (ev.type === 'api.exchange') return; // already in api.jsonl: logging it twice grows the file with every message
     this.append(ev.chatId, 'events', JSON.stringify(ev));
   }
   /** Many events at once (an imported chat): one write. */
@@ -129,7 +140,13 @@ export class Store {
   private append(chatId: string, file: string, line: string) {
     const d = this.chatDir(chatId);
     fs.mkdirSync(d, { recursive: true });
-    fs.appendFileSync(path.join(d, `${file}.jsonl`), line + '\n');
+    const target = path.join(d, `${file}.jsonl`);
+    // A crash can leave the last line unfinished; the next record would be glued to it and both lost.
+    if (!this.tidyFiles.has(target)) {
+      this.tidyFiles.add(target);
+      if (!endsWithNewline(target)) line = `\n${line}`;
+    }
+    fs.appendFileSync(target, line + '\n');
   }
 }
 
@@ -147,6 +164,21 @@ function stampOf(file: string) {
 function writeJson(file: string, v: unknown) {
   // Per process: two Wefts on one data folder may write at the same moment.
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(v, null, 2));
+  // Flushed before the rename, so a power loss leaves the old file or the whole new one, not an empty one.
+  const fd = fs.openSync(tmp, 'w');
+  try { fs.writeSync(fd, JSON.stringify(v, null, 2)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(tmp, file);
+}
+
+/** True for a missing or empty file, or one whose last byte is a newline. */
+function endsWithNewline(file: string): boolean {
+  let fd: number;
+  try { fd = fs.openSync(file, 'r'); } catch { return true; }
+  try {
+    const size = fs.fstatSync(fd).size;
+    if (size === 0) return true;
+    const last = Buffer.alloc(1);
+    fs.readSync(fd, last, 0, 1, size - 1);
+    return last[0] === 0x0a;
+  } finally { fs.closeSync(fd); }
 }

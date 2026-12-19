@@ -11,13 +11,14 @@ const MAX_ROWS = 50;
 /** The command name being typed: the whole message is `/` and a name, with no space yet. Else null. */
 export const typedCommand = (text) => /^\/([^\s/]*)$/.exec(text)?.[1] ?? null;
 
-/** The agent's commands that match what's typed: names starting with it first, then names containing it. */
+/** The agent's commands that match what's typed: the exact name first, then names starting with it, then names containing it. */
 export function matchingCommands(chat, typed) {
   const { list, loading, error } = commandsOf(chat);
   const q = typed.toLowerCase();
-  const starts = list.filter((c) => c.name.toLowerCase().startsWith(q));
+  const exact = list.filter((c) => c.name.toLowerCase() === q);
+  const starts = list.filter((c) => c.name.toLowerCase() !== q && c.name.toLowerCase().startsWith(q));
   const contains = list.filter((c) => !c.name.toLowerCase().startsWith(q) && c.name.toLowerCase().includes(q));
-  return { items: [...starts, ...contains].slice(0, MAX_ROWS), loading, error, hasAny: list.length > 0 };
+  return { items: [...exact, ...starts, ...contains].slice(0, MAX_ROWS), loading, error, hasAny: list.length > 0 };
 }
 
 /** The menu above the composer. `selected` is the highlighted row; `onPick(command)` takes one. */

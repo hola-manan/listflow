@@ -32,7 +32,7 @@ export async function rebuildAndRestart(root: string): Promise<void> {
   }
   if (BrowserWindow.getAllWindows().length === 0) return;
   app.relaunch();
-  // Not app.quit(): it skips window-all-closed, where main.ts stops the engine.
+  // Closing the windows ends in app.quit(), whose before-quit handler (main.ts) stops the engine first.
   for (const w of BrowserWindow.getAllWindows()) w.close();
 }
 

@@ -42,11 +42,21 @@ export const isImageAttachment = (a) => /^(\/|[A-Za-z]:[\\/])/.test(a) && /\.(pn
 
 // Markdown: raw HTML from the agent is shown as text, never executed.
 const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+/** http(s), mailto and relative addresses; anything with another scheme (javascript:, data:, vbscript:) is not. */
+const isSafeUrl = (href) => !/^\s*[a-z][a-z0-9+.-]*:/i.test(href ?? '') || /^\s*(https?|mailto):/i.test(href);
 marked.use({
   gfm: true,
   breaks: false,
   renderer: {
     html({ text }) { return escapeHtml(text); },
+    // A link or image from the agent's text may point anywhere: only web and relative addresses are kept (no javascript: or data: links).
+    link({ href, title, tokens }) {
+      const inner = this.parser.parseInline(tokens);
+      return isSafeUrl(href) ? `<a href="${escapeHtml(href)}"${title ? ` title="${escapeHtml(title)}"` : ''}>${inner}</a>` : inner;
+    },
+    image({ href, title, text }) {
+      return isSafeUrl(href) ? `<img src="${escapeHtml(href)}" alt="${escapeHtml(text)}"${title ? ` title="${escapeHtml(title)}"` : ''}>` : escapeHtml(text);
+    },
     code({ text, lang }) {
       const language = lang && hljs.getLanguage(lang) ? lang : null;
       const out = language ? hljs.highlight(text, { language }).value : escapeHtml(text);
@@ -65,7 +75,9 @@ export const Markdown = ({ text, class: cls = '', onLink }) => {
     const a = e.target.closest?.('a');
     if (!a?.href) return;
     e.preventDefault();
-    if (!onLink?.(a.getAttribute('href') ?? '')) window.open(a.href, '_blank');
+    // The link as written: `a.href` is already resolved against the page, so [app.ts](src/app.ts) would point into the app.
+    const written = a.getAttribute('href') ?? '';
+    if (!onLink?.(written) && /^https?:\/\//i.test(written)) window.open(written, '_blank');
   };
   // The whole app re-renders on every streamed token: parse only when the text changes.
   const rendered = useMemo(() => mdToHtml(text), [text]);

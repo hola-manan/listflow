@@ -1,16 +1,29 @@
 /**
  * Small examples of the other hooks. Enable any of them in ./index.ts.
  */
+import path from 'node:path';
 import { defineProcessor } from '../core/processor.js';
 import { redactSecrets as maskSecrets } from '../core/redact.js';
 
 /** Auto-approve tools that only read. Everything else still asks the UI. */
 export const autoApproveReads = defineProcessor({
   name: 'auto-approve-reads',
-  onToolRequest({ toolName }) {
-    if (['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'].includes(toolName)) return 'allow';
+  onToolRequest({ toolName, input }, ctx) {
+    if (toolName === 'TodoWrite') return 'allow';
+    if (!['Read', 'Glob', 'Grep', 'LS'].includes(toolName)) return undefined;
+    // Claude Code only asks about a read outside the chat's folder: that one the user decides, so ~/.ssh isn't read unseen.
+    const fields = input as { file_path?: unknown; path?: unknown; pattern?: unknown } | null;
+    const named = [fields?.file_path, fields?.path, toolName === 'Glob' ? fields?.pattern : undefined].filter((v): v is string => typeof v === 'string' && v !== '');
+    return named.every((p) => isInsideFolder(ctx.chat.cwd, p)) ? 'allow' : undefined;
   },
 });
+
+/** A relative path is the folder's own; an absolute one must be under it (compared without regard to the separator's kind). */
+function isInsideFolder(cwd: string, p: string): boolean {
+  if (!path.isAbsolute(p) && !/^[A-Za-z]:[\\/]|^~/.test(p)) return !p.split(/[\\/]/).includes('..');
+  const rel = path.relative(path.resolve(cwd), path.resolve(p));
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) && !p.startsWith('~');
+}
 
 /** Rewrite prompts before they are sent: here, mask anything that looks like a secret key. */
 export const redactSecrets = defineProcessor({

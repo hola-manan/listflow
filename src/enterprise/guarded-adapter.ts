@@ -41,13 +41,19 @@ class GuardedSession implements AgentSession {
 
   constructor(private adapter: AgentAdapter, private opts: AgentStartOptions, private sink: AgentSink, private gate: SessionGate) {}
 
-  send(text: string) {
+  send(text: string, images?: string[]) {
     void this.admit().then((a) => {
       if (this.isClosed) return;
       if (this.isStopPending) { this.isStopPending = false; return this.refuseTurn('Stopped.'); }
-      if (a.isAllowed) this.inner!.send(text);
+      if (a.isAllowed) this.inner!.send(text, images);
       else this.refuseTurn(a.reason);
     });
+  }
+
+  /** The slash commands and skills the agent offers; none while the organization's check refuses the session. */
+  async commands() {
+    const a = await this.admit();
+    return a.isAllowed && !this.isClosed ? (await this.inner?.commands?.()) ?? [] : [];
   }
 
   warm() {

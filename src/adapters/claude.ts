@@ -12,7 +12,9 @@ import { commandCheckHooks } from './command-hook.js';
 import { limitFromAssistant, limitFromResult, type RateLimitInfo } from './claude-limits.js';
 import type { Effort, PermissionMode } from '../core/types.js';
 
-const READ_ONLY_DISALLOWED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'mcp__*'];
+const READ_ONLY_DISALLOWED_TOOLS = [
+  'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor', 'EnterWorktree', 'Workflow', 'CronCreate', 'RemoteTrigger', 'mcp__*',
+];
 /** A job (AgentStartOptions.job) can only read: no shell, no edits, no web, no subagents. */
 const JOB_TOOLS = ['Read', 'Grep'];
 
@@ -190,7 +192,7 @@ class ClaudeSession implements AgentSession {
         return;
       case 'assistant': {
         const msg = m.message as any;
-        if (!sub) this.reportLimit(limitFromAssistant(m as { error?: string; message?: { content?: unknown } }, this.rateLimit));
+        if (!sub) this.reportLimit(limitFromAssistant(m as { error?: string; message?: { content?: unknown; model?: string } }, this.rateLimit));
         emit({ type: 'assistant.message', messageId: msg.id, model: msg.model, content: msg.content ?? [], usage: usageFrom(msg.usage), subagent: sub, raw: m });
         for (const b of msg.content ?? []) {
           if (b.type === 'tool_use' || b.type === 'server_tool_use' || b.type === 'mcp_tool_use') {

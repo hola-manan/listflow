@@ -51,17 +51,50 @@ export function parseSortReply(response: string, context: ParseContext): Structu
   return { summary, items, isSorted: true, resolves };
 }
 
-/** The first JSON object in the answer, with or without a ```json fence around it. */
+/**
+ * The first JSON object in the answer, with or without a ```json fence around it. Text before or after it may hold
+ * braces of its own ("I read {outDir}/x.md", "skipped the `{}` placeholder"), so each "{" is tried until one balances
+ * and parses.
+ */
 function parseJsonObject(response: string): Record<string, unknown> {
-  const start = response.indexOf('{');
-  const end = response.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new SortReplyError('The distilling agent did not answer with JSON.');
-  let value: unknown;
-  try { value = JSON.parse(response.slice(start, end + 1)); } catch (e) {
-    throw new SortReplyError(`The distilling agent's JSON could not be read: ${(e as Error).message}`);
+  let firstError = '';
+  let tries = 0;
+  let fallback: Record<string, unknown> | undefined;
+  for (let start = response.indexOf('{'); start >= 0 && tries < MAX_JSON_STARTS; start = response.indexOf('{', start + 1)) {
+    const end = balancedEnd(response, start);
+    if (end < 0) continue;
+    tries++;
+    try {
+      const value: unknown = JSON.parse(response.slice(start, end + 1));
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        // The answer is the object with the items; another object in the text (an example, a quoted snippet) is only a fallback.
+        if (Array.isArray((value as { items?: unknown }).items)) return value as Record<string, unknown>;
+        fallback ??= value as Record<string, unknown>;
+      }
+    } catch (e) { firstError ||= (e as Error).message; }
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new SortReplyError('The distilling agent\'s answer is not a JSON object.');
-  return value as Record<string, unknown>;
+  if (fallback) return fallback;
+  if (!response.includes('{')) throw new SortReplyError('The distilling agent did not answer with JSON.');
+  throw new SortReplyError(`The distilling agent's JSON could not be read: ${firstError || 'no complete object'}`);
+}
+
+/** How many "{" are tried before giving up: a long answer full of braces shouldn't cost a long scan. */
+const MAX_JSON_STARTS = 40;
+
+/** The index of the "}" closing the "{" at `start`, skipping braces inside strings; -1 when it never closes. */
+function balancedEnd(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return i;
+  }
+  return -1;
 }
 
 function toItem(entry: unknown, index: number, haystack: string, files: FileChange[]): ListItem | null {

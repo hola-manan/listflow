@@ -1,7 +1,7 @@
 // Actions for the connected folder's files: file tabs, the Markdown
 // preview / source switch, and the sidebar's folder tree.
 import { S, update, setLayout, toast } from './state.js';
-import { treeKeyOf } from './files.js';
+import { treeKeyOf, resolveLink } from './files.js';
 
 const api = () => window.claude;
 
@@ -19,6 +19,20 @@ export async function openFile(path) {
   update();
   try { S.files[path] = { data: await api().readFile(path) }; } catch (e) { S.files[path] = { error: e.message }; }
   update();
+}
+
+/**
+ * A link in a reply, as written: a relative one ([app.ts](src/app.ts)) opens that file of the folder. Returns whether
+ * it was handled; web links are left to the browser.
+ */
+export function openLinkedFile(href) {
+  // An absolute path inside the connected folder is that folder's file.
+  const root = S.app.project?.path?.replace(/[\\/]+$/, '');
+  const written = root && href.startsWith(`${root}/`) ? href.slice(root.length) : href;
+  const target = resolveLink('', written);
+  if (!target || target.isFolder) return href.startsWith('#');
+  void openFile(target.path);
+  return true;
 }
 
 export function setFileView(path, view) {

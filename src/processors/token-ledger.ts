@@ -17,14 +17,16 @@ function appendRow(file: string, header: string[], row: unknown[]) {
   fs.appendFileSync(file, row.map(csv).join(',') + '\n');
 }
 
-let calls = 0;
+/** API calls seen, per chat. */
+const calls = new Map<string, number>();
 
 export default defineProcessor({
   name: 'token-ledger',
 
   onApiExchange(ex, ctx) {
     if (!ex.usage || !ex.path.startsWith('/v1/messages')) return;
-    calls++;
+    const callCount = (calls.get(ctx.chat.chatId) ?? 0) + 1;
+    calls.set(ctx.chat.chatId, callCount);
     const req = (ex.request ?? {}) as { system?: unknown; messages?: unknown[]; tools?: unknown[] };
     const systemChars = JSON.stringify(req.system ?? '').length;
     appendRow(
@@ -36,7 +38,7 @@ export default defineProcessor({
     const t = ctx.sessionTokens();
     const totalIn = t.usage.input + t.usage.cacheRead + t.usage.cacheWrite;
     ctx.publish({
-      apiCalls: calls,
+      apiCalls: callCount,
       lastCall: { model: ex.model, ...ex.usage, ms: ex.durationMs },
       session: t.usage,
       cacheHitRate: totalIn ? +(t.usage.cacheRead / totalIn).toFixed(3) : 0,

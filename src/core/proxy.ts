@@ -66,6 +66,9 @@ export async function startCaptureProxy(upstream: string, onExchange: (ex: ApiEx
         },
         (upRes) => {
           res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+          // The upstream dropped mid-stream: end the client's request too, so it retries now instead of waiting out its timeout.
+          upRes.on('aborted', () => res.destroy());
+          upRes.on('error', () => res.destroy());
           const resChunks: Buffer[] = [];
           upRes.on('data', (c: Buffer) => {
             resChunks.push(c);
@@ -73,6 +76,7 @@ export async function startCaptureProxy(upstream: string, onExchange: (ex: ApiEx
           });
           upRes.on('end', () => {
             res.end();
+            if (isClientGone) return;
             try {
               onExchange(
                 buildExchange({
@@ -92,7 +96,11 @@ export async function startCaptureProxy(upstream: string, onExchange: (ex: ApiEx
           });
         },
       );
+      // The client gave up (Stop, a closed chat): stop the upstream too, or the reply is still generated, billed and recorded.
+      let isClientGone = false;
+      res.on('close', () => { if (!res.writableFinished) { isClientGone = true; up.destroy(); } });
       up.on('error', (err) => {
+        if (isClientGone) return;
         if (!res.headersSent) res.writeHead(502, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ type: 'error', error: { type: 'proxy_error', message: err.message } }));
       });
@@ -100,7 +108,10 @@ export async function startCaptureProxy(upstream: string, onExchange: (ex: ApiEx
     });
   });
 
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(); });
+  });
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}`,
