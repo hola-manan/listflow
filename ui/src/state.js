@@ -29,7 +29,11 @@ export const S = {
   imageView: null,     // a pasted image shown full size (its path)
   commands: {},        // `${chatId}:${agent}` -> the agent's slash commands: { list, loading, error }
   isRestarting: false, // development only: rebuilding before the app reopens
+  savings: { total: null, byChat: {} }, // Weft Lean: tokens saved, per chat and in all (src/core/savings.ts)
 };
+
+/** Weft Lean: the same app with the tokens processed history saves up front (src/electron/main.ts, VARIANT). */
+export const isLean = () => S.app.variant === 'lean';
 
 // ── re-render scheduling ──
 let renderFn = () => {};
@@ -97,7 +101,7 @@ function reduce(c, ev) {
       break;
     case 'turn.end': {
       const t = c.turns.find((x) => x.turnId === ev.turnId) ?? curTurn(c);
-      if (t) t.end = { ok: ev.ok, resultText: ev.resultText, files: ev.files, durationMs: ev.durationMs };
+      if (t) t.end = { ok: ev.ok, resultText: ev.resultText, files: ev.files, durationMs: ev.durationMs, history: ev.history, saving: ev.saving };
       break;
     }
     case 'reply.structured': {
@@ -159,6 +163,10 @@ function handleEvent(ev) {
   if (ev.type === 'import.done') return; // importChats reads everything again itself
   if (ev.type === 'import.progress') { const { type: _type, ...progress } = ev; S.importProgress = progress; return update(); }
   if (ev.type === 'enterprise.status') { S.app.enterprise = ev.status; return update(); }
+  if (ev.type === 'savings.update') {
+    S.savings = { total: ev.total, byChat: { ...S.savings.byChat, [ev.chatId]: ev.chat } };
+    return update();
+  }
   // Turns the chat had in Claude Code since (terminal or editor): an open chat is redrawn with them.
   if (ev.type === 'chat.synced') { if (S.chats[ev.chatId]) void reloadChat(ev.chatId); return; }
   if (ev.type === 'chat.updated') {
@@ -185,6 +193,7 @@ function handleEvent(ev) {
 export async function init() {
   api().on('*', handleEvent);
   S.app = await api().getAppState();
+  if (isLean()) await loadSavings();
   S.ready = true;
   const panel = api().chatPanel;
   if (panel?.chatId && S.app.chats.some((c) => c.chatId === panel.chatId)) {
@@ -195,6 +204,16 @@ export async function init() {
   // A chat's own tab (the IDE) opens ready to type; the desktop app keeps its focus as it was.
   if (isChatPanel()) focusComposer();
   window.claude.ready?.(); // a host that sends things to the screen waits for this
+}
+
+/** The savings so far; the app still starts if they can't be read. */
+async function loadSavings() {
+  try {
+    const s = await api().getSavings();
+    if (s) S.savings = { total: s.total, byChat: s.byChat ?? {} };
+  } catch (e) {
+    console.warn('Could not read the token savings', e);
+  }
 }
 
 /** A host that gives each chat its own tab (the IDE extension) sets `window.claude.chatPanel`: the screen shows that one chat. */

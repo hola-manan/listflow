@@ -1,6 +1,7 @@
 // Left thread rail: brand, New Chat, Recent lists or the folder's file tree, Project context, user card.
 import { html, Icon, cx, confirmAction } from '../lib.js';
-import { S, newChat, openChat, deleteChat, activeChatId, setLayout, update, connectGit } from '../state.js';
+import { S, newChat, openChat, deleteChat, activeChatId, setLayout, update, connectGit, isLean } from '../state.js';
+import { SavingsCard } from './savings.js';
 import { FileTree } from './file-tree.js';
 import { ImportProgress } from './import-chats.js';
 import { withKeys } from '../keys.js';
@@ -79,7 +80,7 @@ export function Sidebar() {
       <div class="flex items-center justify-between gap-2 px-1">
         <div class="flex items-center gap-2">
           <span class="inline-flex items-center justify-center w-8 h-8 rounded bg-dark-primary text-dark-on-primary"><${Icon} name="format_list_bulleted" /></span>
-          <span class="font-headline text-title-md text-dark-on-surface">Weft</span>
+          <span class="font-headline text-title-md text-dark-on-surface">${S.app.appName ?? 'Weft'}</span>
         </div>
         <div class="flex items-center gap-1.5">
           <span class="font-mono text-mono-md text-dark-on-surface-variant bg-dark-surface-container px-2 py-0.5 rounded-full">v0.2</span>
@@ -95,6 +96,8 @@ export function Sidebar() {
         <${Icon} name="add" class="text-dark-primary" />
         <span class="font-body text-label-lg">New chat</span>
       </button>
+
+      ${isLean() && html`<${SavingsCard} />`}
 
       <div class="flex flex-col gap-2 min-h-0">
         <${RailSwitch} />

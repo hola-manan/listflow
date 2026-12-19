@@ -156,6 +156,7 @@ async function sortTurn(turn: TurnSummary, ctx: ProcessorContext, fallbackSummar
   });
   const run = (c: SorterChoice, prepared?: PreparedSession) => runOnce(c.adapter, {
     ...sessionOptions(ctx, options, c), prompt, signal, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    onUsage: (usage, costUsd) => ctx.reportSpend?.(usage, costUsd),
   }, prepared);
   let answer: string;
   try {

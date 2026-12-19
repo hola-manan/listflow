@@ -18,6 +18,8 @@ export interface ProcessorContext {
   publish(data: unknown): void;
   /** Running totals for this chat's current agent session. */
   sessionTokens(): { usage: TokenUsage; costUsd: number };
+  /** Tokens this processor spent for the chat (distilling a reply): counted against what processed history saves. */
+  reportSpend?(usage: TokenUsage, costUsd: number | null): void;
 }
 
 export interface ToolRequest { toolName: string; input: unknown }
@@ -49,7 +51,7 @@ export interface StructureResult {
 
 export interface Processor {
   name: string;
-  setup?(ctx: Omit<ProcessorContext, 'chat' | 'publish' | 'sessionTokens'>): void | Promise<void>;
+  setup?(ctx: Omit<ProcessorContext, 'chat' | 'publish' | 'sessionTokens' | 'reportSpend'>): void | Promise<void>;
   /** Rewrite a prompt before it is sent. Return nothing to leave it unchanged. */
   onPrompt?(prompt: string, ctx: ProcessorContext): string | void | Promise<string | void>;
   /** Every event, live (stream chunks included). */

@@ -72,6 +72,15 @@ function sortedReply(turnId, files, previousTurnId) {
 
 function chatInfo(c) { return { ...c }; }
 
+const savingsByChat = {};
+const addUp = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + (b[k] ?? 0)]));
+const NO_SAVINGS = { requests: 0, processedRequests: 0, sentTokens: 0, withoutTokens: 0, distillTokens: 0, distillCostUsd: 0 };
+const savingsTotals = () => ({ byChat: { ...savingsByChat }, total: Object.values(savingsByChat).reduce(addUp, NO_SAVINGS) });
+function addSaving(chatId, base, delta) {
+  savingsByChat[chatId] = addUp(savingsByChat[chatId] ?? NO_SAVINGS, delta);
+  emit({ ...base(), type: 'savings.update', chat: savingsByChat[chatId], total: savingsTotals().total });
+}
+
 async function runTurn(chatId, text, { side = false } = {}) {
   const c = chats[chatId];
   const base = () => ({ seq: ++seq, at: now(), chatId, sessionId: c.sessionId });
@@ -114,7 +123,13 @@ async function runTurn(chatId, text, { side = false } = {}) {
   }
   const files = side ? [] : [{ path: 'src/db/schema.ts', added: 14, removed: 2 }, { path: 'src/auth/jwt.ts', added: 42, removed: 18 }, { path: 'src/auth/session.ts', added: 29, removed: 4 }];
   emit({ ...base(), type: 'assistant.message', messageId: uid(), model: 'claude-opus-5-5', content: [{ type: 'text', text: final }], usage: null, subagent: false, raw: null });
-  emit({ ...base(), type: 'turn.end', turnId, ok: true, resultText: c.stop ? '' : final, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, durationMs: 3000, numTurns: 4, files, raw: null });
+  // A first turn has no earlier turns to process; later ones send about 40% of the history (Weft Lean's figures).
+  c.turnCount = (c.turnCount ?? 0) + 1;
+  const sent = 18000 + 4000 * c.turnCount;
+  const isProcessed = !side && c.turnCount > 1;
+  const saving = { requests: 4, processedRequests: isProcessed ? 4 : 0, sentTokens: sent, withoutTokens: isProcessed ? Math.round(sent * 2.4) : sent, distillTokens: 0, distillCostUsd: 0 };
+  emit({ ...base(), type: 'turn.end', turnId, ok: true, resultText: c.stop ? '' : final, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, durationMs: 3000, numTurns: 4, files, raw: null, ...(side ? {} : { saving }) });
+  if (!side) addSaving(chatId, base, saving);
   await sleep(250);
   const { defaultStructure } = window.__mockStructure;
   const s = defaultStructure(c.stop ? '' : final, files);
@@ -125,6 +140,7 @@ async function runTurn(chatId, text, { side = false } = {}) {
     await sleep(1500);
     emit({ ...base(), type: 'reply.structured', reply: sortedReply(turnId, files, c.lastSortedTurn) });
     c.lastSortedTurn = turnId;
+    addSaving(chatId, base, { distillTokens: 6200, distillCostUsd: 0.007 });
   }
 }
 
@@ -155,6 +171,8 @@ export function installMock() {
         agents: [{ id: 'claude', label: 'Claude Code', models: [{ id: 'opus', label: 'Opus', note: 'Most capable' }, { id: 'sonnet', label: 'Sonnet', note: 'Fast and capable' }, { id: 'haiku', label: 'Haiku', note: 'Fastest' }], lightModels: [{ id: 'haiku', label: 'Haiku', note: 'Fastest and cheapest' }], vendor: 'Anthropic', capabilities: { efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } }, { id: 'antigravity', label: 'Antigravity', models: [], lightModels: [{ id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen', note: 'Quick tasks, every plan' }], vendor: 'Google', capabilities: { efforts: ['low', 'medium', 'high'] } }],
         sorters: { claude: { agent: 'claude', label: 'Claude Code', vendor: 'Anthropic', model: 'haiku', modelLabel: 'Haiku', isDefaultModel: true }, antigravity: { agent: 'antigravity', label: 'Antigravity', vendor: 'Google', model: 'gemini-4-hydrogen-low', modelLabel: 'Gemini 4 Hydrogen', isDefaultModel: true } },
         chats: Object.values(chats).filter((c) => c.kind === 'chat'),
+        // ?variant=lean shows Weft Lean.
+        ...(new URLSearchParams(location.search).get('variant') === 'lean' ? { variant: 'lean', appName: 'Weft Lean' } : {}),
       };
     },
     async saveSettings(patch) { Object.assign(settings, patch); },
@@ -203,6 +221,7 @@ export function installMock() {
     async closeChat() {},
     async deleteChat(id) { delete chats[id]; },
     async getTokens() { return { usage: {}, costUsd: 0 }; },
+    async getSavings() { return savingsTotals(); },
     async getExchanges() { return []; },
     async getImportOffer() { return { status: importStatus, chatCount: 12, folderCount: 5, replyCount: 214, canSort: true, progress: { sorted: 0, failed: 0, skipped: 0, total: 0 } }; },
     async importClaudeCodeChats({ isSortingAll }) {

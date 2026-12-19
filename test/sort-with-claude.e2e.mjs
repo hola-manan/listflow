@@ -62,6 +62,10 @@ check('the chat’s own agent (Claude Code) sorts its reply, with no agy install
   assert(reply.items.some((i) => i.category === 'needs_you' && i.description === 'Anything else?' && i.isVerbatim));
 });
 check('the sort runs on Haiku', () => assert.match(body.model ?? '', /haiku/i));
+check('what the sort used counts against the chat’s savings (Weft Lean)', () => {
+  const mine = engine.getSavings().byChat[chat.chatId];
+  assert(mine?.distillTokens > 0, JSON.stringify(mine));
+});
 check('the sorter gets only Read and Grep: no shell, edits, web, subagents or MCP tools', () => {
   // Claude Code also sends a placeholder that can't be called (defer_loading, no input): it's not a tool the model can use.
   const names = (body.tools ?? []).filter((t) => !(t.name === 'DeferredToolPlaceholder' && t.defer_loading)).map((t) => t.name).sort();

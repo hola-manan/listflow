@@ -1,7 +1,8 @@
 // A finished reply: sorted into categories once the sorter has sorted it,
 // otherwise the plain split. "See original reply" is always at the bottom.
 import { html, Icon, Markdown, cx } from '../lib.js';
-import { S, toast, isOpen, toggleOpen, importanceOfReply, setReplyImportance, commitImportance } from '../state.js';
+import { S, toast, isOpen, toggleOpen, importanceOfReply, setReplyImportance, commitImportance, isLean } from '../state.js';
+import { TurnSaving } from './savings.js';
 import { openFile, openLinkedFile } from '../workspace.js';
 import { CATEGORIES, FOLDED_KINDS, MIN_IMPORTANCE, MAX_IMPORTANCE, groupReply, passesImportance } from '../categories.js';
 
@@ -13,6 +14,7 @@ export function Reply({ chatId, turn }) {
     <${SortStatus} reply=${r} />
     ${r.isSorted ? html`<${SortedBody} chatId=${chatId} turn=${turn} />` : html`<${PlainBody} chatId=${chatId} turn=${turn} />`}
     ${(r.isSorted || r.items?.length > 0) && html`<${OriginalReply} chatId=${chatId} turn=${turn} />`}
+    ${isLean() && html`<${TurnSaving} end=${turn.end} />`}
     ${turn.end && !turn.end.ok && html`<${ErrorNote} text=${turn.end.resultText || 'The agent stopped with an error.'} />`}
     ${turn.errors.map((e) => html`<${ErrorNote} text=${e} />`)}
   </section>`;

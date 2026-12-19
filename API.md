@@ -46,6 +46,7 @@ these methods (all return promises) and listens for events. In a plain browser
 | `setModel(chatId, id?)`, `setEffort(chatId, 'low'…'max')`, `setPermissionMode(chatId, mode)` | mode: `'default' \| 'acceptEdits' \| 'plan' \| 'bypassPermissions'` |
 | `setAgent(chatId, agentId)` | move a main chat to another agent (`'claude'`, `'antigravity'`) → `ChatInfo`. Rejects while it's replying, or when the organization's policy refuses that agent. The new agent gets the chat so far with the next message; an agent the chat ran on before resumes its session, model and mode |
 | `renameChat`, `closeChat`, `deleteChat`, `listChats`, `getTokens(chatId)`, `getExchanges(chatId)` | |
+| `getSavings()` | → `{ byChat: { [chatId]: Savings }, total: Savings }`: what processed history saved (src/core/savings.ts). `Savings`: `requests, processedRequests, sentTokens, withoutTokens` (estimated from each request's size as Claude Code built it), `distillTokens, distillCostUsd`. Deleted chats stay in the total |
 
 **Claude Code chats** (offered once per user: docs/spec.md, section 3)
 | Method | |
@@ -69,9 +70,10 @@ Every event has `type, seq, at, chatId, sessionId`.
 | `tool.call` / `tool.result` | `toolUseId, name, input` / `toolUseId, content, isError` |
 | `permission.request` | `requestId, toolName, input, title?, plan?`. **Answer it**, or the turn waits. `toolName` `AskUserQuestion`: `input.questions`; `ExitPlanMode`: `plan` (found in the turn; Claude Code passes an empty input) |
 | `permission.resolved` | `requestId, decision, by: 'ui'\|'processor'\|'auto', answers?, message?` |
-| `turn.end` | `turnId, ok, resultText, usage, costUsd, durationMs, numTurns, files: [{path,added,removed}], history?: { mode: 'processed'\|'raw'\|'mixed', entries, calls, reason? }` (how earlier turns were sent; missing when no main-agent call went through the proxy) |
+| `turn.end` | `turnId, ok, resultText, usage, costUsd, durationMs, numTurns, files: [{path,added,removed}], history?: { mode: 'processed'\|'raw'\|'mixed', entries, calls, reason? }` (how earlier turns were sent; missing when no main-agent call went through the proxy), `saving?: Savings` (the turn's main-agent requests, see `getSavings`) |
 | `reply.structured` | `reply: { turnId, summary, items: ListItem[], footer?, by, isSorted?, isSorting?, sortError?, resolves? }`. Can arrive twice per turn: first the quick split (`isSorting: true` when a distiller will run), then the distilled list or the same list with `sortError`. The last one wins. `resolves`: earlier open items this turn settled, as `turnId:itemId` |
 | `tokens.update` | `turn, session` (TokenUsage), `sessionCostUsd` |
+| `savings.update` | `chat, total` (Savings, see `getSavings`): after each main-agent request and each distilling job. Not saved |
 | `api.exchange` | `exchange: { request, response, rawStream?, usage, model, rewrite?, … }`. `request` is what was sent upstream; `rewrite: { history, reason?, messagesIn, messagesSent, bytesIn, bytesSent, ttl }` when processed history or the cache TTL changed it. Not sent while traffic recording is off |
 | `processor.output` | `processor, data` |
 | `agent.limit` | `kind: 'usage'\|'rate'\|'billing', message, resetsAt?` (ISO). The agent stopped at a limit; arrives before that turn's `turn.end` |
