@@ -35,7 +35,14 @@ To use an agy that isn't on your PATH, set `WEFT_AGY_COMMAND` to its path
 ```bash
 npm install
 npm run dev          # builds, then opens the app
+npm run dev:lean     # Weft Lean: the same app with the tokens saved up front
 ```
+
+Weft Lean is for showing developers both apps and keeping the one they prefer.
+Replies, distilling and every feature are Weft's; Lean adds the tokens
+processed history saves: a total in the left rail, a strip above each chat,
+a line under each reply and a "How it's counted" dialog. It has its own name
+and data folder, so both apps can run side by side without sharing chats.
 
 While you're developing (the app isn't packaged), a **Restart** button at the
 right end of the tab strip runs `npm run build` and reopens the app, so

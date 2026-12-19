@@ -434,6 +434,7 @@ export class WeftService {
         return e().deleteChat(chatId);
       },
       getTokens: (chatId: string) => e().getTokens(chatId),
+      getSavings: () => e().getSavings(),
       getExchanges: (chatId: string) => e().getStore().readExchanges(chatId),
 
       getImportOffer: async () => ({ ...(await this.claudeCodeImport!.offer()), canSort: this.canSort(), progress: this.claudeCodeImport!.progress() }),

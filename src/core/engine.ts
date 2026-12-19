@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentAdapter, AgentSession } from './adapter.js';
 import { startCaptureProxy, type CaptureProxy } from './proxy.js';
 import { Store } from './store.js';
+import { SavingsLedger, addSavings, distillSaving, emptySavings, exchangeSaving, type Savings } from './savings.js';
 import { defaultStructure, filesFromToolCalls, titleFromPrompt } from './structure.js';
 import { sideAskPrompt, transcriptEntries } from './side-context.js';
 import { handoffPrompt } from './handoff.js';
@@ -44,6 +45,8 @@ interface Turn {
   history?: TurnRewriter;
   /** The agent started this turn itself (see beginAgentTurn). */
   startedBy?: 'agent';
+  /** What processed history saved on this turn's requests (src/core/savings.ts). */
+  saving?: Savings;
 }
 
 /** What Weft knows about an agent's usage limit, across chats (saved, so it outlives a restart). */
@@ -133,6 +136,7 @@ export class Engine {
   private listeners = new Map<string, Set<Listener>>();
   private seq = 0;
   private store: Store;
+  private savings: SavingsLedger;
   private chats = new Map<string, ChatRuntime>();
   private sideChatOf = new Map<string, string>(); // parentChatId -> side chatId
   private ctxCache = new Map<string, ProcessorContext>();
@@ -148,6 +152,7 @@ export class Engine {
   constructor(private settings: EngineSettings, private processors: Processor[], private adapters: AgentAdapter[]) {
     if (!adapters.length) throw new Error('No agent adapters registered');
     this.store = new Store(settings.dataDir);
+    this.savings = new SavingsLedger(this.store);
   }
 
   /** Agents at a usage limit that says when it resets, by adapter id. */
@@ -561,6 +566,11 @@ export class Engine {
     );
   }
 
+  /** Tokens processed history saved, per chat and in all, and what distilling used (src/core/savings.ts). */
+  getSavings() {
+    return this.savings.read();
+  }
+
   getTokens(chatId: string) {
     const rt = this.mustGet(chatId);
     return { usage: { ...rt.sessionUsage }, costUsd: rt.sessionCost };
@@ -885,7 +895,7 @@ export class Engine {
     const history = t?.history?.summary();
     this.emit(rt, {
       type: 'turn.end', turnId, ok: e.ok, resultText: e.resultText, usage, costUsd: turnCost, durationMs: e.durationMs, numTurns: e.numTurns, files, raw: e.raw,
-      ...(history ? { history } : {}),
+      ...(history ? { history } : {}), ...(t?.saving ? { saving: t.saving } : {}),
     });
     this.emit(rt, { type: 'tokens.update', turn: usage, session: { ...rt.sessionUsage }, sessionCostUsd: rt.sessionCost });
     void this.finishTurn(rt, t, e.resultText, usage, turnCost, files, turnId);
@@ -1162,6 +1172,11 @@ export class Engine {
     if (countable) {
       rt.sessionUsage = addUsage(rt.sessionUsage, ex.usage!);
       if (rt.turn) { rt.turn.proxyUsage = addUsage(rt.turn.proxyUsage, ex.usage!); if (isRecorded) rt.turn.exchanges.push(ex); }
+      const saving = exchangeSaving(ex);
+      if (saving) {
+        if (rt.turn) rt.turn.saving = addSavings(rt.turn.saving ?? emptySavings(), saving);
+        this.addSaving(rt.info, saving);
+      }
     }
     if (!isRecorded) {
       // Not recording: the proxy only counts tokens (and rewrites); nothing of the traffic is kept or shown.
@@ -1208,6 +1223,17 @@ export class Engine {
     this.emit(rt, { type: 'chat.updated', chat: { ...rt.info } });
   }
 
+  /** Adds to the chat's savings and tells the screen. A deleted chat (a late report) adds nothing. */
+  private addSaving(info: ChatInfo, delta: Savings) {
+    if (!this.store.getChat(info.chatId)) return;
+    try {
+      const { chat, total } = this.savings.add(info.chatId, delta);
+      this.broadcast(info, { type: 'savings.update', chat, total });
+    } catch (e) {
+      console.warn(`Couldn't save the chat's token savings: ${(e as Error).message}`);
+    }
+  }
+
   /** To listeners only (the screen): not saved, not seen by processors. For chats that may have no runtime. */
   private broadcast(info: ChatInfo, e: NewEvent) {
     const ev = { ...e, seq: ++this.seq, at: new Date().toISOString(), chatId: info.chatId, sessionId: info.sessionId ?? null } as CoreEvent;
@@ -1239,6 +1265,7 @@ export class Engine {
         outDir: this.store.processorDir(p.name),
         publish: (data) => this.emit(live(), { type: 'processor.output', processor: p.name, data }),
         sessionTokens: () => ({ usage: { ...live().sessionUsage }, costUsd: live().sessionCost }),
+        reportSpend: (usage, costUsd) => this.addSaving(live().info, distillSaving(usage, costUsd)),
       };
       this.ctxCache.set(key, c);
     }

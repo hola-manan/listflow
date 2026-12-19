@@ -14,10 +14,21 @@ import { LEGACY_APP_NAME, adoptLegacyFolder } from '../core/index.js';
 import { rebuildAndRestart } from './dev-restart.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+/**
+ * Which of the two apps this is, for showing developers both and keeping the one they prefer: 'weft', or 'lean'
+ * (`npm run dev:lean`, or WEFT_VARIANT=lean), which is Weft with the tokens processed history saves up front.
+ * Lean has its own name and data folder, so both can run side by side without sharing chats.
+ */
+const VARIANT: 'weft' | 'lean' = process.argv.includes('--lean') || process.env.WEFT_VARIANT === 'lean' ? 'lean' : 'weft';
+const APP_NAME = VARIANT === 'lean' ? 'Weft Lean' : 'Weft';
+if (VARIANT === 'lean') app.setName(APP_NAME);
+
 // Lets tests keep their data out of the real app's: on Windows, Electron finds
 // the user-data folder through the system, not through HOME or APPDATA.
 const legacyUserData = path.join(app.getPath('appData'), LEGACY_APP_NAME);
 if (process.env.WEFT_USER_DATA) app.setPath('userData', process.env.WEFT_USER_DATA);
+else if (VARIANT === 'lean') app.setPath('userData', path.join(app.getPath('appData'), APP_NAME));
 else app.setPath('userData', adoptLegacyFolder(legacyUserData, app.getPath('userData')));
 /** The old folder couldn't be moved, usually because Listflow is still running and has it open. */
 const isStuckOnLegacyData = !process.env.WEFT_USER_DATA && app.getPath('userData') === legacyUserData;
@@ -181,7 +192,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     backgroundColor: '#202124',
-    title: 'Weft',
+    title: APP_NAME,
     ...titleBar,
     webPreferences: { preload: path.join(root, 'src/electron/preload.cjs'), contextIsolation: true, nodeIntegration: false },
   });
@@ -211,7 +222,7 @@ app.whenReady().then(async () => {
   const handlers = service.handlers();
   // Electron only: whether this is a development build, and (then) the Restart button's rebuild.
   const getAppState = handlers.getAppState;
-  handlers.getAppState = () => ({ ...(getAppState() as object), isDev: !app.isPackaged });
+  handlers.getAppState = () => ({ ...(getAppState() as object), isDev: !app.isPackaged, variant: VARIANT, appName: APP_NAME });
   // Development only: a packaged app has no source to build.
   if (!app.isPackaged) handlers.devRestart = () => rebuildAndRestart(root);
   const viewingChat = handlers.viewingChat;

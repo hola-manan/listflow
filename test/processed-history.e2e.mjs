@@ -176,6 +176,25 @@ check('with the 5-minute cache, no marker asks for an hour', () => {
   assert.equal(t6.end.history?.mode, 'processed');
   for (const b of t6.requests.filter(isMain)) assert(markers(b).every((c) => c.ttl === undefined), JSON.stringify(markers(b)));
 });
+// The fake API counts 100 + 40 cache read + 5 cache write input tokens for every request.
+check('savings: each turn reports its main requests, with the history they kept out estimated from their size', () => {
+  assert.equal(t1.end.saving.requests, main1.length);
+  assert.equal(t1.end.saving.processedRequests, 0);
+  assert.equal(t1.end.saving.withoutTokens, t1.end.saving.sentTokens, 'the first turn has nothing to save');
+  assert.equal(t3.end.saving.sentTokens, 145 * main3.length);
+  assert.equal(t3.end.saving.processedRequests, main3.length);
+  assert(t3.end.saving.withoutTokens > t3.end.saving.sentTokens, JSON.stringify(t3.end.saving));
+  assert(t3.end.saving.withoutTokens > t2.end.saving.withoutTokens, 'more history to keep out on the third turn');
+  assert.equal(t5.end.saving.withoutTokens, t5.end.saving.sentTokens, 'processed history off saves nothing');
+});
+check('savings: the chat’s totals add up its turns and outlive the restart', () => {
+  const ends = [t1, t2, t3, t4, t5, t6].map((t) => t.end.saving);
+  const { byChat, total } = engine.getSavings();
+  const mine = byChat[chat.chatId];
+  for (const k of ['requests', 'processedRequests', 'sentTokens', 'withoutTokens']) assert.equal(mine[k], ends.reduce((a, s) => a + s[k], 0), k);
+  assert.equal(mine.distillTokens, 0, 'nothing distills in this engine');
+  assert.deepEqual(total, mine);
+});
 await engine.stop();
 
 // Recording off: the proxy still runs for processed history, but no traffic is kept.
@@ -184,12 +203,16 @@ const quietDir = path.join(tmp, 'quiet');
 const quiet = engineFor(quietDir, { captureTraffic: false });
 await quiet.start();
 const q = quiet.createChat({ cwd: work });
-await turn(quiet, quietDir, q.chatId, 'Write notes first');
+const q1 = await turn(quiet, quietDir, q.chatId, 'Write notes first');
 const q2 = await turn(quiet, quietDir, q.chatId, 'Write notes second');
 check('with traffic recording off, history is still processed and nothing is recorded', () => {
   assert.equal(q2.end.history?.mode, 'processed');
   assert(textOf(q2.requests.filter(isMain)[0].messages[0]).includes(HISTORY_NOTE));
   assert(!fs.existsSync(path.join(quietDir, 'chats', q.chatId, 'api.jsonl')));
+});
+check('with traffic recording off, savings are still counted', () => {
+  assert.equal(q2.end.saving.processedRequests, q2.end.saving.requests);
+  assert.equal(quiet.getSavings().byChat[q.chatId].withoutTokens, q1.end.saving.withoutTokens + q2.end.saving.withoutTokens);
 });
 await quiet.stop();
 mock.close();

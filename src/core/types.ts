@@ -7,6 +7,7 @@
  */
 
 import type { HistoryCutoffs } from './processed-history.js';
+import type { Savings } from './savings.js';
 
 export interface TokenUsage {
   input: number;
@@ -226,11 +227,15 @@ export type CoreEvent = Base &
         type: 'turn.end'; turnId: string; ok: boolean; resultText: string; usage: TokenUsage; costUsd: number; durationMs: number; numTurns: number; files: FileChange[]; raw: unknown;
         /** How earlier turns went to the agent (agents behind the capture proxy only). */
         history?: HistoryUse;
+        /** What processed history saved on the turn's requests (src/core/savings.ts). */
+        saving?: Savings;
       }
     | { type: 'reply.structured'; reply: StructuredReply }
     | { type: 'permission.request'; requestId: string; toolName: string; input: unknown; title?: string; /** Plan approval: the plan, found in the turn. */ plan?: string }
     | { type: 'permission.resolved'; requestId: string; decision: PermissionDecision; by: 'ui' | 'processor' | 'auto'; answers?: Record<string, string>; message?: string }
     | { type: 'tokens.update'; turn: TokenUsage; session: TokenUsage; sessionCostUsd: number }
+    /** The chat's token savings and the total of all chats changed (src/core/savings.ts). Not saved. */
+    | { type: 'savings.update'; chat: Savings; total: Savings }
     | { type: 'api.exchange'; exchange: ApiExchange }
     | { type: 'processor.output'; processor: string; data: unknown }
     /** waiting: a message is held until the sorter finishes the chat's earlier replies (processed history). */

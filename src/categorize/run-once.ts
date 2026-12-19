@@ -8,7 +8,7 @@
  * agent's start-up happens before the question is ready (sort-replies starts
  * one when Claude's turn begins).
  */
-import type { AgentAdapter, AgentEvent, AgentJob, AgentSession, AgentSink, AgentStartOptions, Effort } from '../core/index.js';
+import type { AgentAdapter, AgentEvent, AgentJob, AgentSession, AgentSink, AgentStartOptions, Effort, TokenUsage } from '../core/index.js';
 
 export interface SessionOptions {
   cwd: string;
@@ -27,6 +27,8 @@ export interface RunOnceOptions extends SessionOptions {
   timeoutMs: number;
   /** Aborting closes the session (and kills its process). */
   signal?: AbortSignal;
+  /** What the job used, when it ends (whether it answered or failed), as far as the agent reports it. */
+  onUsage?: (usage: TokenUsage, costUsd: number | null) => void;
 }
 
 /** A session started before its question exists; runOnce attaches to it. */
@@ -73,6 +75,9 @@ export function runOnce(adapter: AgentAdapter, options: RunOnceOptions, prepared
         // No turn.end comes after this: fail now rather than at the timeout.
         if (e.type === 'error' && e.isFatal) return finish(() => reject(new Error(e.message)));
         if (e.type !== 'turn.end') return;
+        if (e.usage) {
+          try { options.onUsage?.(e.usage, e.cumulativeCostUsd); } catch { /* counting must not lose the answer */ }
+        }
         if (e.ok) finish(() => resolve(e.resultText));
         else finish(() => reject(new Error(e.resultText || lastError || `${adapter.label} failed.`)));
       },

@@ -1,6 +1,7 @@
 // Root layout: three zones (left rail · tabs + content + composer · Side Ask).
 import { html, render, Icon, IDE } from './lib.js';
-import { S, onChange, init, activeChat, dismissToast, isChatPanel, focusComposer } from './state.js';
+import { S, onChange, init, activeChat, dismissToast, isChatPanel, focusComposer, isLean } from './state.js';
+import { ChatSavingsBar, SavingsModal } from './components/savings.js';
 import { Sidebar } from './components/sidebar.js';
 import { TabBar } from './components/tabs.js';
 import { ChatHeader } from './components/chat-header.js';
@@ -41,12 +42,14 @@ function App() {
     ${left && html`<${Sidebar} />`}
     <main class="flex flex-col bg-dark-surface min-w-0 min-h-0">
       ${single ? chat && html`<${ChatHeader} chat=${chat} />` : html`<${TabBar} />`}
+      ${isLean() && chat && tab?.kind === 'chat' && html`<${ChatSavingsBar} chat=${chat} />`}
       ${tab?.kind === 'file' ? html`<${FileView} path=${tab.path} />` : chat ? html`<${ChatView} key=${chat.info.chatId} chat=${chat} />` : html`<div class="flex-1"></div>`}
       ${chat && tab?.kind === 'chat' && html`<${Composer} key=${chat.info.chatId} chat=${chat} />`}
     </main>
     ${S.layout.right && html`<${SidePanel} key=${chat?.info.chatId ?? ''} />`}
   </div>
   <${Modals} />
+  ${S.modal === 'savings' && html`<${SavingsModal} />`}
   <${ImportModal} />
   <${ImageViewer} />
   <${Toast} />`;
