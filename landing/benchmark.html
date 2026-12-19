@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Weftcode research: proposed benchmark protocol</title>
+  <meta name="description" content="How Weftcode will measure task success and cumulative API cost across long Claude Code sessions. Protocol only; no comparative results yet." />
+  <meta name="theme-color" content="#0b0b0e" />
+  <link rel="icon" type="image/png" href="assets/weftcode-logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="benchmark.css" />
+</head>
+<body class="doc-page">
+  <a class="skip" href="#doc">Skip to content</a>
+  <header class="nav is-scrolled">
+    <div class="container nav__inner">
+      <a class="brand" href="index.html" aria-label="Weftcode home">
+        <img src="assets/weftcode-logo.png" alt="" width="32" height="32" />
+        <span>Weftcode</span><span class="brand__sub">Research</span>
+      </a>
+      <a class="btn btn--small btn--ghost" href="index.html#evidence">Back to evidence</a>
+    </div>
+  </header>
+
+  <div class="container doc">
+    <aside class="toc" aria-label="Contents"><p class="toc__title">Contents</p><a href="#1-abstract">1. Abstract</a><a href="#2-scientific-motivation-and-prior-evidence">2. Scientific motivation and prior evidence</a><a href="#3-system-under-evaluation">3. System under evaluation</a><a href="#4-research-questions-and-hypotheses">4. Research questions and hypotheses</a><a href="#5-experimental-design">5. Experimental design</a><a href="#6-metric-definitions">6. Metric definitions</a><a href="#7-four-panel-figure-specification">7. Four-panel figure specification</a><a href="#8-statistical-analysis-and-failures">8. Statistical analysis and failures</a><a href="#9-instrumentation-and-reproduction-contract">9. Instrumentation and reproduction contract</a><a href="#10-interpretation-and-release-gate">10. Interpretation and release gate</a><a href="#references">References</a></aside>
+    <main class="doc__body" id="doc"><h1>Evaluating context management in long-running coding sessions</h1>
+<p class="doc__meta">Weftcode Research, technical report: proposed benchmark protocol, v0.1, 17 December 2026</p>
+<p class="doc__status"><strong>Evidence status: protocol only.</strong> No live comparative benchmark has been executed for this report. The external studies establish motivation; the source code establishes implementation behavior; neither establishes a measured improvement for Weftcode. The four landing-page charts must remain unpopulated or explicitly illustrative until the experiment below is completed.</p>
+<h2 id="1-abstract">1. Abstract</h2>
+<p>Agentic coding is an iterative process: requirements, tool results, implementation decisions and corrections accumulate over multiple user turns. An agent must allocate context to both the current task and prior information. Weftcode changes how completed turns are represented in subsequent Claude Code requests and optionally changes the prompt-cache lifetime. This report specifies a controlled, paired evaluation of whether those changes improve requirement retention and reduce cumulative model expenditure across identical development workloads. The independent variable is the context-management configuration; the horizontal axis is the number of scheduled user turns, not tokens. Primary endpoints are objectively graded task success and total API cost. Both improvements and regressions will be reported.</p>
+<h2 id="2-scientific-motivation-and-prior-evidence">2. Scientific motivation and prior evidence</h2>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Source</th>
+<th>What the study establishes</th>
+<th>What it does not establish</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Laban et al., <em>LLMs Get Lost In Multi-Turn Conversation</em> (2025; ICLR 2026) [1]</td>
+<td>Across six generation tasks and 15 LLMs, the authors report an average 39% performance drop in their multi-turn condition relative to fully specified single-turn tasks. Their sharded-instruction protocol tests the consequences of incremental disclosure.</td>
+<td>The decline per turn of Claude Code, the effect of context length alone, or the efficacy of Weftcode.</td>
+</tr>
+<tr>
+<td>Chroma, <em>Context Rot</em> (2025) [2]</td>
+<td>Controlled long-input experiments examine how retrieval and task performance vary with context length, distractors and placement. Performance is not uniform across input conditions.</td>
+<td>A universal degradation curve for coding agents, or evidence that arbitrary compression improves accuracy.</td>
+</tr>
+<tr>
+<td><em>Benchmarking Long-Horizon Agent Context Compaction with CompactionBench</em> (2026 preprint) [3]</td>
+<td>Persistent, multi-turn software evolution is a relevant evaluation setting for compaction.</td>
+<td>Independently validated outcomes for Weftcode; this work is a preprint.</td>
+</tr>
+<tr>
+<td>Anthropic, <em>Prompt caching</em> and <em>Pricing</em> [4, 5]</td>
+<td>Prefix reuse and cache lifetime have specific billing and eligibility rules.</td>
+<td>Actual net savings after extra distillation calls, output tokens and changes to the agent trajectory.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Two mechanisms must not be conflated. <strong>Context length effects</strong> concern the reliability of inference given more or differently distributed input. <strong>Multi-turn drift</strong> concerns a failure to retain, reconcile or follow applicable requirements over an evolving conversation. A task can drift with short context, and compression can itself discard useful evidence. Both the benefit and harm of compression are empirical questions.</p>
+<h2 id="3-system-under-evaluation">3. System under evaluation</h2>
+<p>Weftcode (formerly ListFlow/Weft in repository documentation) runs Claude Code through its agent adapter. The relevant mechanism is documented in the project README and specification [6, 7]. The proposed evaluation is for Claude Code only, not a mixture of providers or agent runtimes.</p>
+<h3 id="3-1-completed-turn-distillation">3.1 Completed-turn distillation</h3>
+<p>After a turn finishes, a separate, read-only distillation process categorizes information from the interaction, including relevant tool activity and the final response. Categories include user decisions, completed work, findings, next steps and bugs/fixes. Items receive an importance score and may include source quotations. By default, processed history retains items scored 4 or 5 in the selected categories, along with the user's message and answers to interactive questions/plans. Bugs/fixes, narration, raw tool calls/results and unselected information are omitted from that processed representation. Images, file contents and deferred-tool references are not retained as full objects in the condensed history. A failed distillation can fall back to the final response; other readiness conditions can cause raw-history fallback.</p>
+<p>At the first main-agent request of a subsequent turn, the capture proxy substitutes completed-turn entries for earlier raw conversation messages while retaining the runtime preamble. The prefix is fixed for that turn; the active turn's tool interactions and thinking blocks are not rewritten. Non-main-agent requests (including subagents and native compaction requests) are not subject to the same history substitution. The raw session is not deleted by this transformation. Processed entries are append-only under normal operation; they are not an omniscient memory or a guarantee of preserving every requirement.</p>
+<h3 id="3-2-cache-policy">3.2 Cache policy</h3>
+<p>The optimized configuration requests a one-hour cache TTL for eligible stable system/tool/processed-history prefixes, while the active turn generally retains a five-minute cache policy. The native cache behavior is retained in the control condition. Cache eligibility, exact prefix matching, marker placement, request timing and model pricing determine the actual billed quantities. Longer writes can cost more than shorter writes; a longer TTL is not unconditionally beneficial.</p>
+<h3 id="3-3-existing-implementation-evidence">3.3 Existing implementation evidence</h3>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Artifact</th>
+<th>Evidence and limitation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test/processed-history.test.mjs</code> [8]</td>
+<td>Unit-test assertions on retained categories, request rewriting and cache-marker placement.</td>
+</tr>
+<tr>
+<td><code>test/processed-history.e2e.mjs</code> [9]</td>
+<td>Uses the real Agent SDK/Claude Code runtime against a mock API. Checks first-turn behavior, processed entries, prefix stability, preamble preservation, current-turn preservation, cache markers and request classification. Its assertions are not live-model accuracy measurements.</td>
+</tr>
+<tr>
+<td><code>src/processors/token-ledger.ts</code> [10]</td>
+<td>Records per-call and per-turn token aggregates and estimated costs. Additional instrumentation is needed for complete sorter attribution and cache-write TTL breakdown.</td>
+</tr>
+<tr>
+<td><code>src/analyze.ts</code> [11]</td>
+<td>Offline summary of captured exchanges; useful for diagnostics, not sufficient by itself to reproduce a cost benchmark.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The files were inspected, not executed, for this report. Publication must pin a full Git commit SHA and record the benchmark runner version. Links to the main branch below are discovery references, not immutable replication artifacts.</p>
+<h2 id="4-research-questions-and-hypotheses">4. Research questions and hypotheses</h2>
+<ul>
+<li><strong>H1 (quality):</strong> at an equal number of scheduled turns, the optimized condition has higher task success and/or less regression on previously satisfied requirements than the control. This is a hypothesis, not a premise.</li>
+<li><strong>H2 (economics):</strong> at an equal number of scheduled turns, the optimized condition has lower cumulative API expenditure, inclusive of distillation and all auxiliary calls.</li>
+<li><strong>H3 (mechanism):</strong> reductions in historical input length and changes in cache reuse help explain differences in cost and quality. This is exploratory; token length is an outcome/mediator, not the experimental workload axis.</li>
+</ul>
+<p>Report the quality and cost endpoints independently. A cheaper workflow that fails more tasks is not automatically an improvement. Likewise, better task scores with higher expenditure are a trade-off, not evidence of cost reduction.</p>
+<h2 id="5-experimental-design">5. Experimental design</h2>
+<h3 id="5-1-primary-comparison">5.1 Primary comparison</h3>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Configuration</th>
+<th>A, Without Weftcode</th>
+<th>B, With Weftcode</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Main agent and model</td>
+<td>Claude Code, pinned model ID</td>
+<td>Identical Claude Code and model ID</td>
+</tr>
+<tr>
+<td>Conversation history</td>
+<td>Native history and native automatic compaction</td>
+<td>Weftcode processed history, default importance cutoffs</td>
+</tr>
+<tr>
+<td>Prompt cache</td>
+<td>Native defaults</td>
+<td>Weftcode extended-cache policy</td>
+</tr>
+<tr>
+<td>Distillation</td>
+<td>Disabled; no distillation calls</td>
+<td>Enabled; fixed distiller model and effort</td>
+</tr>
+<tr>
+<td>Tools and permissions</td>
+<td>Fixed, identical</td>
+<td>Fixed, identical</td>
+</tr>
+<tr>
+<td>Agent failover / Side Ask</td>
+<td>Disabled</td>
+<td>Disabled</td>
+</tr>
+<tr>
+<td>Human intervention</td>
+<td>Scripted, identical</td>
+<td>Scripted, identical</td>
+</tr>
+</tbody>
+</table></div>
+<p>Run both through the same instrumentation layer, with history rewriting, cache overrides and distillation disabled for A. Verify that A's outgoing request semantics match an unmodified native Claude Code run on a representative fixture; document any differences or call it a passthrough baseline rather than native. Use the same prompt transformation, secret redaction and tool approval rules, or disable them in both. Do not disable native compaction only in A. Allow native behavior to occur and record compaction events.</p>
+<h3 id="5-2-optional-factorial-ablation">5.2 Optional factorial ablation</h3>
+<p>The primary comparison measures the product configuration as a whole. A 2 × 2 ablation isolates processed history from cache extension: raw/native, raw/extended, processed/native and processed/extended. The two raw arms have distillation off; the processed arms have distillation on. Note that this identifies the effect of the processed-history-plus-distillation subsystem, not distillation independently. An optional fifth arm, raw/native with distillation enabled solely for presentation, separates its overhead from rewriting. These are diagnostic experiments, not replacements for the two-condition landing-page plots.</p>
+<h3 id="5-3-workloads-and-proposed-sample">5.3 Workloads and proposed sample</h3>
+<p>Use persistent software-development scenarios with a pinned starting repository and an ordered sequence of independently specified changes. Include feature additions, bug fixes, cross-file refactors, API contracts, configuration changes, and delayed requirements that must survive unrelated intervening work. Include deliberate requirement revisions and distractors. Earlier requirements remain active unless explicitly superseded. Avoid choosing tasks merely because they favor summarization.</p>
+<p>Proposed first release: 30 distinct scenarios, 50 scheduled user turns each, three independent paired replicates per scenario (90 sessions per arm, 9,000 scheduled turns total across both arms). This is a design target, not an executed sample or a power calculation. First run a separate 5-scenario pilot to validate graders, runtime, instrumentation and cost; use its variance and an agreed minimum meaningful effect for sample-size planning. Lock the final held-out workload, prompts, analysis and exclusion rules before comparative execution. Never tune cutoffs on the held-out evaluation set.</p>
+<p>Each turn contains one user request. Scripted clarifications and plan approvals belong to that turn; internal tool calls, model invocations, subagent calls, retries and background continuations are not additional X-axis turns. If a turn has no interactive question, no synthetic extra user turn is added. Use fixed answers for permitted clarification requests, without revealing hidden tests. Apply a predetermined completion boundary and per-turn wall-clock/tool-call budget in both arms. Background work must settle or be stopped at that boundary. Persist the conversation and working tree within each session; create fresh, isolated copies between sessions.</p>
+<h3 id="5-4-controls-and-run-manifest">5.4 Controls and run manifest</h3>
+<p>Pin and publish repository commits, task manifests, agent runtime/SDK and Weftcode commit, exact main and distiller model identifiers, effort settings, available tools, permission rules, OS/container image, dependency lockfiles, resource limits, API region/account class, applicable rate card and benchmark date. Disable unrelated network services and provider failover. Do not claim deterministic sampling or seeds if the provider does not support them; repeat independent sessions instead. Randomize/interleave paired condition order and prevent cross-session cache contamination where supported; if cache isolation cannot be verified, disclose it and run sensitivity analyses. Use a predefined delay schedule shared by arms (e.g. continuous work and a separate human-paced condition with pauses beyond five minutes), record actual timestamps and include distillation wait time. Do not mix pacing strata without reporting their weighting. Keep wall-clock pauses distinct from model execution time.</p>
+<h2 id="6-metric-definitions">6. Metric definitions</h2>
+<p>Let s denote a scenario, r a replicate, a the condition (A/B), and t the scheduled user turn. An evaluation checkpoint occurs after the fixed completion boundary for that turn. Every scenario has a deterministic, hidden grading manifest known before execution.</p>
+<h3 id="6-1-task-accuracy-primary-quality-metric">6.1 Task accuracy (primary quality metric)</h3>
+<p>At checkpoint t, grade the current requirement using hidden executable acceptance tests and invariant checks. Assign a binary pass only if all designated required checks pass; otherwise assign zero. Keep tests outside the agent's writable workspace, run them on a snapshot in an isolated grader, and do not feed grader outputs into subsequent prompts. The primary graph is the macro-average success rate at each turn: first average replicate outcomes within a scenario, then average scenarios with equal weight.</p>
+<p><strong>Accuracy(a,t) = 100 × mean over scenarios [mean over replicates of pass(a,s,r,t)].</strong></p>
+<p>Use turn-specific tests of comparable difficulty across the paired arms. The score measures the effectiveness of an evolving agent trajectory, not the underlying model's isolated reasoning capability. Difficulty changes across turns can affect both curves; the paired difference is the primary comparison. Score new-task failures and earlier-requirement regressions separately so that the term “drift” is operationally defined.</p>
+<h3 id="6-2-context-drift-direct-retention-diagnostic">6.2 Context drift (direct retention diagnostic)</h3>
+<p>For each checkpoint, maintain a set of prior requirements that are still active. Compare their checks against the immediately preceding checkpoint, and record failures among those previously satisfied. The one-step regression rate is the number of previously passing, still-active checks that fail now divided by the number of previously passing, still-active checks available at that checkpoint. Also report absolute retention (fraction of all active prior checks passing) and a fixed-cohort retention analysis for requirements introduced early. If no eligible prior checks exist, mark drift as not applicable, not zero. Superseded requirements leave the denominator according to the frozen manifest, not an agent's interpretation. Report denominator sizes, since a condition that never satisfied a requirement has fewer opportunities to regress.</p>
+<p>Drift can also be probed with predetermined delayed constraint tasks, whose correctness depends on information given much earlier. Do not equate all unit-test failures with context drift: coding mistakes, tool errors and cumulative implementation divergence are alternative causes. The landing-page accuracy chart should be titled <strong>Task success by conversation turn</strong>; a drift claim needs corroborating retention results.</p>
+<h3 id="6-3-cumulative-ai-expenditure-primary-economic-metric">6.3 Cumulative AI expenditure (primary economic metric)</h3>
+<p>Use billed API response usage, attributed to the parent scheduled turn, for every billable invocation: main model, subagents, retries, native compaction, title generation, distillation and any auxiliary requests used by the tested configuration. Include final-turn distillation if it runs in normal operation. Do not include the offline grader's model cost in either arm; report research expenses separately. This endpoint measures metered model/API expenditure, not total cost of ownership or subscription-plan savings.</p>
+<p>For a call j with rates in USD per million tokens:</p>
+<pre><code>cost_j = (I_j × p_in + W5_j × p_write5 + W60_j × p_write60
+          + R_j × p_read + O_j × p_out) / 1,000,000
+          + separately billed tool/service fees_j
+</code></pre>
+<p>I = uncached input; W5/W60 = new cache writes by 5-minute/1-hour TTL; R = cache-read input; O = billed output, including billed thinking where applicable. These categories must be non-overlapping. Use provider-reported usage and the applicable model-specific rate tier for each call. A cache hit is cheaper per token for most Claude models, but its price is not zero. For illustration only, Anthropic documents commonly used multipliers of 1.25× (5-minute write), 2× (1-hour write), and 0.1× (read) relative to input pricing; use actual model-specific exceptions, tiers and discounts at the time of the run [4, 5]. Do not double count aggregate cache-write totals and their TTL breakdown. Use the provider invoice or usage export to reconcile missing or additional fees.</p>
+<p><strong>CumulativeCost(a,s,r,t) = sum of cost_j for all billable calls attributable to scheduled turns 1…t.</strong></p>
+<p>Publish the equally weighted mean cumulative cost at each turn over the same paired scenario set. Report relative savings at the final checkpoint as 100 × (mean cost_A − mean cost_B) / mean cost_A, when mean cost_A &gt; 0. Negative values represent higher cost. Report absolute USD differences too. Distinguish actual invoiced API cost from a rate-card-derived estimate; never present a reconstructed estimate as an invoice. For subscriptions, do not extrapolate token reductions directly into monetary savings.</p>
+<h3 id="6-4-secondary-diagnostics">6.4 Secondary diagnostics</h3>
+<ul>
+<li>Total input tokens = uncached input + cache creation + cache read (per call, then summed). Report main-agent and all-call totals separately, plus the first-main-request input length at each turn. Count actual transmitted context with provider usage; characterize historical-message size separately using a compatible tokenizer or provider count endpoint, labeling approximations.</li>
+<li>Cache reuse fraction = cache-read input / total input. Report TTL-specific writes, number of API calls, output tokens, context rewrite/fallback rates, compaction events and distillation usage.</li>
+<li>End-to-end turn time includes distillation-induced waiting; report median and p90, API time and tool time separately where instrumented. Do not infer latency or throughput from tokens alone.</li>
+<li>Final cumulative requirements satisfied and all-requirements pass rate; report cost per successfully completed scheduled task as total cost divided by total successes (undefined if zero). These guard against “cheap because it failed” effects.</li>
+<li>Human review effort is a distinct product claim and requires a separate user study (e.g. counterbalanced comparison of time-to-correct-decision, error rate and perceived workload). Visible-word reduction is a presentation metric, not proof of cognitive savings.</li>
+</ul>
+<h2 id="7-four-panel-figure-specification">7. Four-panel figure specification</h2>
+<p>The public figure is a 2 × 2 small-multiple chart. Columns correspond to experimental conditions and rows correspond to measured outcomes. All panels use scheduled conversation turns on X; use the same X limits and tick marks. Within a metric row, use identical Y limits and units. Accuracy spans 0 to 100%; cost begins at zero and uses the same USD scale across conditions. Show observed checkpoint means, 95% uncertainty bands and sample counts. Do not impose monotonicity or use stylized smoothed trend lines; connect observed means with straight segments. Cost is cumulative and nondecreasing for a complete trajectory, but accuracy need not decrease with turns.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Panel</th>
+<th>Condition</th>
+<th>Y-axis</th>
+<th>X-axis</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>Without Weftcode</td>
+<td>Task success (%)</td>
+<td>Scheduled user turns</td>
+</tr>
+<tr>
+<td>B</td>
+<td>With Weftcode</td>
+<td>Task success (%)</td>
+<td>Scheduled user turns</td>
+</tr>
+<tr>
+<td>C</td>
+<td>Without Weftcode</td>
+<td>Cumulative API cost (USD)</td>
+<td>Scheduled user turns</td>
+</tr>
+<tr>
+<td>D</td>
+<td>With Weftcode</td>
+<td>Cumulative API cost (USD)</td>
+<td>Scheduled user turns</td>
+</tr>
+</tbody>
+</table></div>
+<p>Provide a companion overlay and paired difference table in the technical results release, together with earlier-requirement retention curves. Any headline effect size must refer to a specified checkpoint, sample and condition. Until there are actual observations, panels are reserved for results; an empty plot is preferable to a fabricated curve.</p>
+<h2 id="8-statistical-analysis-and-failures">8. Statistical analysis and failures</h2>
+<p>Treat independent scenarios as the sampling unit, not individual turns or API calls. Turns in the same session and replicates of the same scenario are correlated. Compute per-scenario paired differences, average those differences across scenarios, and construct 95% percentile intervals using 10,000 paired cluster-bootstrap resamples of scenarios (retain both arms, replicates and full trajectories for each resampled scenario). Disclose that per-turn intervals are pointwise, not simultaneous confidence bands. The predeclared main endpoints are final-turn task accuracy difference in percentage points and final cumulative cost difference in USD; report the relative savings as secondary. Also report mean accuracy across turns, direct retention, final pass rate and cost per success. If formal significance is claimed on both main endpoints, control multiplicity (e.g. Holm adjustment) and predeclare the test; otherwise present effect estimates and intervals without significance claims.</p>
+<p>Use the assigned configuration for the primary analysis, including real history fallbacks, distillation failures, retries and native compaction. A completed but incorrect task, timeout or model refusal counts as a failed task. If a session becomes irrecoverable, mark remaining scheduled tasks as failed and report termination. Do not silently carry forward a short cost curve as if it had completed all work: show attrition, a completed-pair cost analysis with denominator and the all-assigned actual incurred cost separately. Flag the potential survivor bias of complete-case comparisons. A verified infrastructure/instrumentation failure may invalidate a pair only under predeclared criteria; retain the incident and rerun both arms with a new pair ID. Never discard a high-cost or low-accuracy run merely for being an outlier. Distinguish missing usage records from zero cost; publish reconciliation coverage and unresolved discrepancies. If cost coverage is incomplete, withhold definitive cost claims.</p>
+<h2 id="9-instrumentation-and-reproduction-contract">9. Instrumentation and reproduction contract</h2>
+<p>The repository already has useful foundations: <code>chats/&lt;chatId&gt;/events.jsonl</code>, <code>api.jsonl</code>, <code>processed-history.jsonl</code>, token-ledger <code>calls.csv</code> and <code>turns.csv</code> under the processor output directory, and <code>npm run analyze</code>. The existing ledger is a starting point, not an authoritative billing join: it records aggregate cache-write counts, and its turn summary may omit later distillation calls. Verify instrumentation captures all call classes, asynchronous sorter activity and raw vendor usage, including TTL-specific cache-write counters. Assign a stable scheduled-turn ID across retries, subordinate work and distillation; deduplicate by provider request ID or an equivalent unique exchange key. If per-TTL usage is unavailable, obtain provider-level usage data or report bounded estimates with explicit assumptions; do not invent the split.</p>
+<h3 id="proposed-release-bundle-not-yet-generated">Proposed release bundle (not yet generated)</h3>
+<pre><code>benchmark/
+  README.md                 # exact setup, commands, versions and reproduction steps
+  manifest.json             # frozen configuration, commit/model IDs, rate card, seeds if supported
+  scenarios/                # pinned public repositories, ordered prompts, grader definitions
+  runner/                   # paired session orchestration and grader isolation
+  data/calls.csv            # one row per billed exchange, including distillation
+  data/checkpoints.csv      # one row per scheduled turn per session
+  data/checks.csv           # per-requirement/checkpoint results
+  data/incidents.csv        # failures, retries, exclusions, missingness
+  analysis/                 # deterministic aggregation and bootstrap code
+  figures/                  # SVG/PNG and exact plot data
+  results.json              # primary endpoints, intervals and denominators
+</code></pre>
+<p>Minimum call fields: run_id, pair_id, scenario_id, replicate, arm, scheduled_turn, call_id, parent_call_id, call_class, model_id, start/end timestamps, status, input_uncached, cache_write_5m, cache_write_1h, cache_read, output, fee_usd, rate_card_id, cost_usd, history_mode, fallback_reason. Minimum checkpoint fields: run_id, scheduled_turn, task_pass, active_prior_checks, prior_checks_passed, regression_eligible, regression_count, status, wall_time_ms, cumulative_cost_usd. Keep the per-check IDs and supersession manifest for independently recomputing retention. Store cost at sufficient precision; round only at presentation.</p>
+<p>Publish the machine-readable outputs, analysis source, task-selection procedure, exact commit IDs and full run manifest with the charts. Use public or synthetic repositories; redact secrets and private paths before release. API request bodies may contain source code and prompts, so publish only reviewed traces or reproducible synthetic fixtures. Preserve raw evidence securely and explain any redactions. Do not claim the benchmark runner exists or give executable benchmark commands until it has actually been implemented and verified.</p>
+<h2 id="10-interpretation-and-release-gate">10. Interpretation and release gate</h2>
+<p>A positive result would establish a comparative effect for the pinned Claude Code model/runtime, specific Weftcode configuration and evaluated workload distribution, not a universal law of LLM behavior. A negative result should be published with the same methodological detail. Short sessions may not amortize distillation or extended caching; long sessions may benefit from context reduction but lose critical details; different task mixes, model versions, native compaction behavior and pricing can change the outcome. This protocol cannot by itself identify the causal contribution of individual tokens or prove that human attention has improved.</p>
+<p>Before publishing the four charts as product evidence, require: frozen manifest and workload; verified baseline equivalence; live paired runs and hidden-grader outputs; complete usage reconciliation or explicit estimate labeling; documented incidents/attrition; uncertainty intervals and paired differences; downloadable plot data; independent reproducibility instructions. Until those conditions are met, the public page should link to this methodology under “Proposed benchmark protocol,” not advertise measured savings or accuracy gains.</p>
+<h2 id="references">References</h2>
+<p>[1] Laban, P., Hayashi, H., Zhou, Y., &amp; Neville, J. (2025). <em>LLMs Get Lost In Multi-Turn Conversation.</em> arXiv:2505.06120. <a target="_blank" href="https://arxiv.org/abs/2505.06120" rel="noopener noreferrer">Paper</a>, <a target="_blank" href="https://lost-in-conversation.github.io/" rel="noopener noreferrer">Project and data</a>.</p>
+<p>[2] Chroma Research (2025). <em>Context Rot: How Increasing Input Tokens Impacts LLM Performance.</em> <a target="_blank" href="https://www.trychroma.com/research/context-rot" rel="noopener noreferrer">Technical report</a>, <a target="_blank" href="https://github.com/chroma-core/context-rot" rel="noopener noreferrer">Replication toolkit</a>.</p>
+<p>[3] <em>Benchmarking Long-Horizon Agent Context Compaction with CompactionBench</em> (2026). Preprint. <a target="_blank" href="https://www.preprints.org/manuscript/202611.0780" rel="noopener noreferrer">Manuscript</a>.</p>
+<p>[4] Anthropic. <em>Prompt caching.</em> Claude Platform documentation. <a target="_blank" href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" rel="noopener noreferrer">Documentation</a>. Consulted 17 December 2026; archive applicable revision at execution.</p>
+<p>[5] Anthropic. <em>Pricing.</em> Claude Platform documentation. <a target="_blank" href="https://platform.claude.com/docs/en/about-claude/pricing" rel="noopener noreferrer">Rate card</a>. Consulted 17 December 2026; use rates at execution.</p>
+<p>[6] Weftcode source repository. <a target="_blank" href="https://github.com/hola-manan/listflow/blob/main/README.md" rel="noopener noreferrer"><code>README.md</code></a>.</p>
+<p>[7] Weftcode source repository. <a target="_blank" href="https://github.com/hola-manan/listflow/blob/main/docs/spec.md" rel="noopener noreferrer">Product specification</a>.</p>
+<p>[8] Weftcode source repository. <a target="_blank" href="https://github.com/hola-manan/listflow/blob/main/test/processed-history.test.mjs" rel="noopener noreferrer">Processed-history unit tests</a>.</p>
+<p>[9] Weftcode source repository. <a target="_blank" href="https://github.com/hola-manan/listflow/blob/main/test/processed-history.e2e.mjs" rel="noopener noreferrer">Processed-history end-to-end tests</a>.</p>
+<p>[10] Weftcode source repository. <a target="_blank" href="https://github.com/hola-manan/listflow/blob/main/src/processors/token-ledger.ts" rel="noopener noreferrer">Token ledger</a>.</p>
+<p>[11] Weftcode source repository. <a target="_blank" href="https://github.com/hola-manan/listflow/blob/main/src/analyze.ts" rel="noopener noreferrer">Offline usage analysis</a>.</p>
+</main>
+  </div>
+
+  <footer class="footer">
+    <div class="container footer__inner">
+      <a class="brand" href="index.html" aria-label="Weftcode home">
+        <img src="assets/weftcode-logo.png" alt="" width="28" height="28" />
+        <span>Weftcode</span>
+      </a>
+      <p class="footer__legal">Weftcode Research, proposed protocol v0.1, 17 December 2026. No live comparative results yet.</p>
+    </div>
+  </footer>
+</body>
+</html>

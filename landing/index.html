@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Weftcode: intelligence isn’t more information</title>
+  <meta name="description" content="Weftcode turns AI coding conversations into what needs you, what was built, findings, next steps and fixes, and sends Claude Code a distilled history instead of the whole transcript." />
+  <meta property="og:title" content="Weftcode: intelligence isn’t more information" />
+  <meta property="og:description" content="Less for humans to interpret. Less for AI to process. More capacity to create." />
+  <meta property="og:image" content="assets/weftcode-logo.png" />
+  <meta name="theme-color" content="#0b0b0e" />
+  <link rel="icon" type="image/png" href="assets/weftcode-logo.png" />
+  <link rel="preload" href="fonts/bricolage-grotesque-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    // Animations hide some things before they play. If the script never runs, the page stays fully visible.
+    document.documentElement.classList.add('js');
+    setTimeout(function () { if (!window.__weftReady) document.documentElement.classList.remove('js'); }, 2500);
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="grain" aria-hidden="true"></div>
+  <div class="glow-cursor" aria-hidden="true"></div>
+  <div class="spine" aria-hidden="true"><span class="spine__fill"></span></div>
+
+  <header class="nav">
+    <div class="container nav__inner">
+      <a class="brand" href="#top" aria-label="Weftcode, back to top">
+        <img src="assets/weftcode-logo.png" alt="" width="32" height="32" />
+        <span>Weftcode</span>
+      </a>
+      <nav class="nav__links" aria-label="Sections">
+        <a href="#experience">The experience</a>
+        <a href="#efficiency">Efficiency</a>
+        <a href="#evidence">Evidence</a>
+        <a href="#workflow">Workflow</a>
+      </nav>
+      <a class="btn btn--small btn--primary" data-magnetic href="https://marketplace.visualstudio.com/items?itemName=weftcode.weftcode" target="_blank" rel="noopener">Get Weftcode</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- 01 · Hero: tangled threads that straighten into the logo's rows as you scroll -->
+    <section class="hero" id="top">
+      <canvas class="waves" aria-hidden="true"></canvas>
+      <canvas class="loom" aria-hidden="true"></canvas>
+      <div class="planet" aria-hidden="true"></div>
+      <div class="hero__veil" aria-hidden="true"></div>
+      <div class="container hero__inner">
+        <img class="hero__mark" src="assets/weftcode-logo.png" alt="Weftcode logo" width="112" height="112" />
+        <p class="hero__kicker">A clearer way to work with AI coding agents.</p>
+        <h1 class="hero__title" data-split data-break="It’s" data-hl="It’s knowing what matters.">Intelligence isn’t more information. It’s knowing what matters.</h1>
+        <p class="hero__lede">Less for humans to interpret. Less for AI to process. More capacity to create.</p>
+        <div class="hero__actions">
+          <a class="btn btn--primary" data-magnetic href="#experience">See the difference</a>
+          <a class="btn btn--ghost" href="https://marketplace.visualstudio.com/items?itemName=weftcode.weftcode" target="_blank" rel="noopener">
+            <img src="assets/weftcode-logo.png" alt="" width="22" height="22" />Explore Weftcode
+          </a>
+        </div>
+      </div>
+      <p class="hero__hint" aria-hidden="true"><span></span>scroll to weave</p>
+      <p class="hero__woven" aria-hidden="true">Tangled turns in. <span class="hl">Sorted lists out.</span></p>
+    </section>
+
+    <!-- 02 · The new bottleneck -->
+    <section class="statement">
+      <div class="container statement__inner">
+        <h2 class="statement__head" data-reveal>Information is getting cheaper.<br /><span class="hl">Attention isn’t.</span></h2>
+        <p class="lede" data-reveal>AI hasn’t eliminated human effort. It has shifted it from doing the work to understanding, evaluating and directing it.</p>
+        <p class="close" data-reveal>We accelerated creation, but left comprehension behind.</p>
+      </div>
+    </section>
+
+    <!-- 03 · The human experience: a reply pulled apart into categories -->
+    <section class="sorted" id="experience">
+      <canvas class="waves waves--band" aria-hidden="true"></canvas>
+      <div class="container sorted__pin">
+        <div class="sorted__head">
+          <h2 class="h2">See what needs your <span class="hl">attention</span>.</h2>
+          <p class="lede">Weftcode transforms complex AI conversations into structured, actionable information. Understand what has been accomplished, what has been discovered and what needs your involvement, without having to piece it all together yourself.</p>
+        </div>
+        <div class="sorted__stage">
+          <figure class="reply" aria-label="Example reply, as Claude wrote it">
+            <figcaption>Unstructured response, as Claude wrote it</figcaption>
+            <p>
+              <span class="s s--drop">Let me read the auth module first.</span>
+              <span class="s" data-src="f1">Tokens now rotate on every refresh, and reusing an old token revokes its whole family.</span>
+              <span class="s" data-src="b1">Added refresh_family_id and revoked_at columns to sessions, with a composite index.</span>
+              <span class="s" data-src="b2">Lookup and rotation run in one transaction in src/auth/jwt.ts.</span>
+              <span class="s s--drop">Now I’ll run the tests.</span>
+              <span class="s" data-src="x2">My first run failed: pnpm: command “tset” not found.</span>
+              <span class="s" data-src="x1">verifyRefreshToken() accepted tokens whose session was already revoked.</span>
+              <span class="s" data-src="n1">Next, rotate signing keys with a 15-minute overlap window.</span>
+              <span class="s" data-src="u1">Want me to add the audit event to the admin dashboard too?</span>
+            </p>
+          </figure>
+          <div class="lanes">
+            <section class="lane lane--needs" aria-label="Needs you">
+              <h3>Needs you</h3>
+              <p class="lane__desc">Decisions, questions and assumptions that require your attention.</p>
+              <article class="item" data-item="u1"><strong>Add the audit event to the dashboard?</strong></article>
+            </section>
+            <section class="lane" aria-label="What it built">
+              <h3>What it built</h3>
+              <p class="lane__desc">The tangible outcomes of your AI’s work.</p>
+              <article class="item" data-item="b1"><strong>Family columns on sessions</strong></article>
+              <article class="item" data-item="b2"><strong>Atomic token rotation</strong></article>
+            </section>
+            <section class="lane" aria-label="Findings">
+              <h3>Findings</h3>
+              <p class="lane__desc">Relevant insights and discoveries made along the way.</p>
+              <article class="item" data-item="f1"><strong>Reuse revokes the whole family</strong></article>
+            </section>
+            <section class="lane" aria-label="What's next">
+              <h3>What’s next</h3>
+              <p class="lane__desc">The actions that move your work forward.</p>
+              <article class="item" data-item="n1"><strong>Overlap window for key rotation</strong></article>
+            </section>
+            <section class="lane" aria-label="Bugs and fixes">
+              <h3>Bugs &amp; fixes</h3>
+              <p class="lane__desc">Problems identified and resolved during execution.</p>
+              <article class="item" data-item="x1"><strong>Revoked tokens were never checked</strong></article>
+              <article class="item item--folded" data-item="x2"><strong>Fixed one of its own mistakes</strong></article>
+            </section>
+          </div>
+        </div>
+      </div>
+      <div class="container sub">
+        <div class="sub__inner" data-reveal>
+          <h3>Your attention. Your priorities.</h3>
+          <p>Control the level of detail you see based on what matters to you. Explore the underlying information whenever you need it, with the original response always within reach.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 · The economics of attention, part one: the history pile -->
+    <section class="problem" id="efficiency">
+      <div class="container problem__pin">
+        <div class="problem__text">
+          <h2 class="h2">What saves your effort can save <span class="hl">AI’s too</span>.</h2>
+          <p class="lede">Humans naturally retain the essence of a conversation rather than every word spoken. AI, however, repeatedly processes its accumulated conversation history.</p>
+          <p class="lede">Weftcode applies the same principle of relevance to both.</p>
+        </div>
+        <figure class="stack" aria-label="The history Claude Code sends grows with each turn">
+          <div class="stack__meter" aria-hidden="true"><span></span></div>
+          <ol class="stack__list">
+            <li class="blk blk--prompt">You: add refresh token rotation</li>
+            <li class="blk blk--tool">Read src/auth/jwt.ts</li>
+            <li class="blk blk--out">412 lines of file contents</li>
+            <li class="blk blk--talk">Let me check the session schema…</li>
+            <li class="blk blk--tool">Read src/db/schema.ts</li>
+            <li class="blk blk--tool">Edit src/auth/jwt.ts</li>
+            <li class="blk blk--tool">Bash: pnpm test auth</li>
+            <li class="blk blk--out">Every line of test output</li>
+            <li class="blk blk--prompt">You: now the audit event</li>
+            <li class="blk blk--tool">Grep "auth.reuse_detected"</li>
+            <li class="blk blk--out">Search results, in full</li>
+            <li class="blk blk--talk">Now I’ll update the dashboard…</li>
+          </ol>
+          <figcaption class="stack__cap"><span class="stack__call">Call 1</span> carries everything above it.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- 04 · part two: processed history -->
+    <section class="condense">
+      <div class="container condense__pin">
+        <div class="condense__text">
+          <h2 class="h2">Retain knowledge. <span class="hl">Reduce overhead.</span></h2>
+          <p class="lede">By distilling previous conversations into meaningful outcomes, decisions and findings, Weftcode reduces the amount of historical information Claude Code needs to process.</p>
+          <p class="lede">Keep relevant context accessible without repeatedly processing unnecessary information.</p>
+        </div>
+        <div class="condense__stage" aria-label="A full turn condensed into one entry">
+          <div class="raw">
+            <p class="raw__label">Conventional conversation history</p>
+            <div class="raw__lines" aria-hidden="true">
+              <span style="--w:92%"></span><span style="--w:64%"></span><span style="--w:81%"></span><span style="--w:47%"></span>
+              <span style="--w:88%"></span><span style="--w:72%"></span><span style="--w:95%"></span><span style="--w:58%"></span>
+              <span style="--w:83%"></span><span style="--w:69%"></span><span style="--w:90%"></span><span style="--w:52%"></span>
+              <span style="--w:77%"></span><span style="--w:86%"></span><span style="--w:61%"></span><span style="--w:94%"></span>
+            </div>
+          </div>
+          <div class="entry">
+            <p class="entry__label">Weftcode’s processed history</p>
+            <dl class="entry__body">
+              <dt>You asked</dt><dd>Add refresh token rotation.</dd>
+              <dt>Claude answered</dt><dd>Tokens now rotate on every refresh; reuse revokes the family.</dd>
+              <dt>Work log</dt><dd>Read jwt.ts and schema.ts. Edited 3 files. Ran pnpm test auth.</dd>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 · part three: the 1-hour cache -->
+    <section class="cache">
+      <div class="container cache__grid">
+        <div>
+          <h2 class="h2" data-reveal>Intelligence worth <span class="hl">remembering</span>.</h2>
+          <p class="lede" data-reveal>Extended context caching helps AI reuse information it has already processed, reducing the cost of repeated input.</p>
+          <p class="close close--left" data-reveal>More of your AI budget should go towards creating the future, not processing the past.</p>
+        </div>
+        <figure class="bars" aria-label="Price of input tokens, relative to normal input">
+          <div class="bar">
+            <span class="bar__name">Normal input</span>
+            <span class="bar__track"><span class="bar__fill" style="--v:0.5"></span></span>
+            <span class="bar__val">1×</span>
+          </div>
+          <div class="bar">
+            <span class="bar__name">Writing the 1-hour cache, once</span>
+            <span class="bar__track"><span class="bar__fill bar__fill--dim" style="--v:1"></span></span>
+            <span class="bar__val">2×</span>
+          </div>
+          <div class="bar bar--hero">
+            <span class="bar__name">Reading it back, every call after</span>
+            <span class="bar__track"><span class="bar__fill bar__fill--violet" style="--v:0.05"></span></span>
+            <span class="bar__val">0.1×</span>
+          </div>
+          <figcaption>Anthropic’s prompt-cache prices, relative to normal input tokens.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- 05 · The evidence -->
+    <section class="evidence" id="evidence">
+      <div class="container">
+        <div class="evidence__head">
+          <h2 class="h2" data-reveal>Same intelligence. <span class="hl">Different outcomes.</span></h2>
+          <p class="lede" data-reveal>The same model. The same tasks. The same number of turns. The difference is how information is managed.</p>
+          <p class="pending" data-reveal>Benchmark in progress. Results pending.</p>
+        </div>
+
+        <div class="bench">
+          <div class="bench__text" data-reveal>
+            <h3>Context drift</h3>
+            <p>Evaluating how reliably AI retains requirements, follows instructions and completes tasks as conversations grow.</p>
+          </div>
+          <div class="bench__grid">
+            <article class="chart" data-reveal>
+              <p class="chart__side">Without Weftcode</p>
+              <svg viewBox="0 0 360 228" role="img" aria-label="Task success by conversation turn, without weftcode. No measured data yet.">
+                <line class="chart__grid" x1="56" x2="344" y1="22" y2="22"/><line class="chart__grid" x1="56" x2="344" y1="61" y2="61"/><line class="chart__grid" x1="56" x2="344" y1="100" y2="100"/><line class="chart__grid" x1="56" x2="344" y1="139" y2="139"/><line class="chart__grid" x1="56" x2="344" y1="178" y2="178"/><path class="chart__axis" d="M56 22V178H344"/><text x="56.0" y="196" text-anchor="middle">0</text><text x="113.6" y="196" text-anchor="middle">10</text><text x="171.2" y="196" text-anchor="middle">20</text><text x="228.8" y="196" text-anchor="middle">30</text><text x="286.4" y="196" text-anchor="middle">40</text><text x="344.0" y="196" text-anchor="middle">50</text><text x="46" y="25" text-anchor="end">100</text><text x="46" y="64" text-anchor="end">75</text><text x="46" y="103" text-anchor="end">50</text><text x="46" y="142" text-anchor="end">25</text><text x="46" y="181" text-anchor="end">0</text>
+                <text class="chart__axis-name" x="200" y="220" text-anchor="middle">Scheduled user turns</text>
+                <text class="chart__axis-name" x="12" y="100" text-anchor="middle" transform="rotate(-90 12 100)">Task success (%)</text>
+                <rect class="chart__pending" x="112" y="74" width="176" height="50" rx="10"/>
+                <text class="chart__pending-title" x="200" y="96" text-anchor="middle">Results pending</text>
+                <text x="200" y="112" text-anchor="middle">No measured data yet</text>
+              </svg>
+            </article>
+            <article class="chart" data-reveal>
+              <p class="chart__side chart__side--with">With Weftcode</p>
+              <svg viewBox="0 0 360 228" role="img" aria-label="Task success by conversation turn, with weftcode. No measured data yet.">
+                <line class="chart__grid" x1="56" x2="344" y1="22" y2="22"/><line class="chart__grid" x1="56" x2="344" y1="61" y2="61"/><line class="chart__grid" x1="56" x2="344" y1="100" y2="100"/><line class="chart__grid" x1="56" x2="344" y1="139" y2="139"/><line class="chart__grid" x1="56" x2="344" y1="178" y2="178"/><path class="chart__axis" d="M56 22V178H344"/><text x="56.0" y="196" text-anchor="middle">0</text><text x="113.6" y="196" text-anchor="middle">10</text><text x="171.2" y="196" text-anchor="middle">20</text><text x="228.8" y="196" text-anchor="middle">30</text><text x="286.4" y="196" text-anchor="middle">40</text><text x="344.0" y="196" text-anchor="middle">50</text><text x="46" y="25" text-anchor="end">100</text><text x="46" y="64" text-anchor="end">75</text><text x="46" y="103" text-anchor="end">50</text><text x="46" y="142" text-anchor="end">25</text><text x="46" y="181" text-anchor="end">0</text>
+                <text class="chart__axis-name" x="200" y="220" text-anchor="middle">Scheduled user turns</text>
+                <text class="chart__axis-name" x="12" y="100" text-anchor="middle" transform="rotate(-90 12 100)">Task success (%)</text>
+                <rect class="chart__pending" x="112" y="74" width="176" height="50" rx="10"/>
+                <text class="chart__pending-title" x="200" y="96" text-anchor="middle">Results pending</text>
+                <text x="200" y="112" text-anchor="middle">No measured data yet</text>
+              </svg>
+            </article>
+          </div>
+        </div>
+
+        <div class="bench">
+          <div class="bench__text" data-reveal>
+            <h3>Cumulative AI expenditure</h3>
+            <p>Measuring the total cost of completing the same sequence of tasks, including conversation history, caching, response generation and context processing.</p>
+          </div>
+          <div class="bench__grid">
+            <article class="chart" data-reveal>
+              <p class="chart__side">Without Weftcode</p>
+              <svg viewBox="0 0 360 228" role="img" aria-label="Cumulative API cost by conversation turn, without weftcode. No measured data yet.">
+                <line class="chart__grid" x1="56" x2="344" y1="22" y2="22"/><line class="chart__grid" x1="56" x2="344" y1="61" y2="61"/><line class="chart__grid" x1="56" x2="344" y1="100" y2="100"/><line class="chart__grid" x1="56" x2="344" y1="139" y2="139"/><line class="chart__grid" x1="56" x2="344" y1="178" y2="178"/><path class="chart__axis" d="M56 22V178H344"/><text x="56.0" y="196" text-anchor="middle">0</text><text x="113.6" y="196" text-anchor="middle">10</text><text x="171.2" y="196" text-anchor="middle">20</text><text x="228.8" y="196" text-anchor="middle">30</text><text x="286.4" y="196" text-anchor="middle">40</text><text x="344.0" y="196" text-anchor="middle">50</text><text x="46" y="181" text-anchor="end">0</text>
+                <text class="chart__axis-name" x="200" y="220" text-anchor="middle">Scheduled user turns</text>
+                <text class="chart__axis-name" x="12" y="100" text-anchor="middle" transform="rotate(-90 12 100)">Cumulative API cost (USD)</text>
+                <rect class="chart__pending" x="112" y="74" width="176" height="50" rx="10"/>
+                <text class="chart__pending-title" x="200" y="96" text-anchor="middle">Results pending</text>
+                <text x="200" y="112" text-anchor="middle">No measured data yet</text>
+              </svg>
+            </article>
+            <article class="chart" data-reveal>
+              <p class="chart__side chart__side--with">With Weftcode</p>
+              <svg viewBox="0 0 360 228" role="img" aria-label="Cumulative API cost by conversation turn, with weftcode. No measured data yet.">
+                <line class="chart__grid" x1="56" x2="344" y1="22" y2="22"/><line class="chart__grid" x1="56" x2="344" y1="61" y2="61"/><line class="chart__grid" x1="56" x2="344" y1="100" y2="100"/><line class="chart__grid" x1="56" x2="344" y1="139" y2="139"/><line class="chart__grid" x1="56" x2="344" y1="178" y2="178"/><path class="chart__axis" d="M56 22V178H344"/><text x="56.0" y="196" text-anchor="middle">0</text><text x="113.6" y="196" text-anchor="middle">10</text><text x="171.2" y="196" text-anchor="middle">20</text><text x="228.8" y="196" text-anchor="middle">30</text><text x="286.4" y="196" text-anchor="middle">40</text><text x="344.0" y="196" text-anchor="middle">50</text><text x="46" y="181" text-anchor="end">0</text>
+                <text class="chart__axis-name" x="200" y="220" text-anchor="middle">Scheduled user turns</text>
+                <text class="chart__axis-name" x="12" y="100" text-anchor="middle" transform="rotate(-90 12 100)">Cumulative API cost (USD)</text>
+                <rect class="chart__pending" x="112" y="74" width="176" height="50" rx="10"/>
+                <text class="chart__pending-title" x="200" y="96" text-anchor="middle">Results pending</text>
+                <text x="200" y="112" text-anchor="middle">No measured data yet</text>
+              </svg>
+            </article>
+          </div>
+        </div>
+
+        <p class="bench__note" data-reveal>Results, plot data and the run manifest will be published with the charts. <a href="benchmark.html">Read the proposed benchmark protocol</a></p>
+        <div class="research" data-reveal>
+          <strong>39%</strong>
+          <p>Average performance drop from single-turn to multi-turn conversation across six generation tasks, in <a href="https://arxiv.org/abs/2505.06120" target="_blank" rel="noopener">LLMs Get Lost In Multi-Turn Conversation</a>. Independent research that motivates this evaluation; not a Weftcode result.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 06 · The everyday workflow -->
+    <section class="editor" id="workflow">
+      <div class="container">
+        <h2 class="h2" data-reveal>Stay focused as the <span class="hl">work grows</span>.</h2>
+        <p class="lede" data-reveal>A workspace designed around how humans think, explore and build with AI.</p>
+        <div class="bento">
+          <article class="tile" data-reveal>
+            <svg class="tile__icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 5 4 11l12 6 12-6-12-6Z"/><path d="m4 16 12 6 12-6M4 21l12 6 12-6"/></svg>
+            <h3>See the bigger picture</h3>
+            <p>Bring an entire conversation’s accomplishments, findings and unresolved decisions into one evolving view. Understand where your project stands without retracing every conversation.</p>
+          </article>
+          <article class="tile tile--lit" data-reveal>
+            <svg class="tile__icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 8h14v10H11l-4 4v-4H5z"/><path d="M23 13h4v9h-2v3l-3-3h-7v-1"/></svg>
+            <h3>Explore without distraction</h3>
+            <p>Ask questions, challenge assumptions and explore alternatives in a separate conversation without adding noise to your primary workflow.</p>
+          </article>
+          <article class="tile" data-reveal>
+            <svg class="tile__icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 11h18l-5-5M26 21H8l5 5"/></svg>
+            <h3>Keep work moving</h3>
+            <p>Switch between supported AI agents while carrying your conversation forward. When one reaches its usage limit, another can pick up the work.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 07 · Integration -->
+    <section class="statement statement--integration" id="integration">
+      <div class="container statement__inner">
+        <h2 class="statement__head" data-reveal>Upgrade the experience.<br /><span class="hl">Not the toolchain.</span></h2>
+        <p class="lede" data-reveal>Keep your existing projects, familiar coding agents and development workflows. Weftcode introduces a more focused way to work with the intelligence you already use.</p>
+        <ul class="chips" aria-label="Works with" data-reveal>
+          <li>Claude Code</li><li>Antigravity</li><li>VS Code</li><li>Cursor</li><li>Windsurf</li><li>VSCodium</li>
+        </ul>
+        <p class="close" data-reveal>Your tools. Your code. Your priorities.</p>
+      </div>
+    </section>
+
+    <!-- 08 · Closing -->
+    <section class="cta" id="install">
+      <div class="cta__glow" aria-hidden="true"></div>
+      <div class="planet planet--cta" aria-hidden="true"></div>
+      <div class="container cta__inner">
+        <img class="cta__mark" src="assets/weftcode-logo.png" alt="" width="96" height="96" />
+        <h2 class="display cta__head" data-split data-hl="to create.">More room to create.</h2>
+        <p class="lede">Technology should expand human capacity, not exhaust it.</p>
+        <p class="cta__tag">Less for humans to interpret. Less for AI to process. More capacity to create.</p>
+        <div class="hero__actions">
+          <a class="btn btn--primary btn--big" data-magnetic href="https://marketplace.visualstudio.com/items?itemName=weftcode.weftcode" target="_blank" rel="noopener">
+            <img src="assets/weftcode-logo.png" alt="" width="24" height="24" />Get Weftcode
+          </a>
+          <button class="cmd" type="button" data-copy="ext install weftcode.weftcode" aria-label="Copy the install command">
+            <code>ext install weftcode.weftcode</code><svg class="cmd__icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span class="cmd__state">Copy</span>
+          </button>
+        </div>
+        <p class="note">Needs Claude Code installed.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer__inner">
+      <a class="brand" href="#top" aria-label="Weftcode, back to top">
+        <img src="assets/weftcode-logo.png" alt="" width="28" height="28" />
+        <span>Weftcode</span>
+      </a>
+      <a class="footer__link" href="https://marketplace.visualstudio.com/items?itemName=weftcode.weftcode" target="_blank" rel="noopener">Visual Studio Marketplace</a>
+      <p class="footer__legal">Weftcode is an independent extension. Claude and Claude Code are Anthropic’s; Antigravity is Google’s; other editor names belong to their owners.</p>
+    </div>
+  </footer>
+
+  <script src="vendor/gsap.min.js" defer></script>
+  <script src="vendor/ScrollTrigger.min.js" defer></script>
+  <script src="vendor/lenis.min.js" defer></script>
+  <script src="main.js" defer></script>
+</body>
+</html>
