@@ -155,11 +155,15 @@ function tryJson(s: string): unknown {
 export function usageFrom(u: unknown): TokenUsage | null {
   if (!u || typeof u !== 'object') return null;
   const x = u as Record<string, number | undefined>;
+  // The API splits cache writes by TTL here: 1 hour costs 2x the input price, 5 minutes 1.25x.
+  const split = (u as { cache_creation?: Record<string, number | undefined> | null }).cache_creation;
+  const isSplit = !!split && typeof split === 'object';
   return {
     input: x.input_tokens ?? 0,
     output: x.output_tokens ?? 0,
     cacheRead: x.cache_read_input_tokens ?? 0,
     cacheWrite: x.cache_creation_input_tokens ?? 0,
+    ...(isSplit ? { cacheWrite1h: split.ephemeral_1h_input_tokens ?? 0, cacheWrite5m: split.ephemeral_5m_input_tokens ?? 0 } : {}),
   };
 }
 
