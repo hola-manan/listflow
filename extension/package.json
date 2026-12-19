@@ -2,7 +2,7 @@
   "name": "weftcode",
   "displayName": "Weftcode",
   "description": "Claude Code as distilled, filterable lists: what needs you, what was built, findings, next steps and fixes. Runs in VS Code, Antigravity, Cursor and other VS Code-based editors.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "weftcode",
   "license": "UNLICENSED",
   "private": true,

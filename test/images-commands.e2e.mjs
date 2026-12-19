@@ -82,7 +82,9 @@ await step('a pasted image reaches Claude as an image block, with its path in th
   assert.equal(blocks.length, 1, 'expected one image block');
   assert.equal(blocks[0].source.media_type, 'image/png');
   assert.equal(blocks[0].source.data, PNG);
-  assert.ok(JSON.stringify(request.body.messages.at(-1)).includes(image) || JSON.stringify(request.body.messages).includes(image), 'the image path is not in the text');
+  // Searched as JSON writes it, so a Windows path's backslashes match.
+  const imageInJson = JSON.stringify(image).slice(1, -1);
+  assert.ok(JSON.stringify(request.body.messages).includes(imageInJson), 'the image path is not in the text');
   const start = engine.getStore().readEvents(chat.chatId).find((e) => e.type === 'turn.start');
   assert.deepEqual(start.attachments, [image], 'the turn should keep the image as an attachment');
 });
